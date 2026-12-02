@@ -1,0 +1,10 @@
+:root { color: #1b2941; background: #f3f6fb; font: 14px/1.5 system-ui, sans-serif; }
+body { margin: 0; } header, main { padding: 14px; } header { background: #fff; border-bottom: 1px solid #d9e2ef; }
+section { margin-bottom: 12px; padding: 13px; border: 1px solid #d9e2ef; border-radius: 10px; background: #fff; }
+h1, h2, h3, p { margin: 0 0 8px; } h1 { font-size: 20px; } h2 { font-size: 16px; } h3 { font-size: 14px; }
+p { color: #415573; } form { display: grid; gap: 8px; } label { display: grid; gap: 3px; }
+input, button { border: 1px solid #c3d2e7; border-radius: 6px; background: white; color: inherit; font: inherit; padding: 6px 8px; }
+button { cursor: pointer; } button:disabled { opacity: .54; cursor: default; } .primary { background: #1954ed; border-color: #1954ed; color: white; }
+.buttons { display: flex; flex-wrap: wrap; gap: 7px; } progress { width: 100%; accent-color: #1954ed; }
+ul { list-style: none; padding: 0; margin: 0; } li { display: grid; gap: 5px; padding: 8px 0; border-top: 1px solid #e1e8f3; overflow-wrap: anywhere; } li button { justify-self: start; }
+dialog { border: 1px solid #c3d2e7; border-radius: 10px; max-width: 85vw; box-sizing: border-box; } dialog::backdrop { background: #1b294188; }

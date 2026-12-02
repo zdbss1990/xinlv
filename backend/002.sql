@@ -1,0 +1,5 @@
+BEGIN IMMEDIATE;
+ALTER TABLE artifacts ADD COLUMN format TEXT NOT NULL DEFAULT 'pdf';
+ALTER TABLE artifacts ADD COLUMN blocks TEXT;
+PRAGMA user_version=2;
+COMMIT;

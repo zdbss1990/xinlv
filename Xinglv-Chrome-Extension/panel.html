@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>行履 · 筛选助手</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+<header><h1>行履 · 筛选助手</h1><p>手工录入岗位，核对筛选建议与待投清单。</p></header>
+<main>
+<section><h2>岗位筛选</h2>
+<form id="filters">
+<label>最低月薪（K）<input name="salary" type="number" min="0" step="any" placeholder="不限"></label>
+<label>最长通勤（分钟）<input name="commute" type="number" min="0" step="any" placeholder="不限"></label>
+<div class="buttons"><button class="primary" id="start">开始筛选</button><button id="pause" type="button" disabled>暂停</button><button id="stop" type="button" disabled>停止</button></div>
+</form>
+<p id="progress-text" role="status">等待开始</p><progress id="progress" value="0" max="1"></progress>
+<p id="totals"></p>
+</section>
+<section>
+<h2>添加岗位</h2>
+<form id="job-form">
+<label>岗位<input name="title" required maxlength="100"></label>
+<label>公司<input name="company" required maxlength="100"></label>
+<label>月薪下限（K）<input name="low" type="number" min="0" step="any"></label>
+<label>月薪上限（K）<input name="high" type="number" min="0" step="any"></label>
+<label>通勤（分钟）<input name="commute" type="number" min="0" step="any"></label>
+<div class="buttons"><button id="add">添加候选</button><button type="button" id="sample">载入示例</button></div>
+</form>
+<p>岗位条件缺失时会标记待确认。扩展不会读取当前网页。</p>
+<h3>候选岗位</h3><ul id="candidates"></ul>
+</section>
+<section><h2>筛选建议</h2><ul id="results"></ul></section>
+<section><h2>本地待投</h2><ul id="queue"></ul></section>
+<p id="feedback" role="status"></p>
+</main>
+<dialog id="review"><h2>确认加入待投</h2><p id="review-job"></p><p id="review-reason"></p><p>确认后仅加入扩展的本地待投清单。</p><form method="dialog" class="buttons"><button value="cancel" autofocus>取消</button><button value="confirm" class="primary">确认加入</button></form></dialog>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

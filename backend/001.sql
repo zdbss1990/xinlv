@@ -1,0 +1,13 @@
+CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, created REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions, run_id TEXT, role TEXT, body TEXT);
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, session_id TEXT REFERENCES sessions, trace_id TEXT UNIQUE, name TEXT, status TEXT, generation INTEGER, reason TEXT, removed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS artifacts(run_id TEXT PRIMARY KEY REFERENCES runs, original BLOB, preview BLOB, pages INTEGER, text_pages INTEGER);
+CREATE TABLE IF NOT EXISTS nodes(id INTEGER PRIMARY KEY, run_id TEXT REFERENCES runs, generation INTEGER, name TEXT, input_ref TEXT, status TEXT, elapsed_ms INTEGER, reason TEXT);
+CREATE TABLE IF NOT EXISTS checkpoints(run_id TEXT REFERENCES runs, generation INTEGER, node TEXT, PRIMARY KEY(run_id,generation));
+CREATE TABLE IF NOT EXISTS commands(scope TEXT, key TEXT, fingerprint TEXT, response TEXT, PRIMARY KEY(scope,key));
+CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT REFERENCES runs, payload TEXT);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, run_id TEXT REFERENCES runs, action TEXT, at REAL);
+CREATE INDEX IF NOT EXISTS events_run ON events(run_id,id);
+CREATE INDEX IF NOT EXISTS nodes_run ON nodes(run_id,generation);
+CREATE INDEX IF NOT EXISTS runs_session ON runs(session_id);
+CREATE INDEX IF NOT EXISTS messages_session ON messages(session_id);

@@ -1,0 +1,16 @@
+/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+  from starlette.testclient import TestClient as TestClient  # noqa
+test_chat_without_model_and_explicit_preview_binding (test_home.HomeTest.test_chat_without_model_and_explicit_preview_binding) ... ok
+test_resume_versions_and_active_index (test_home.HomeTest.test_resume_versions_and_active_index) ... ok
+test_pause_resume_stop_and_remove_with_in_flight_parse (test_upload.UploadTest.test_pause_resume_stop_and_remove_with_in_flight_parse) ... ok
+test_preview_restart_and_idempotency (test_upload.UploadTest.test_preview_restart_and_idempotency) ... ok
+test_text_and_docx_draft (test_upload.UploadTest.test_text_and_docx_draft) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.672s
+
+OK
+{'chat_trace': '7760f8e24c204004ab364b1d0509c8fe', 'preview_trace': 'a24b73da965346a6bd9cf1978f79bd04'}
+{"trace_id": "f89de3bf37944a879aa8d3d1aa7b5ae6", "node": ["upload:d7d983e13fc4417aae01c83516134ddd", 1, "TEXT_UNAVAILABLE_ON_SOME_PAGES", "ready"], "events": [[1, "running"], [2, "ready"]]}
+{"file": "resume.md", "trace_id": "88ece3d9ea8d42da9ec24644d5265688", "reason": "PREVIEW_READY", "has_pdf": 0}
+{"file": "resume.docx", "trace_id": "c3cbd22ffdb54144b4b5b98ed0529f38", "reason": "PREVIEW_READY", "has_pdf": 1}
