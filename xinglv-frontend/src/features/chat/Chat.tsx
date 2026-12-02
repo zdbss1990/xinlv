@@ -1,0 +1,186 @@
+import { Dropdown } from 'antd'
+import { Choice } from '../../components/Select'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, CirclePause, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { Brand, Button, Chip, IconButton } from '../../components/ui'
+import { jobs, type Job } from '../jobs/data'
+import { JobTable } from '../jobs/Jobs'
+import { skills, type Run, type Session, type Skill, type Slots } from './conversation'
+
+function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
+  return <article className={`message message-${role}`} aria-label={role === 'user' ? '用户消息' : '助手消息'}>
+    {role === 'assistant' ? <Brand small /> : <span className="user-avatar"><UserRound size={17} /></span>}
+    <div className="message-content">{children}</div>
+  </article>
+}
+
+function RunProgress({ run }: { run: Run }) {
+  const [expanded, setExpanded] = useState(true)
+  const progress = run.progress.slice(0, run.cursor)
+  const answer = run.response.slice(0, Math.max(0, run.cursor - run.progress.length))
+  return <MessageRow role="assistant">
+    <details className="progress" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>{run.status === 'paused' ? '已暂停' : `正在${run.skill === '自由对话' ? '整理回复' : run.skill}`}{run.status === 'running' && <span className="dots" aria-hidden="true"><i /><i /><i /></span>}</summary>
+      <div className="progress-copy" data-testid="progress-copy">{progress}{run.status === 'running' && !answer && <span className="caret" aria-hidden="true" />}</div>
+    </details>
+    {answer && <p className="reply">{answer}{run.status === 'running' && <span className="caret" aria-hidden="true" />}</p>}
+  </MessageRow>
+}
+
+export function Conversation({ session, openJob }: { session: Session; openJob: (job: Job) => void }) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  const [showLatest, setShowLatest] = useState(false)
+  useEffect(() => {
+    if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
+  }, [session.messages, session.run?.cursor])
+  return <section className="conversation" aria-label="对话">
+    <div className="conversation-scroll" ref={viewport} onScroll={() => {
+      const el = viewport.current
+      if (!el) return
+      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+      setShowLatest(!follow.current)
+    }}>
+      <div className="conversation-inner">
+        {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1><p>从筛选职位、优化简历或准备面试开始。</p></div>}
+        {session.messages.map(message => <MessageRow key={message.id} role={message.role}>
+          {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
+          {message.text && <p className={message.role === 'user' ? 'bubble' : 'reply'}>{message.text}</p>}
+          {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
+          {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
+          {message.partial && <small className="muted">回复未完成</small>}
+        </MessageRow>)}
+        {session.run && <RunProgress key={session.run.id} run={session.run} />}
+      </div>
+    </div>
+    {showLatest && <Button className="jump-latest" onClick={() => {
+      follow.current = true
+      if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
+      setShowLatest(false)
+    }}>回到最新</Button>}
+  </section>
+}
+
+type ComposerProps = {
+  skill: Skill
+  setSkill: (value: Skill) => void
+  slots: Slots
+  setSlots: (value: Slots) => void
+  model: string
+  openModel: () => void
+  importResume: () => void
+  run?: Run
+  send: (text: string, attachments: string[]) => Promise<void>
+  pause?: () => void
+  resume?: () => void
+  stop?: () => void
+}
+const slotFields = [
+  { key: 'city', label: '城市', placeholder: '输入城市' },
+  { key: 'salary', label: '月薪下限', placeholder: '不限', unit: 'K', max: 999 },
+  { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
+] as const
+
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, importResume, run, send, pause, resume, stop }: ComposerProps) {
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
+  const [files, setFiles] = useState<string[]>([])
+  const [showSlots, setShowSlots] = useState(false)
+  const [activeSlot, setActiveSlot] = useState<keyof Slots>()
+  const fileInput = useRef<HTMLInputElement>(null)
+  const messageInput = useRef<HTMLTextAreaElement>(null)
+  const composing = useRef(false)
+  const conditionsButton = useRef<HTMLButtonElement>(null)
+  const supportsSlots = skill === '岗位筛选' || skill === '核对通勤'
+  const toggleSlots = () => {
+    setShowSlots(!showSlots)
+    setActiveSlot(undefined)
+  }
+  const submit = async () => {
+    if (sending || run || !draft.trim()) return
+    if (supportsSlots && slotFields.some(field => 'max' in field && slots[field.key] &&
+      (Number(slots[field.key]) < 0 || Number(slots[field.key]) > field.max))) {
+      setShowSlots(true)
+      setActiveSlot(slotFields.find(field => 'max' in field && Number(slots[field.key]) > field.max)?.key)
+      return
+    }
+    setSending(true)
+    setSendError('')
+    try {
+      await send(draft.trim(), files)
+      setDraft('')
+      setFiles([])
+    } catch (error) { setSendError(String(error)) }
+    finally { setSending(false) }
+  }
+  return <div className="composer-shell">
+    <form className="composer" onSubmit={event => { event.preventDefault(); submit() }}>
+      {sendError && <p role="alert">{sendError}</p>}
+      {sending && <p role="status">正在等待回复…</p>}
+      <div className="composer-chips">
+        <div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
+          options={skills} onChange={value => setSkill(value as Skill)} /></div>
+        {supportsSlots && slotFields.filter(({ key }) => showSlots || slots[key].trim()).map(field => {
+          const value = slots[field.key]
+          const label = field.key === 'city' ? value : field.key === 'salary' ? `月薪 ≥ ${value}K` : `通勤 ≤ ${value} 分钟`
+          return <span className={`chip slot-token ${value ? '' : 'slot-empty'}`} key={field.key}>
+            {activeSlot === field.key && !run ? <>
+              {field.key !== 'city' && <span>{field.key === 'salary' ? '月薪 ≥' : '通勤 ≤'}</span>}
+              <input autoFocus aria-label={field.label} placeholder={field.placeholder} value={value}
+                style={{ width: `${Math.max(3, value.length + 1)}em` }}
+                inputMode={field.key === 'city' ? 'text' : 'decimal'}
+                onChange={event => {
+                  const next = event.target.value
+                  if (!('max' in field) || (/^\d*(\.\d*)?$/.test(next) && next !== '.' && Number(next) <= field.max)) {
+                    setSlots({ ...slots, [field.key]: next })
+                  }
+                }}
+                onBlur={() => setActiveSlot(undefined)}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (event.key === 'Enter' || event.key === 'Escape') {
+                    event.preventDefault()
+                    messageInput.current?.focus()
+                  }
+                }} />
+              {'unit' in field && <span>{field.unit}</span>}
+            </> : <button type="button" disabled={Boolean(run)} onClick={() => setActiveSlot(field.key)}>
+              {value.trim() ? label : `＋ ${field.label}`}
+            </button>}
+            {value && activeSlot !== field.key && !run && <button className="chip-remove" type="button" aria-label={`移除${field.label}`}
+              onClick={() => setSlots({ ...slots, [field.key]: '' })}><X size={12} /></button>}
+          </span>
+        })}
+        {supportsSlots && <button className="button button-quiet" type="button" ref={conditionsButton} disabled={Boolean(run)}
+          aria-expanded={showSlots} onClick={toggleSlots}>{showSlots ? '收起条件' : '＋ 筛选条件'}</button>}
+        {files.map(name => <Chip key={name} onRemove={() => setFiles(files.filter(item => item !== name))}>{name}</Chip>)}
+      </div>
+      <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
+        onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+            event.preventDefault()
+            submit()
+          }
+        }} />
+      <div className="composer-tools">
+        <IconButton label="添加附件" onClick={() => fileInput.current?.click()}><Paperclip size={16} /></IconButton>
+        <input hidden ref={fileInput} type="file" multiple onChange={event => {
+          const names = Array.from(event.target.files ?? [], file => file.name)
+          setFiles(current => [...new Set([...current, ...names])])
+          event.target.value = ''
+        }} />
+        <Button tone="quiet" onClick={importResume}>导入简历</Button>
+        <div className="composer-spacer" />
+        <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
+          <Button tone="quiet" aria-label="模型菜单">{model}<ChevronDown size={14} /></Button>
+        </Dropdown>
+        {run ? <>
+          <Button onClick={run.status === 'running' ? pause : resume}>{run.status === 'running' ? <><CirclePause size={15} />暂停</> : <><Play size={15} />继续</>}</Button>
+          <IconButton label="停止生成" onClick={stop}><Square size={15} /></IconButton>
+        </> : <Button tone="primary" type="submit" aria-label="发送" disabled={!draft.trim()}><Send size={16} /></Button>}
+      </div>
+    </form>
+  </div>
+}

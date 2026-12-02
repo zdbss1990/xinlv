@@ -1,0 +1,24 @@
+INFO:     Started server process [56]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:18080 (Press CTRL+C to quit)
+INFO:     127.0.0.1:56148 - "GET /openapi.json HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56156 - "POST /api/uploads?session_id=smoke HTTP/1.1" 200 OK
+INFO:     trace_id=1de71a3c02b14c8d899d5aeda6c40b4e run_id=59902b3e462841f0b0cc58d4cb988e97 generation=1 node=render_pdf elapsed_ms=6 reason=PREVIEW_READY
+INFO:     127.0.0.1:56156 - "GET /api/uploads/59902b3e462841f0b0cc58d4cb988e97/events HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [56]
+INFO:     Started server process [59]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:18080 (Press CTRL+C to quit)
+INFO:     127.0.0.1:56242 - "GET /openapi.json HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56256 - "GET /api/uploads/59902b3e462841f0b0cc58d4cb988e97/events HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56260 - "GET /api/uploads/59902b3e462841f0b0cc58d4cb988e97/pdf HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [59]
+{"trace_id": "1de71a3c02b14c8d899d5aeda6c40b4e", "node": ["upload:59902b3e462841f0b0cc58d4cb988e97", 6, "PREVIEW_READY", "ready"], "event_ids": [1, 2], "pdf_sha256": "f9bd337c6e135c81d7be61c7e3b734d01651d32a3d8784027da5d9e413e7d7df"}

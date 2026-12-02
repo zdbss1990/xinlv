@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "行履 · 筛选助手",
+  "description": "在 Chrome 侧栏筛选手工录入的岗位并确认加入本地待投。",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel"],
+  "action": { "default_title": "打开行履筛选侧栏" },
+  "background": { "service_worker": "background.js" },
+  "side_panel": { "default_path": "panel.html" }
+}

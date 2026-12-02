@@ -1,0 +1,18 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> xinglv-frontend@0.1.0 test
+> node --experimental-strip-types --test tests/*.test.ts
+
+✔ 暂停冻结游标，继续沿用同一轮 (1.258926ms)
+✔ 停止保留部分回复，且不发布正式岗位结果 (0.270187ms)
+✔ 完成只提交一次，按词槽过滤 (0.64433ms)
+✔ 未填写筛选条件时不沿用历史示例的北京或薪资条件 (0.158899ms)
+✔ 明确填写零分钟通勤上限时仍应用筛选 (0.180272ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 134.357899

@@ -1,55 +1,52 @@
-# 行履 · PC 工作台
+# 行履总工程
 
-Vite + React + TypeScript + Tailwind CSS。项目包含工作台、简历、发现职位、我的职位、模拟面试和知识库。页面约定见 `AGENTS.md` 和 `docs/Frontend-UI.md`。
+把本目录作为一个 GitHub 仓库根目录。PC 在 `xinglv-frontend/`，FastAPI 和 SQLite 迁移在 `backend/`，可独立加载的 Chrome 扩展在 `Xinglv-Chrome-Extension/`。后续按统一仓库提交和拉取。当前交付范围与复测记录见 [验收报告](docs/Acceptance.md)。
 
-## 本地启动
+## 本机启动
 
-建议 Node.js 22.13+ 或 24 LTS。
-
-```bash
-npm ci
-npm run dev
-```
-
-在浏览器打开终端显示的本地地址。构建产物位于 `dist/`。
+终端一（Python 3.12）：
 
 ```bash
-npm run typecheck
-npm test
-npm run build
-npm run preview
+python -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+uvicorn --app-dir backend app:app --host 127.0.0.1 --port 8000
 ```
 
-## 可验证的交互
+Windows PowerShell 的激活命令为 `.venv\Scripts\Activate.ps1`。可用 `XINGLV_DB` 指定数据库文件，默认在启动目录创建 `xinglv.sqlite3`。当前工程面向单用户本机联调，使用单进程和回环地址。公网部署需要先完成鉴权、资源归属校验和独立解析 worker。
 
-- 用户气泡靠右，助手正文、岗位表与透明进度区域靠左。
-- 城市、最低月薪和通勤上限默认留空。按需展开「筛选条件」填写后发送。样本规则筛选由浏览器执行。
-- 生成时点击暂停，当前位置被冻结，继续从同一位置打字。停止保留已显示的部分回复。重新打开页面后，原在途运行恢复为已暂停。
-- 通过岗位详情加入待投。右上角分别打开待投清单与简历预览。左侧支持新建和切换会话。
-- 模型设置可编辑服务商、模型和地址。测试按钮只做格式校验，API Key 不会保存。附件操作只演示文件名标签。
+终端二（Node 22 或以上）：
 
-## 源码结构
+```bash
+npm --prefix xinglv-frontend ci
+npm --prefix xinglv-frontend run dev -- --host 127.0.0.1
+```
 
-| 路径 | 责任 |
-|---|---|
-| `src/app` | 工作台骨架、导航和跨模块状态 |
-| `src/components` | Button、IconButton、Chip、Drawer、Modal、DataTable、Empty |
-| `src/features/chat` | 消息、编辑器、可折叠进度、模拟运行状态机 |
-| `src/features/jobs` | 示例数据、岗位表、待投清单、详情 |
-| `src/features/models` | 模型设置和本地格式验证 |
-| `src/features/resumes` | 简历示例预览 |
-| `src/lib`、`src/styles` | 本地持久化、Tailwind 主题与复用样式 |
-| `tests` | 暂停、停止、完成与规则筛选的状态测试 |
-| `docs` | 前端页面约定、参考模块边界和对话实施规格 |
+打开 `http://127.0.0.1:5173` → 工作台 → 上传 PDF 简历 → 查看处理状态和预览 → 刷新。Chrome 扩展按 [安装步骤](Xinglv-Chrome-Extension/INSTALL.md) 选择独立目录。
 
-当前运行使用本地样本和定时驱动的流式演示。接真实模型及 SSE 的协议、恢复语义和 QA 用例见 docs。
+## 复测命令
 
-## 图稿校准版
+```bash
+(cd backend && python -m unittest discover -s tests -v)
+python backend/tests/http_smoke.py
+npm --prefix xinglv-frontend run build
+npm --prefix xinglv-frontend test
+node --check Xinglv-Chrome-Extension/background.js
+node --check Xinglv-Chrome-Extension/panel.js
+```
 
-- Ant Design 5 用于交互组件，保持行履布局和颜色。
-- 工作台词槽按需展开，直接在标签里输入，可删除条件。简历库与抽屉采用卡片，并支持二次确认删除。
-- 新建面试为独立两步向导。语言、作答方式、面试官声音可以选择；当前启用中文文字场次。麦克风和扬声器按钮用于本机设备自检。
-- 从发现职位进入「招聘侧栏预览」可试用本地筛选、草稿和待投交互。
-- `docs/BossHelp-PRD-v1.3.md`、`docs/BossHelp-Agent-Engineering-Plan-v1.2.md` 同步记录页面与接口设计。
+查看运行轨迹时，在 SQLite 按服务日志中的 trace_id 查询：
 
-工作台、简历抽屉和简历库均可点击「导入简历」。当前支持 TXT 或 Markdown，读取后直接进入编辑面板，手动修改并保存后更新简历库。待投、AI 改写和外部同步各自独立。
+```sql
+SELECT r.trace_id,n.name,n.input_ref,n.generation,n.elapsed_ms,n.reason,n.status
+FROM runs r JOIN nodes n ON n.run_id=r.id
+WHERE r.trace_id=:trace_id ORDER BY n.id;
+
+SELECT e.id,json_extract(e.payload,'$.status') AS status
+FROM events e JOIN runs r ON r.id=e.run_id
+WHERE r.trace_id=:trace_id ORDER BY e.id;
+```
+
+DOCX 预览使用本机 LibreOffice 的 `soffice`。启动前可设置 `XINGLV_SOFFICE` 指向可执行文件。转换不可用时会展示已提取的正文。TXT 和 Markdown 采用 UTF-8，预览将内容按纯文本显示。首次启动会将既有 SQLite 数据库迁移到第 2 版。
+
+首页消息由 FastAPI 受理并落库。若需启用普通问答，启动前设置 `XINGLV_MODEL_BASE_URL`（包含服务 API 版本路径）、`XINGLV_MODEL_NAME` 及服务要求的 `XINGLV_MODEL_API_KEY`。当前本机只通过未配置分支的验收。需要随消息讨论某份导入简历时，先在工作台点击「用于下一条消息」。手动编辑的正式版本与当前检索索引写入 SQLite，旧浏览器本地简历在首次正式保存时进入后端版本库。
