@@ -7,6 +7,28 @@
 
 ---
 
+## 阅读方式：中文优先，英文术语辅助
+
+本文件中的架构图统一采用**中文说明在前、英文技术术语在后**的标注方式。英文保留是为了方便查阅框架文档、代码和接口；理解业务流程时优先阅读中文。
+
+### 常用术语对照
+
+| 中文名称 | 英文术语 | 简单解释 |
+|---|---|---|
+| 用户意图理解 | Intent Understanding | 判断用户真正想完成什么 |
+| 上下文与资源解析 | Context Resolver | 找到当前会话、附件或历史资源 |
+| 目标规划器 | Goal Planner | 把用户目标拆成可验收的小目标 |
+| 任务依赖图 | DAG（Directed Acyclic Graph） | 表示任务先后依赖关系的无环图 |
+| 能力注册中心 | Capability Registry | 登记系统允许调用的能力 |
+| 运行时 | Runtime | 管理任务生命周期和执行控制 |
+| 检查点 | Checkpoint | 保存可恢复的执行状态 |
+| 人在回路 | Human-in-the-Loop | 需要用户参与决策的机制 |
+| 结果验证器 | Verifier | 检查结果、证据和业务规则 |
+| 证据约束生成 | Evidence-Grounded Generation | 只根据可核验来源生成结论 |
+| 服务端事件推送 | SSE（Server-Sent Events） | 后端把真实任务事件推送给前端 |
+
+**读图原则：** 每张图先看中文节点，再看箭头方向；英文只作为术语索引，不要求读者先掌握英文。
+
 ## 1. 文档目的与边界
 
 本文是 Xinglv 全场景 Agent 系统的新架构蓝图，不以既有仓库实现、旧 PRD 或旧技术决策作为设计前提。本文先定义系统职责、控制边界和关键执行链路，再选择具体技术。
@@ -61,32 +83,32 @@
 
 ~~~mermaid
 flowchart TB
-    USER["用户入口<br/>对话 / 简历 / 附件 / 插件 / 页面操作"]
+    USER["用户入口（User Entry）<br/>对话 / 简历 / 附件 / 插件 / 页面操作"]
 
     subgraph INT["① 意图与上下文智能层"]
-      INPUT["Input Normalizer"]
-      INTENT["Intent Intelligence<br/>意图识别 / 多目标识别"]
-      CONTEXT["Context Intelligence<br/>Session / Memory / Resource"]
-      ROUTER["Intent Router"]
+      INPUT["输入标准化（Input Normalizer）"]
+      INTENT["用户意图理解（Intent Intelligence）<br/>意图识别 / 多目标识别"]
+      CONTEXT["上下文理解（Context Intelligence）<br/>Session / Memory / Resource"]
+      ROUTER["意图路由器（Intent Router）"]
       INPUT --> INTENT --> CONTEXT --> ROUTER
     end
 
     subgraph PLAN["② 目标规划与能力层"]
-      GOAL["Goal Planner"]
-      DAG["Task Planner / Dynamic DAG"]
-      CAP["Capability Registry<br/>Agent / Skill / Tool / Subgraph"]
-      VALID["Plan Validator<br/>权限 / 依赖 / 风险 / 预算"]
+      GOAL["目标规划器（Goal Planner）"]
+      DAG["任务规划器 / 动态任务依赖图（Task Planner / Dynamic DAG）"]
+      CAP["能力注册中心（Capability Registry）<br/>Agent / Skill / Tool / Subgraph"]
+      VALID["计划校验器（Plan Validator）<br/>权限 / 依赖 / 风险 / 预算"]
       GOAL --> DAG --> CAP --> VALID
     end
 
     subgraph RUNTIME["③ Agent Harness / Runtime"]
-      RUN["Run Manager"]
-      SCHED["Task Scheduler"]
-      WORKER["Worker Pool"]
-      GRAPH["Graph Executor"]
-      STATE["State Manager"]
-      CHECK["Checkpoint / Recovery"]
-      STOP["Retry / Budget / Stop Policy"]
+      RUN["运行管理器（Run Manager）"]
+      SCHED["任务调度器（Task Scheduler）"]
+      WORKER["工作进程池（Worker Pool）"]
+      GRAPH["工作流图执行器（Graph Executor）"]
+      STATE["状态管理器（State Manager）"]
+      CHECK["检查点 / 故障恢复（Checkpoint / Recovery）"]
+      STOP["重试 / 预算 / 停止策略（Retry / Budget / Stop Policy）"]
       RUN --> SCHED --> WORKER --> GRAPH
       GRAPH <--> STATE
       STATE <--> CHECK
@@ -94,12 +116,12 @@ flowchart TB
     end
 
     subgraph COG["④ Agent 认知与执行层"]
-      MODEL["Model Gateway"]
-      AGENT["Agent Reasoning"]
-      TOOLS["Tool Execution"]
-      RAG["Knowledge / RAG"]
-      DOMAIN["Domain Services"]
-      VERIFY["Self-Reflection / Critic / Verifier"]
+      MODEL["模型统一网关（Model Gateway）"]
+      AGENT["智能体推理（Agent Reasoning）"]
+      TOOLS["工具执行（Tool Execution）"]
+      RAG["知识检索与增强生成（Knowledge / RAG）"]
+      DOMAIN["业务领域服务（Domain Services）"]
+      VERIFY["自我反思 / 评审器 / 验证器（Self-Reflection / Critic / Verifier）"]
       AGENT <--> MODEL
       AGENT --> TOOLS
       AGENT --> RAG
@@ -111,18 +133,18 @@ flowchart TB
     end
 
     subgraph GOVERN["⑤ 人工决策与安全治理"]
-      POLICY["Risk / Permission Policy"]
-      HITL["Human-in-the-Loop"]
-      APPROVAL["Clarification / Authorization / Approval"]
+      POLICY["风险与权限策略（Risk / Permission Policy）"]
+      HITL["人在回路 / 人工参与（Human-in-the-Loop）"]
+      APPROVAL["意图澄清 / 权限授权 / 人工审批（Clarification / Authorization / Approval）"]
       POLICY --> HITL --> APPROVAL
     end
 
     subgraph DATA["⑥ 数据与结果交付层"]
-      DB["Business Database"]
-      EVENT["Event Store"]
-      ARTIFACT["Artifact / Evidence"]
-      SSE["SSE / Event Replay"]
-      OBS["Tracing / Evaluation"]
+      DB["业务数据库（Business Database）"]
+      EVENT["事件存储（Event Store）"]
+      ARTIFACT["交付产物 / 证据（Artifact / Evidence）"]
+      SSE["服务端事件推送 / 事件回放（SSE / Event Replay）"]
+      OBS["链路追踪 / 质量评测（Tracing / Evaluation）"]
       DB --> ARTIFACT
       EVENT --> SSE
       EVENT --> OBS
@@ -169,30 +191,30 @@ flowchart TB
 
 ~~~mermaid
 flowchart TD
-    A["用户输入"] --> B["输入类型识别"]
-    B --> C{"显式业务操作？"}
-    C -->|是| D["映射固定业务 Capability"]
-    C -->|否| E["模型辅助语义意图识别"]
-    E --> F["提取主意图 / 次意图 / 对象 / 约束"]
-    F --> G["Context Resolver"]
-    G --> H["绑定当前附件 / Session / 历史资源"]
-    H --> I{"意图和资源是否明确？"}
-    I -->|否| J["Clarification / Resource Selection"]
+    A["用户输入（User Input）"] --> B["输入类型识别（Input Classification）"]
+    B --> C{"是否为明确的业务操作？（Explicit Action?）"}
+    C -->|是| D["映射到固定业务能力（Map to Fixed Capability）"]
+    C -->|否| E["模型辅助理解用户意图（Model-assisted Intent Recognition）"]
+    E --> F["提取主要意图 / 次要意图 / 对象 / 约束（Extract Intent / Entities / Constraints）"]
+    F --> G["上下文与资源解析器（Context Resolver）"]
+    G --> H["绑定当前附件 / 会话 / 历史资源（Bind Current / Session / Historical Resources）"]
+    H --> I{"意图和资源是否明确？（Intent & Resource Clear?）"}
+    I -->|否| J["意图澄清 / 资源选择（Clarification / Resource Selection）"]
     J --> G
-    I -->|是| K{"请求类型？"}
-    K -->|知识问答| L["RAG QA Pipeline"]
-    K -->|单一业务任务| M["固定 Subgraph"]
-    K -->|跨领域 / 多目标| N["Goal Planner"]
-    N --> O["生成候选 DAG"]
-    O --> P["Capability Registry"]
-    P --> Q["Plan Validator"]
-    Q --> R{"计划通过？"}
-    R -->|否| S["修正计划 / 澄清 / 拒绝"]
+    I -->|是| K{"请求属于哪种类型？（Request Type?）"}
+    K -->|知识问答（Knowledge Q&A）| L["知识检索问答流程（RAG QA Pipeline）"]
+    K -->|单一业务任务（Single Business Task）| M["固定子工作流（Fixed Subgraph）"]
+    K -->|跨领域 / 多目标任务（Cross-domain / Multi-goal）| N["目标规划器（Goal Planner）"]
+    N --> O["生成候选任务依赖图（Build Candidate DAG）"]
+    O --> P["能力注册中心（Capability Registry）"]
+    P --> Q["计划校验器（Plan Validator）"]
+    Q --> R{"计划校验通过？（Plan Valid?）"}
+    R -->|否| S["修正计划 / 请求澄清 / 拒绝（Revise / Clarify / Reject）"]
     S --> N
-    R -->|是| T["创建 Run / Task"]
+    R -->|是| T["创建运行实例 / 任务（Create Run / Task）"]
     D --> T
     M --> T
-    L --> U["证据校验 / Grounded Answer"]
+    L --> U["证据校验 / 基于证据的回答（Evidence Check / Grounded Answer）"]
 ~~~
 
 ### 2.3 意图解析结果契约（概念级）
@@ -250,26 +272,26 @@ interface IntentResult {
 
 ~~~mermaid
 flowchart TD
-    A["Observe<br/>读取目标 / State / 环境"] --> B["Think<br/>分析问题与约束"]
-    B --> C["Plan<br/>选择下一步 Capability"]
-    C --> D["Policy Guard<br/>权限 / 风险 / 预算"]
-    D --> E{"允许执行？"}
-    E -->|否| H["人工决策 / 安全拒绝"]
-    E -->|是| F["Act<br/>模型 / Tool / RAG / Domain Service"]
-    F --> G["Verify<br/>Schema / Evidence / Business"]
-    G --> I{"验证通过？"}
-    I -->|否| K["错误分类与根因诊断"]
-    K --> L{"允许修复且预算充足？"}
-    L -->|是| M["定向修复 / 有限重试"]
+    A["观察：读取目标 / 状态 / 执行环境（Observe）"] --> B["思考：分析问题与约束（Think）"]
+    B --> C["规划：选择下一步能力（Plan）"]
+    C --> D["策略守卫：检查权限 / 风险 / 预算（Policy Guard）"]
+    D --> E{"是否允许执行？（Allowed?）"}
+    E -->|否| H["请求人工决策 / 安全拒绝（Human Decision / Block）"]
+    E -->|是| F["执行：调用模型 / 工具 / 知识检索 / 业务服务（Act）"]
+    F --> G["验证：结构 / 证据 / 业务规则（Verify）"]
+    G --> I{"验证是否通过？（Verified?）"}
+    I -->|否| K["错误分类与原因诊断（Error Classification & Diagnosis）"]
+    K --> L{"是否允许修复且预算充足？（Repair Allowed & Budget Available?）"}
+    L -->|是| M["针对性修复 / 有次数限制的重试（Targeted Repair / Bounded Retry）"]
     M --> F
-    L -->|否| N["部分完成 / 失败"]
-    I -->|是| J["Reflect<br/>检查目标覆盖、遗漏和矛盾"]
-    J --> O{"目标是否完成？"}
+    L -->|否| N["部分完成 / 执行失败（Partial / Failed）"]
+    I -->|是| J["反思：检查目标覆盖、遗漏与矛盾（Reflect）"]
+    J --> O{"用户目标（User Goal）是否完成？（Goal Complete?）"}
     O -->|否| C
-    O -->|是| P["持久化 Checkpoint / Artifact"]
-    P --> Q["Task / Run 验收"]
-    H --> R["等待用户决策"]
-    R --> S["重新校验授权 / 资源版本"]
+    O -->|是| P["保存检查点 / 交付产物（Persist Checkpoint / Artifact）"]
+    P --> Q["任务 / 运行实例验收（Task / Run Acceptance）"]
+    H --> R["等待用户作出决定（Wait for User Decision）"]
+    R --> S["重新检查授权 / 资源版本（Revalidate Permission / Resource Version）"]
     S --> C
 ~~~
 
@@ -305,26 +327,26 @@ flowchart TD
 
 ~~~mermaid
 flowchart TD
-    GOAL["用户目标"]
-    GOAL --> RESOLVE["解析历史简历"]
-    GOAL --> SEARCH["岗位搜索"]
-    GOAL --> KNOWLEDGE["检索相关学习资料"]
+    GOAL["用户目标（User Goal）"]
+    GOAL --> RESOLVE["解析历史简历（Resolve Historical Resume）"]
+    GOAL --> SEARCH["搜索岗位（Job Search）"]
+    GOAL --> KNOWLEDGE["检索相关学习资料（Retrieve Learning Materials）"]
 
-    RESOLVE --> PROFILE["简历能力结构化"]
-    SEARCH --> JD["岗位 JD 解析"]
+    RESOLVE --> PROFILE["提取简历能力画像（Structure Resume Profile）"]
+    SEARCH --> JD["解析岗位描述（Parse Job Description）"]
 
-    PROFILE --> MATCH["岗位匹配"]
+    PROFILE --> MATCH["简历与岗位匹配（Resume-Job Matching）"]
     JD --> MATCH
 
-    MATCH --> GAP["技能差距分析"]
+    MATCH --> GAP["分析技能差距（Skill Gap Analysis）"]
     KNOWLEDGE --> GAP
 
-    GAP --> LEARNING["学习计划生成"]
-    LEARNING --> VERIFY["质量 / 证据 / 目标覆盖验证"]
-    VERIFY --> ARTIFACT["学习计划 + 岗位匹配看板"]
+    GAP --> LEARNING["生成学习计划（Generate Learning Plan）"]
+    LEARNING --> VERIFY["检查质量 / 证据 / 目标覆盖（Quality / Evidence / Goal Coverage）"]
+    VERIFY --> ARTIFACT["学习计划 + 简历与岗位匹配（Resume-Job Matching）看板（Learning Plan + Job Match Dashboard）"]
 
-    SEARCH -.插件未连接.-> HUMAN["用户安装 / 授权招聘插件"]
-    HUMAN -.连接验证通过.-> SEARCH
+    SEARCH -.插件未连接.-> HUMAN["用户安装 / 授权招聘插件（Install / Authorize Recruitment Extension）"]
+    HUMAN -.插件连接验证通过（Connection Verified）.-> SEARCH
 ~~~
 
 ### 2.7 DAG 规则
@@ -367,34 +389,34 @@ interface TaskSpec {
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> CREATED
-    CREATED --> QUEUED
-    QUEUED --> RUNNING
+    [*] --> 已创建（CREATED）
+    已创建（CREATED） --> 排队中（QUEUED）
+    排队中（QUEUED） --> 执行中（RUNNING）
 
-    RUNNING --> CHECKPOINTED
-    CHECKPOINTED --> RUNNING
+    执行中（RUNNING） --> 已保存检查点（CHECKPOINTED）
+    已保存检查点（CHECKPOINTED） --> 执行中（RUNNING）
 
-    RUNNING --> WAITING_INPUT
-    RUNNING --> WAITING_APPROVAL
-    RUNNING --> RETRY_WAIT
-    RUNNING --> PAUSED
+    执行中（RUNNING） --> 等待用户补充信息（WAITING_INPUT）
+    执行中（RUNNING） --> 等待人工审批（WAITING_APPROVAL）
+    执行中（RUNNING） --> 等待重试（RETRY_WAIT）
+    执行中（RUNNING） --> 已暂停（PAUSED）
 
-    WAITING_INPUT --> QUEUED: 用户补充并校验
-    WAITING_APPROVAL --> QUEUED: 批准并重新校验
-    WAITING_APPROVAL --> CANCELLED: 用户拒绝
-    RETRY_WAIT --> QUEUED: 重试条件满足
-    PAUSED --> QUEUED: 用户继续
+    等待用户补充信息（WAITING_INPUT） --> 排队中（QUEUED）: 用户补充并校验
+    等待人工审批（WAITING_APPROVAL） --> 排队中（QUEUED）: 批准并重新校验
+    等待人工审批（WAITING_APPROVAL） --> 已取消（CANCELLED）: 用户拒绝
+    等待重试（RETRY_WAIT） --> 排队中（QUEUED）: 重试条件满足
+    已暂停（PAUSED） --> 排队中（QUEUED）: 用户继续
 
-    RUNNING --> SUCCEEDED: 全部必需目标完成
-    RUNNING --> PARTIAL: 允许部分完成
-    RUNNING --> FAILED: 不可恢复错误
-    RUNNING --> CANCELLED: 用户停止
+    执行中（RUNNING） --> 成功完成（SUCCEEDED）: 全部必需目标完成
+    执行中（RUNNING） --> 部分完成（PARTIAL）: 允许部分完成
+    执行中（RUNNING） --> 执行失败（FAILED）: 不可恢复错误
+    执行中（RUNNING） --> 已取消（CANCELLED）: 用户停止
 
-    QUEUED --> CANCELLED
-    SUCCEEDED --> [*]
-    PARTIAL --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
+    排队中（QUEUED） --> 已取消（CANCELLED）
+    成功完成（SUCCEEDED） --> [*]
+    部分完成（PARTIAL） --> [*]
+    执行失败（FAILED） --> [*]
+    已取消（CANCELLED） --> [*]
 ~~~
 
 ### 2.9 核心运行对象
@@ -449,31 +471,31 @@ SSE 断开、浏览器刷新和切换页面不得自动改变后台 Run 状态�
 
 ~~~mermaid
 flowchart TB
-    X["Xinglv Agent System"]
+    X["行履 Agent 系统（Xinglv Agent System）"]
 
-    X --> A["智能与知识层"]
-    X --> B["规划与编排层"]
-    X --> C["执行与集成层"]
-    X --> D["治理与可靠性层"]
+    X --> A["智能与知识层（Intelligence & Knowledge）"]
+    X --> B["规划与任务编排层（Planning & Orchestration）"]
+    X --> C["执行与系统集成层（Execution & Integration）"]
+    X --> D["治理与可靠性层（Governance & Reliability）"]
 
-    A --> A1["Model Gateway"]
-    A --> A2["RAG / Retrieval"]
-    A --> A3["Reflection / Verifier"]
+    A --> A1["模型统一网关（Model Gateway）"]
+    A --> A2["检索增强生成 / 知识检索（RAG / Retrieval）"]
+    A --> A3["自我反思 / 结果验证（Reflection / Verifier）"]
 
-    B --> B1["Goal / DAG Planner"]
-    B --> B2["Capability Registry"]
-    B --> B3["LangGraph 候选 Graph Engine"]
+    B --> B1["目标 / 任务依赖图规划器（Goal / DAG Planner）"]
+    B --> B2["能力注册中心（Capability Registry）"]
+    B --> B3["LangGraph 候选工作流图引擎（Candidate Graph Engine）"]
 
-    C --> C1["Tool Execution"]
-    C --> C2["Domain Services"]
-    C --> C3["MCP Adapter（按需）"]
+    C --> C1["工具执行（Tool Execution）"]
+    C --> C2["业务领域服务（Domain Services）"]
+    C --> C3["MCP 工具连接适配器（按需）（MCP Adapter）"]
 
-    D --> D1["Runtime / Scheduler"]
-    D --> D2["Human Governance"]
-    D --> D3["Checkpoint / Event Store"]
-    D --> D4["Budget / Stop / Recovery"]
+    D --> D1["运行时 / 任务调度器（Runtime / Scheduler）"]
+    D --> D2["人工决策与权限治理（Human Governance）"]
+    D --> D3["检查点 / 事件存储（Checkpoint / 事件存储（Event Store））"]
+    D --> D4["预算 / 停止 / 恢复（Budget / Stop / Recovery）"]
 
-    B3 -.图执行而非完整业务生命周期.-> D1
+    B3 -.只负责工作流图执行，不负责完整业务生命周期（Graph Execution Only）.-> D1
 ~~~
 
 ### 2.12 技术候选与初步定位
