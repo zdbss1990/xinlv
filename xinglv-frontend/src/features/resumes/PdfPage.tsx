@@ -20,7 +20,8 @@ function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, hei
 }
 
 export type ResumeSection = {
-  id: string; title: string; kind: string; text: string; confirmed: boolean
+  id: string; logical_id?: string; parent_id?: string | null; slice_id?: string; page?: number
+  title: string; kind: string; text: string; confirmed: boolean
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
 }
 
@@ -66,9 +67,9 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
   }, [pdf, page, visible])
   useEffect(() => {
     const section = sections.find(item => item.id === initialPrompt?.section)
-    if (section?.regions[0]?.page === page && initialPrompt) {
+    if (section?.page === page && initialPrompt) {
       canvas.current?.scrollIntoView({ block: 'nearest' })
-      setOpenSection(section.id)
+      setOpenSection(`${section.id}:region:0`)
       setInstruction(initialPrompt.text)
       setShortcutIds(initialPrompt.shortcutIds)
       setConfirmed(true)
@@ -79,59 +80,46 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
     {error && <p role="alert">本页无法渲染。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
-      {frame && sections.map(section => {
-        const regions = section.regions.filter(region => region.page === page)
-        if (!regions.length) return null
-        const [x, y, right, bottom] = [0, 1, 2, 3].map((axis) =>
-          (axis < 2 ? Math.min : Math.max)(...regions.map(region => region.bbox[axis])))
-        const position = blockPosition([x,y,right,bottom], frame.width, frame.height, frame.rotation)
-        const top = parseFloat(String(position.top))
-        const bottomEdge = top + parseFloat(String(position.height))
-        const height = bottomEdge - top
-        const neighbors = sections.filter(item => item.id !== section.id)
-          .flatMap(item => item.regions.filter(region => region.page === page))
-          .map(region => blockPosition(region.bbox, frame.width, frame.height, frame.rotation))
-        const above = Math.max(0, ...neighbors.map(region => parseFloat(String(region.top)) + parseFloat(String(region.height)))
-          .filter(edge => edge <= top + 0.001))
-        const below = Math.min(100, ...neighbors.map(region => parseFloat(String(region.top)))
-          .filter(edge => edge >= bottomEdge - 0.001))
-        const padding = (gap: number) => `max(-8px, ${height > 0 ? -Math.max(0, gap) / height * 100 : 0}%)`
-        const style = { ...position, '--pdf-pad-top': padding(top - above), '--pdf-pad-bottom': padding(below - bottomEdge) } as CSSProperties
-        return <Popover key={section.id} trigger="click" open={openSection === section.id}
-          onOpenChange={open => {
-            if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
-            setOpenSection(open ? section.id : undefined)
-          }}
-          content={<div className="w-[min(360px,75vw)] text-xs">
-            <strong className="mb-2 block">修改「{section.title}」</strong>
-            {!section.confirmed && <label className="my-2 flex gap-2"><input type="checkbox" checked={confirmed}
-              onChange={event => setConfirmed(event.target.checked)} />确认高亮范围是要改写的模块</label>}
-            <Input.TextArea aria-label="修改要求" placeholder="这块内容怎么改？" value={instruction}
-              onChange={event => setInstruction(event.target.value)} />
-            <div className="my-2 flex flex-wrap gap-1">
-              {rewriteShortcuts.map(item => <Tag.CheckableTag key={item.id}
-                style={shortcutIds.includes(item.id)
-                  ? { backgroundColor: '#e0e7ff', color: '#1e40af' }
-                  : { backgroundColor: '#f1f5f9', color: '#334155' }}
-                checked={shortcutIds.includes(item.id)}
-                {...{
-                  role: 'checkbox', tabIndex: 0, 'aria-checked': shortcutIds.includes(item.id),
-                  onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
-                    if (event.key !== ' ' && event.key !== 'Enter') return
-                    event.preventDefault()
-                    event.currentTarget.click()
-                  },
-                }}
-                onChange={checked => setShortcutIds(current => checked
-                  ? [...current, item.id] : current.filter(id => id !== item.id))}>{item.label}</Tag.CheckableTag>)}
-            </div>
-            <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
-              onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
-          </div>}>
-          <button type="button" aria-label={`选择模块：${section.title}`} aria-pressed={active === section.id || openSection === section.id}
-            className="pdf-block-hitbox" style={style} />
-        </Popover>
-      })}
+      {frame && sections.flatMap(section => section.regions
+        .filter(region => region.page === page)
+        .map((region, regionIndex) => {
+          const position = blockPosition(region.bbox, frame.width, frame.height, frame.rotation)
+          const hitboxId = `${section.id}:region:${regionIndex}`
+          return <Popover key={hitboxId} trigger="click" open={openSection === hitboxId}
+            onOpenChange={open => {
+              if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
+              setOpenSection(open ? hitboxId : undefined)
+            }}
+            content={<div className="w-[min(360px,75vw)] text-xs">
+              <strong className="mb-2 block">修改「{section.title} · 第 {page} 页」</strong>
+              {!section.confirmed && <label className="my-2 flex gap-2"><input type="checkbox" checked={confirmed}
+                onChange={event => setConfirmed(event.target.checked)} />确认高亮范围是要改写的模块</label>}
+              <Input.TextArea aria-label="修改要求" placeholder="这块内容怎么改？" value={instruction}
+                onChange={event => setInstruction(event.target.value)} />
+              <div className="my-2 flex flex-wrap gap-1">
+                {rewriteShortcuts.map(item => <Tag.CheckableTag key={item.id}
+                  style={shortcutIds.includes(item.id)
+                    ? { backgroundColor: '#e0e7ff', color: '#1e40af' }
+                    : { backgroundColor: '#f1f5f9', color: '#334155' }}
+                  checked={shortcutIds.includes(item.id)}
+                  {...{
+                    role: 'checkbox', tabIndex: 0, 'aria-checked': shortcutIds.includes(item.id),
+                    onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
+                      if (event.key !== ' ' && event.key !== 'Enter') return
+                      event.preventDefault()
+                      event.currentTarget.click()
+                    },
+                  }}
+                  onChange={checked => setShortcutIds(current => checked
+                    ? [...current, item.id] : current.filter(id => id !== item.id))}>{item.label}</Tag.CheckableTag>)}
+              </div>
+              <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
+                onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
+            </div>}>
+            <button type="button" aria-label={`选择模块：${section.title}，第 ${page} 页`} aria-pressed={active === section.id || Boolean(openSection?.startsWith(`${section.id}:region:`))}
+              className="pdf-block-hitbox" style={position} />
+          </Popover>
+        }))}
     </div>
   </section>
 }

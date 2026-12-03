@@ -7,7 +7,7 @@ from rewrite_sections import group_blocks
 
 
 class PdfProjectBoundariesTest(unittest.TestCase):
-    def test_title_and_right_date_in_separate_pdf_objects(self):
+    def test_project_sections_are_split_into_page_scoped_slices(self):
         with fitz.open() as doc:
             first = doc.new_page()
             first.insert_text((40, 60), "项目经历", fontname="china-s")
@@ -22,17 +22,20 @@ class PdfProjectBoundariesTest(unittest.TestCase):
             second.insert_text((40, 100), "Second role")
             second.insert_text((40, 116), "Second result")
             groups = group_blocks(extract_pdf_blocks(doc[0], 1) + extract_pdf_blocks(doc[1], 2))
-        self.assertEqual(len(groups), 2)
-        one, two = groups
-        self.assertTrue(one["title"].startswith("First Project"))
-        self.assertTrue(two["title"].startswith("Second Project"))
-        self.assertEqual(one["text"], "First role\nFirst result\nFirst continuation")
-        self.assertEqual(two["text"], "Second role\nSecond result")
-        self.assertEqual({region["page"] for region in one["regions"]}, {1, 2})
-        self.assertLess(max(region["bbox"][3] for region in one["regions"] if region["page"] == 2),
-                        min(region["bbox"][1] for region in two["regions"]))
+        self.assertEqual(len(groups), 3)
+        first_slice, continuation, second_project = groups
+        self.assertEqual(first_slice["page"], 1)
+        self.assertEqual(continuation["page"], 2)
+        self.assertEqual(second_project["page"], 2)
+        self.assertEqual(first_slice["text"], "First role\nFirst result")
+        self.assertEqual(continuation["text"], "First continuation")
+        self.assertEqual(second_project["text"], "Second role\nSecond result")
+        for section in groups:
+            self.assertLessEqual(len({region["page"] for region in section["regions"]}), 1)
+            self.assertTrue(all(anchor.startswith(f"page:{section['page']}:") for anchor in section["anchors"]))
+        self.assertEqual(continuation["parent_id"], first_slice["logical_id"])
 
-    def test_employment_continues_across_page_until_next_dated_title(self):
+    def test_employment_continuation_is_a_separate_page_slice(self):
         with fitz.open() as doc:
             first = doc.new_page()
             first.insert_text((40, 50), "工作经历", fontname="china-s")
@@ -47,9 +50,26 @@ class PdfProjectBoundariesTest(unittest.TestCase):
             second.insert_text((440, 98), "2024.07至今", fontname="china-s")
             second.insert_text((40, 120), "Third result")
             groups = group_blocks(extract_pdf_blocks(doc[0], 1) + extract_pdf_blocks(doc[1], 2))
-        self.assertEqual(len(groups), 3)
-        self.assertEqual([item["title"].split()[0] for item in groups], ["First", "Second", "Third"])
-        self.assertEqual(groups[1]["text"], "Second result\nSecond result continued")
-        self.assertEqual(groups[2]["text"], "Third result")
-        self.assertEqual({region["page"] for region in groups[1]["regions"]}, {1, 2})
-        self.assertLess(groups[1]["regions"][-1]["bbox"][3], groups[2]["regions"][0]["bbox"][1])
+        self.assertEqual(len(groups), 4)
+        self.assertEqual(groups[0]["page"], 1)
+        self.assertEqual(groups[1]["page"], 1)
+        self.assertEqual(groups[2]["page"], 2)
+        self.assertEqual(groups[3]["page"], 2)
+        self.assertEqual(groups[1]["text"], "Second result")
+        self.assertEqual(groups[2]["text"], "Second result continued")
+        self.assertEqual(groups[2]["parent_id"], groups[1]["logical_id"])
+        self.assertEqual(groups[3]["text"], "Third result")
+
+    def test_multiple_regions_remain_disjoint_and_page_local(self):
+        blocks = [
+            {"anchor": "page:1:line:1", "page": 1, "bbox": [10, 10, 80, 20], "text": "项目经历"},
+            {"anchor": "page:1:line:2", "page": 1, "bbox": [10, 40, 80, 50], "text": "First result"},
+            {"anchor": "page:1:line:3", "page": 1, "bbox": [10, 90, 80, 100], "text": "Second result"},
+            {"anchor": "page:2:line:1", "page": 2, "bbox": [10, 5, 80, 15], "text": "Continuation"},
+        ]
+        groups = group_blocks(blocks)
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[0]["page"], 1)
+        self.assertEqual(len(groups[0]["regions"]), 3)
+        self.assertEqual(groups[1]["page"], 2)
+        self.assertEqual(len(groups[1]["regions"]), 1)
