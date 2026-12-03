@@ -94,17 +94,19 @@ def model_reply(history, text, evidence):
 def messages(session_id: str):
     from app import db
     with db() as conn:
-        return [dict(row) for row in conn.execute(
+        rows = conn.execute(
             """SELECT m.id,m.role,m.body AS text,
                       s.id AS suggestion_id,s.state AS suggestion_state,
                       j.section_title AS section_title,j.base_version AS source_version,
+                      CASE WHEN m.role='user' THEN j.shortcut_ids END AS shortcut_ids,
                       CASE WHEN j.run_id IS NOT NULL THEN m.run_id END AS rewrite_run,
                       CASE WHEN j.run_id IS NOT NULL THEN r.status END AS rewrite_status
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
                LEFT JOIN rewrite_runs j ON j.run_id=m.run_id
                LEFT JOIN runs r ON r.id=m.run_id
-               WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))]
+               WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
+        return [{**dict(row), "shortcut_ids": json.loads(row["shortcut_ids"] or "[]")} for row in rows]
 
 
 @router.post("/{session_id}/messages")

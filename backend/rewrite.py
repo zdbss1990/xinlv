@@ -15,13 +15,26 @@ from resumes import write_version
 
 router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
+PROMPT_TEMPLATE_VERSION = 1
+SHORTCUT_TEMPLATES = {
+    1: {
+        "concise": "精简表述，保留原文事实和关键信息。",
+        "highlight_results": "突出原文已有成果，禁止新增未经证实的数据。",
+        "quantify": "标出可补充量化依据的位置，禁止编造数字。",
+        "rephrase": "使用更清楚的表达，保留原意。",
+        "emphasize_contribution": "突出原文已有的个人贡献，不扩大职责。",
+        "tailor_to_job": "结合已提供的岗位 JD 调整表述，岗位要求不能当作个人经历。",
+    }
+}
+
 
 
 class RewriteRequest(BaseModel):
     source_id: str
     section_id: str
     version: int = Field(ge=0)
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(default="", max_length=4000)
+    shortcut_ids: list[str] = Field(default_factory=list, max_length=30)
     jd: str | None = Field(default=None, max_length=6000)
     parent_suggestion: str | None = None
     confirmed: bool = False
@@ -136,7 +149,10 @@ def execute(run):
             fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
             return
         audit(conn, row, "bind_section", "verified", started)
-        waiting = needs_jd(row["instruction"]) and not row["jd"]
+        shortcut_ids = json.loads(row["shortcut_ids"])
+        directives = SHORTCUT_TEMPLATES[row["prompt_template_version"]]
+        waiting = (needs_jd(row["instruction"]) or "tailor_to_job" in shortcut_ids) and not row["jd"]
+        instruction = "\n".join([*(directives[item] for item in shortcut_ids), row["instruction"]]).strip()
         audit(conn, row, "load_evidence", "waiting_input" if waiting else "verified", started)
         if waiting:
             checkpoint(conn, row, "waiting_input", "load_evidence", "JD_REQUIRED")
@@ -144,7 +160,7 @@ def execute(run):
         checkpoint(conn, row, "running", "generate_candidate", "MODEL_REQUESTED")
         original = section["text"]
     started = time.monotonic()
-    reason, result = rewrite_candidate(original, row["instruction"], row["jd"])
+    reason, result = rewrite_candidate(original, instruction, row["jd"])
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
@@ -183,9 +199,17 @@ def document(session: str, source: str):
 @router.post("/{session}/runs", status_code=202)
 def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, idempotency_key: uuid.UUID = Header()):
     from app import db, replay
-    if not body.text.strip():
+    shortcut_ids = list(dict.fromkeys(body.shortcut_ids))
+    if any(item not in SHORTCUT_TEMPLATES[PROMPT_TEMPLATE_VERSION] for item in shortcut_ids):
+        raise HTTPException(422, "UNKNOWN_SHORTCUT")
+    text = body.text.strip()
+    if not text and not shortcut_ids:
         raise HTTPException(422, "INSTRUCTION_REQUIRED")
-    scope, key, fingerprint = f"rewrite:{session}", str(idempotency_key), digest(body.model_dump_json())
+    # Preserve the old fingerprint for text-only retries created before migration.
+    frozen = body.model_copy(update={"shortcut_ids": shortcut_ids})
+    scope, key, fingerprint = f"rewrite:{session}", str(idempotency_key), digest(
+        frozen.model_dump_json(exclude={"shortcut_ids"} if not shortcut_ids else None)
+    )
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         existing = replay(conn, scope, key, fingerprint)
@@ -205,10 +229,12 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
                 raise HTTPException(409, "PARENT_SCOPE_MISMATCH")
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, "resume_section_rewrite", "queued", 1, "ACCEPTED"))
-        conn.execute("INSERT INTO rewrite_runs VALUES(?,?,?,?,?,?,?,?,?)",
+        conn.execute("""INSERT INTO rewrite_runs(run_id,source_id,section_id,section_title,base_version,
+                     section_hash,instruction,jd,parent_suggestion,shortcut_ids,prompt_template_version)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                      (run, body.source_id, body.section_id, section["title"], body.version, digest(section["text"]),
-                      body.text.strip(), body.jd, body.parent_suggestion))
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run, session, run, "user", body.text))
+                      text, (body.jd or "").strip() or None, body.parent_suggestion, json.dumps(shortcut_ids), PROMPT_TEMPLATE_VERSION))
+        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run, session, run, "user", text))
         result = checkpoint(conn, run_row(conn, run), "queued", "bind_section", "ACCEPTED")
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
     background.add_task(execute, run)
@@ -286,7 +312,7 @@ def suggestion(session: str, run: str):
             raise HTTPException(404, "SUGGESTION_UNAVAILABLE")
         return {**dict(value), "section_id": row["section_id"], "source_id": row["source_id"],
                 "base_version": row["base_version"], "version": linked["active_version"] if linked else 0,
-                "instruction": row["instruction"]}
+                "instruction": row["instruction"], "shortcut_ids": json.loads(row["shortcut_ids"])}
 
 
 @router.post("/{session}/suggestions/{run}/commands")

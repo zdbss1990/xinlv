@@ -1,3 +1,4 @@
+import type { ShortcutId } from '../resumes/rewriteShortcuts'
 import { jobs } from '../jobs/data.ts'
 
 export const skills = ['岗位筛选', '核对通勤', '简历优化', '面试准备', '自由对话'] as const
@@ -13,6 +14,7 @@ export type Message = {
   progress?: string
   partial?: boolean
   attachments?: string[]
+  shortcut_ids?: ShortcutId[]
   section_title?: string
   source_version?: number
   suggestion_id?: string

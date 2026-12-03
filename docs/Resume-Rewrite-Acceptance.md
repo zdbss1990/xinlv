@@ -68,3 +68,29 @@ apply → undo → 当前版本 v2
 ```
 
 改写使用固定 Python 节点与 SQLite 状态恢复。现有 `checkpoints` 存每代最后的节点，`rewrite_runs` 保存冻结的模块版本与输入引用数据。该实现未引入 LangGraph。已派发模型请求时如果进程中断，任务标记失败并可重新发送，避免在请求是否计费未知时自动重跑。队列和等待输入的任务可以在进程重启后继续。部署仍为单机单服务，沿用当前会话范围校验。
+
+## 快捷 TAG 与输入栏增量验收
+
+日期 2026-12-03。复用同一套 FastAPI、受控模型服务和 Chromium 测试环境。
+
+| 场景 | 结果 | 证据 |
+|---|---|---|
+| 自由对话、导入按钮、文件卡同排 | 通过 | Chromium 检查工具栏 `nowrap`、文件区溢出可横滚、长文件名省略。1400px 级桌面和 900px 视口通过 |
+| PDF 选区留白 | 通过 | 描边扩展 8px，页面容器裁切描边。覆盖样式 `pointer-events: none`，点击范围仍然是原矩形。原有 PDF 预览与替换回归通过 |
+| 快捷项默认背景、多选和反选 | 通过 | Chromium 检查未选有背景、选中颜色切换、两个标签可同时选中、重按后取消 |
+| 只选 TAG，未填写文字 | 通过 | Chromium 验证引入不发请求，Enter 发出 `text=""` 与所选 ID。Python 返回 202，并把白名单指令交给受控模型 |
+| 删除快捷 TAG 或模块 TAG | 通过 | 请求记录显示删去的 ID 未发送，其余 ID 和手写要求保留。移除模块后快捷项一并移除，手写要求仍在 |
+| 空请求、未知 ID、快捷项触发补 JD | 通过 | Python 用例检查空白与未知 ID 返回 422；仅选 `tailor_to_job` 进入 `waiting_input`，补 JD 后同一 run 成功。真实重启 smoke 也通过 |
+| 历史恢复和原链路回归 | 通过 | 刷新后从历史打开，继续调整恢复上次快捷项；修改后新 run 关联上一建议。旧的纯文字改写、对比、替换、撤回及普通聊天测试通过 |
+| Windows 实机、真实模型的改写质量 | 未验证 | 本轮只用云端 Chromium 与受控模型验证交互和请求契约 |
+
+复测命令（启动受控模型、隔离服务，并按上文配置浏览器环境）：
+
+```bash
+(cd backend && python -m unittest discover -s tests -v)
+npm --prefix xinglv-frontend run build
+npm --prefix xinglv-frontend test
+python backend/tests/rewrite_restart_smoke.py
+XINGLV_TEST_URL=http://127.0.0.1:15178/ node xinglv-frontend/tests/rewrite-shortcuts.browser.mjs
+XINGLV_TEST_URL=http://127.0.0.1:15178/ node xinglv-frontend/tests/rewrite.browser.mjs
+```

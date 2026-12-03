@@ -1,9 +1,10 @@
+import type { ShortcutId } from './rewriteShortcuts'
 import type { ResumeSection } from './PdfPage'
 
 export type RewriteDocument = { source_id: string; version: number; sections: ResumeSection[] }
 export type RewriteSuggestion = {
   id: string; source_id: string; section_id: string; before_text: string; proposed: string
-  instruction: string; base_version: number; version: number; state: string
+  instruction: string; shortcut_ids: ShortcutId[]; base_version: number; version: number; state: string
 }
 export type RewriteRun = { run_id: string; status: string; generation: number; reason: string }
 
@@ -16,6 +17,8 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
   const data = await response.json()
   if (!response.ok) {
     const messages: Record<string, string> = {
+      INSTRUCTION_REQUIRED: '请选择至少一个快捷项或填写修改要求。',
+      UNKNOWN_SHORTCUT: '快捷项已失效，请重新选择。',
       VERSION_CONFLICT: '简历版本已变化，请重新选择并对比。',
       SUGGESTION_STATE_CHANGED: '建议状态已变化，请刷新后重试。',
       SOURCE_UNAVAILABLE: '简历来源已失效。',

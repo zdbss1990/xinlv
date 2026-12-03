@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Input, Popover } from 'antd'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { Input, Popover, Tag } from 'antd'
 import { getDocument, GlobalWorkerOptions, type RenderTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { Button } from '../../components/ui'
+import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
 GlobalWorkerOptions.workerSrc = worker
 
@@ -18,12 +19,6 @@ function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, hei
   return { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }
 }
 
-const suggestions = [
-  { label: '更简洁', instruction: '请精简所选段落，保留原有事实和关键信息。' },
-  { label: '突出成果', instruction: '请突出所选段落中已有的成果，不新增未经证实的数据。' },
-  { label: '换个说法', instruction: '请给所选段落一个更清楚的表达版本，保留原意。' },
-]
-
 export type ResumeSection = {
   id: string; title: string; kind: string; text: string; confirmed: boolean
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
@@ -31,13 +26,14 @@ export type ResumeSection = {
 
 function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
   pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; active?: string
-  initialPrompt?: { section: string; text: string }
-  select: (section: ResumeSection, instruction: string, confirmed: boolean) => void
+  initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
+  select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(page === 1)
   const [frame, setFrame] = useState<{ width: number; height: number; rotation: number }>()
   const [instruction, setInstruction] = useState('')
+  const [shortcutIds, setShortcutIds] = useState<ShortcutId[]>([])
   const [openSection, setOpenSection] = useState<string>()
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState(false)
@@ -74,13 +70,14 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
       canvas.current?.scrollIntoView({ block: 'nearest' })
       setOpenSection(section.id)
       setInstruction(initialPrompt.text)
+      setShortcutIds(initialPrompt.shortcutIds)
       setConfirmed(true)
     }
   }, [initialPrompt, page, sections])
   return <section className="mb-3" aria-label={`第 ${page} 页`}>
     <small>第 {page} 页</small>
     {error && <p role="alert">本页无法渲染。</p>}
-    <div className="relative mx-auto w-full">
+    <div className="relative mx-auto w-full overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
       {frame && sections.map(section => {
         const regions = section.regions.filter(region => region.page === page)
@@ -89,7 +86,7 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
           (axis < 2 ? Math.min : Math.max)(...regions.map(region => region.bbox[axis])))
         return <Popover key={section.id} trigger="click" open={openSection === section.id}
           onOpenChange={open => {
-            if (open) { setInstruction(''); setConfirmed(section.confirmed) }
+            if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
             setOpenSection(open ? section.id : undefined)
           }}
           content={<div className="w-[min(360px,75vw)] text-xs">
@@ -99,15 +96,26 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
             <Input.TextArea aria-label="修改要求" placeholder="这块内容怎么改？" value={instruction}
               onChange={event => setInstruction(event.target.value)} />
             <div className="my-2 flex flex-wrap gap-1">
-              {[...suggestions, { label: '补充量化依据', instruction: '标出需要我补充量化依据的位置。' },
-                { label: '强调个人贡献', instruction: '突出原文已有的个人贡献。' },
-                { label: '贴合目标岗位', instruction: '请结合 JD 贴合目标岗位。' }].map(item =>
-                <Button key={item.label} tone="quiet" onClick={() => setInstruction(item.instruction)}>{item.label}</Button>)}
+              {rewriteShortcuts.map(item => <Tag.CheckableTag key={item.id}
+                style={shortcutIds.includes(item.id)
+                  ? { backgroundColor: '#e0e7ff', color: '#1e40af' }
+                  : { backgroundColor: '#f1f5f9', color: '#334155' }}
+                checked={shortcutIds.includes(item.id)}
+                {...{
+                  role: 'checkbox', tabIndex: 0, 'aria-checked': shortcutIds.includes(item.id),
+                  onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
+                    if (event.key !== ' ' && event.key !== 'Enter') return
+                    event.preventDefault()
+                    event.currentTarget.click()
+                  },
+                }}
+                onChange={checked => setShortcutIds(current => checked
+                  ? [...current, item.id] : current.filter(id => id !== item.id))}>{item.label}</Tag.CheckableTag>)}
             </div>
-            <Button tone="primary" disabled={!confirmed || !instruction.trim()}
-              onClick={() => { select(section, instruction.trim(), confirmed); setOpenSection(undefined) }}>引入对话</Button>
+            <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
+              onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
-          <button type="button" aria-label={`选择模块：${section.title}`} aria-pressed={active === section.id}
+          <button type="button" aria-label={`选择模块：${section.title}`} aria-pressed={active === section.id || openSection === section.id}
             className="pdf-block-hitbox" style={blockPosition([x,y,right,bottom], frame.width, frame.height, frame.rotation)} />
         </Popover>
       })}

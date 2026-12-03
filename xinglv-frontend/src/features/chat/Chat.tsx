@@ -1,4 +1,5 @@
 import { Dropdown } from 'antd'
+import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, CirclePause, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
@@ -51,6 +52,7 @@ export function Conversation({ session, openJob, compare }: {
           {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
           {message.role === 'user' && message.section_title && <Chip>{message.section_title}{message.source_version ? ` · v${message.source_version}` : ' · 原版'}</Chip>}
+          {message.shortcut_ids?.map(id => <Chip key={id}>{rewriteShortcuts.find(item => item.id === id)?.label ?? id}</Chip>)}
           {message.suggestion_id && <div className="flex items-center gap-2">
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
               <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}</small>}
@@ -76,10 +78,10 @@ type ComposerProps = {
   setSlots: (value: Slots) => void
   model: string
   openModel: () => void
-  resumeImport: ReactNode
+  resumeImport: (toolbar: ReactNode) => ReactNode
+  shortcutIds?: ShortcutId[]
   instruction?: { text: string }
   consumeInstruction: () => void
-  draftReset: number
   run?: Run
   send: (text: string, attachments: string[]) => Promise<void>
   pause?: () => void
@@ -92,9 +94,8 @@ const slotFields = [
   { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, instruction, consumeInstruction, draftReset, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, shortcutIds, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
-  useEffect(() => { if (draftReset) setDraft('') }, [draftReset])
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [files, setFiles] = useState<string[]>([])
@@ -104,7 +105,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
   const messageInput = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (!instruction) return
-    setDraft(current => current ? `${current.trimEnd()}\n${instruction.text}` : instruction.text)
+    setDraft(current => current.trim() === instruction.text ? current : current ? `${current.trimEnd()}\n${instruction.text}` : instruction.text)
     consumeInstruction()
     messageInput.current?.focus()
   }, [instruction, consumeInstruction])
@@ -115,9 +116,10 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
     setShowSlots(!showSlots)
     setActiveSlot(undefined)
   }
+  const canSend = hasRewriteInstruction(draft, shortcutIds ?? [])
   const submit = async () => {
-    if (sending || run || !draft.trim()) return
-    if (supportsSlots && slotFields.some(field => 'max' in field && slots[field.key] &&
+    if (sending || run || !canSend) return
+    if (!shortcutIds && supportsSlots && slotFields.some(field => 'max' in field && slots[field.key] &&
       (Number(slots[field.key]) < 0 || Number(slots[field.key]) > field.max))) {
       setShowSlots(true)
       setActiveSlot(slotFields.find(field => 'max' in field && Number(slots[field.key]) > field.max)?.key)
@@ -136,9 +138,9 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
     <form className="composer" onSubmit={event => { event.preventDefault(); submit() }}>
       {sendError && <p role="alert">{sendError}</p>}
       {sending && <p role="status">正在等待回复…</p>}
+      {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
+        options={skills} onChange={value => setSkill(value as Skill)} /></div>)}
       <div className="composer-chips">
-        <div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
-          options={skills} onChange={value => setSkill(value as Skill)} /></div>
         {supportsSlots && slotFields.filter(({ key }) => showSlots || slots[key].trim()).map(field => {
           const value = slots[field.key]
           const label = field.key === 'city' ? value : field.key === 'salary' ? `月薪 ≥ ${value}K` : `通勤 ≤ ${value} 分钟`
@@ -174,7 +176,6 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
           aria-expanded={showSlots} onClick={toggleSlots}>{showSlots ? '收起条件' : '＋ 筛选条件'}</button>}
         {files.map(name => <Chip key={name} onRemove={() => setFiles(files.filter(item => item !== name))}>{name}</Chip>)}
       </div>
-      {resumeImport}
       <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
@@ -197,7 +198,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
         {run ? <>
           <Button onClick={run.status === 'running' ? pause : resume}>{run.status === 'running' ? <><CirclePause size={15} />暂停</> : <><Play size={15} />继续</>}</Button>
           <IconButton label="停止生成" onClick={stop}><Square size={15} /></IconButton>
-        </> : <Button tone="primary" type="submit" aria-label="发送" disabled={!draft.trim()}><Send size={16} /></Button>}
+        </> : <Button tone="primary" type="submit" aria-label="发送" disabled={!canSend || sending}><Send size={16} /></Button>}
       </div>
     </form>
   </div>

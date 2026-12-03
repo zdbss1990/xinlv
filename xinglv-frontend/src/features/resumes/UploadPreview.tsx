@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Dropdown, Progress, Tag, Tooltip } from 'antd'
 import { Ellipsis, FileText } from 'lucide-react'
@@ -6,7 +6,9 @@ import { Button, IconButton } from '../../components/ui'
 import { rewriteRequest, type RewriteDocument, type RewriteSuggestion } from './rewriteApi'
 import { PdfPage, type ResumeBlock, type ResumeSection } from './PdfPage'
 
-export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string } }
+import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
+
+export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; shortcutIds: ShortcutId[] } }
 
 type Upload = { id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }
@@ -39,7 +41,7 @@ function uploadFile(file: File, sessionId: string, progress: (percent: number) =
   })
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, comparison, closeComparison, refresh, cancelInput }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, comparison, closeComparison, refresh, toolbar }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -49,7 +51,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   comparison?: RewriteSuggestion
   closeComparison: () => void
   refresh: () => Promise<void>
-  cancelInput: () => void
+  toolbar: ReactNode
   input: RefObject<HTMLInputElement>
   previewContainer: HTMLDivElement | null
   openDrawer: () => void
@@ -58,7 +60,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const [rewriteDocument, setRewriteDocument] = useState<RewriteDocument>()
   const [appliedVersion, setAppliedVersion] = useState(0)
   const [editing, setEditing] = useState(false)
-  const [prompt, setPrompt] = useState<{ section: string; text: string; parent: string }>()
+  const [prompt, setPrompt] = useState<{ section: string; text: string; parent: string; shortcutIds: ShortcutId[] }>()
   const [commandBusy, setCommandBusy] = useState(false)
   const [draft, setDraft] = useState<Draft>()
   const [open, setOpen] = useState(() => sessionStorage.getItem(`preview:${sessionId}`) ?? '')
@@ -157,8 +159,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       event.currentTarget.value = ''
       if (file) void send(file)
     }} />
-    <Button tone="quiet" disabled={Boolean(uploading)} onClick={() => input.current?.click()}>导入简历</Button>
-    <div className="resume-file-strip">
+    <div className="resume-composer-toolbar">
+    {toolbar}
+    <Button className="shrink-0" tone="quiet" disabled={Boolean(uploading)} onClick={() => input.current?.click()}>导入简历</Button>
+    <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
         <div className="min-w-0 flex-1">
@@ -202,11 +206,20 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         </div>
       })}
     </div>
+    </div>
     {error && <p role="alert">{error}</p>}
     {reference && <div className="resume-file-strip" aria-label="本轮简历引用">
-      {reference.section ? <Tag closable onClose={event => { event.preventDefault(); cancelInput() }}>
-        {reference.section.title}
-      </Tag> : reference.blocks.length ? reference.blocks.map(block =>
+      {reference.section ? <>
+        <Tag color="blue" closable onClose={event => { event.preventDefault(); selectReference(undefined) }}>
+          {reference.section.title}
+        </Tag>
+        {reference.section.shortcutIds.map(id => <Tag key={id} color="blue" closable onClose={event => {
+          event.preventDefault()
+          if (reference.section) selectReference({ ...reference, section: {
+            ...reference.section, shortcutIds: reference.section.shortcutIds.filter(item => item !== id),
+          } })
+        }}>{rewriteShortcuts.find(item => item.id === id)?.label}</Tag>)}
+      </> : reference.blocks.length ? reference.blocks.map(block =>
         <Tag key={block.anchor} closable title={block.text} onClose={event => {
           event.preventDefault()
           const blocks = reference.blocks.filter(item => item.anchor !== block.anchor)
@@ -227,17 +240,20 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           <h4>{section.title}</h4><p className="whitespace-pre-wrap">{section.text}</p>
           <Button onClick={() => {
             setEditing(false)
-            setPrompt({ section: section.id, text: '', parent: '' })
+            setPrompt({ section: section.id, text: '', parent: '', shortcutIds: [] })
           }}>修改此模块</Button>
         </section>) : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
         active={reference?.section?.id} initialPrompt={prompt}
-        select={(section, instruction, confirmed) => {
+        select={(section, instruction, confirmed, shortcutIds) => {
+          const previous = reference?.id === selected.id && reference.section?.id === section.id
+            && reference.section.version === rewriteDocument?.version ? reference.section : undefined
           selectReference({ id: selected.id, name: selected.name, blocks: [], section: {
             id: section.id, title: section.title, version: rewriteDocument?.version ?? 0,
-            confirmed, parent: prompt?.section === section.id ? prompt.parent || undefined : undefined,
+            confirmed, parent: (prompt?.section === section.id ? prompt.parent : '') || previous?.parent,
+            shortcutIds: [...new Set([...(previous?.shortcutIds ?? []), ...shortcutIds])],
           } })
-          addInstruction(instruction)
+          if (instruction) addInstruction(instruction)
           setPrompt(undefined)
         }} /> : draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
       {comparison?.source_id === selected.id && <section role="dialog" aria-label="对比改写建议"
@@ -251,7 +267,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         <div className="flex flex-wrap gap-1">
           <Button onClick={() => {
             setEditing(false)
-            setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id })
+            setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id, shortcutIds: comparison.shortcut_ids })
             closeComparison()
           }}>继续调整</Button>
           {comparison.state === 'pending' && <Button tone="primary" disabled={commandBusy}

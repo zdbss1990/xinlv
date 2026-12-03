@@ -53,11 +53,19 @@
   .drawer-body { @apply min-h-0 overflow-auto px-4; }
   .resume-file-strip { @apply flex items-center gap-2 overflow-x-auto; }
   .resume-file-strip:not(:empty) { @apply mt-1.5 pb-1; }
-  .resume-file-card { @apply flex h-12 w-56 max-w-full shrink-0 items-center gap-2 rounded-md border border-line px-2 text-xs; }
+  .resume-composer-toolbar { @apply flex min-w-0 flex-nowrap items-center gap-2; }
+  .resume-composer-toolbar .skill-control { @apply shrink-0; }
+  .resume-toolbar-files { @apply min-w-0 flex-1; }
+  .resume-toolbar-files:not(:empty) { @apply my-0 pb-0; }
+  .resume-file-card { @apply flex h-12 w-56 shrink-0 items-center gap-2 rounded-md border border-line px-2 text-xs; }
   .resume-file-card > svg { @apply shrink-0 text-brand; }
   .resume-file-name { @apply min-w-0 flex-1 truncate text-left; }
-  .pdf-block-hitbox { @apply absolute rounded-sm border border-transparent; }
-  .pdf-block-hitbox:hover, .pdf-block-hitbox:focus-visible, .pdf-block-hitbox[aria-pressed=true] {
+  .pdf-block-hitbox { @apply absolute rounded-sm; }
+  .pdf-block-hitbox::before {
+    content: '';
+    @apply pointer-events-none absolute -inset-2 rounded-md border border-transparent;
+  }
+  .pdf-block-hitbox:hover::before, .pdf-block-hitbox:focus-visible::before, .pdf-block-hitbox[aria-pressed=true]::before {
     @apply border-brand/65 bg-brand/10;
   }
   .resume-preview { @apply my-3 rounded-md border border-line p-3; }

@@ -93,7 +93,6 @@ export function App() {
   const [comparison, setComparison] = useState<RewriteSuggestion>()
   const [rewriteRun, setRewriteRun] = useState<RewriteRun>()
   const [jd, setJd] = useState('')
-  const [draftReset, setDraftReset] = useState(0)
   const [requestedPreview, setRequestedPreview] = useState<string>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
@@ -205,7 +204,7 @@ export function App() {
     try {
       if (resumeReference?.section) {
         const { section, id } = resumeReference
-        const payload = { source_id: id, section_id: section.id, version: section.version, text,
+        const payload = { source_id: id, section_id: section.id, version: section.version, text, shortcut_ids: section.shortcutIds,
           confirmed: section.confirmed, parent_suggestion: section.parent }
         const fingerprint = session.id + JSON.stringify(payload)
         if (pendingChat.current?.fingerprint !== fingerprint) {
@@ -286,12 +285,12 @@ export function App() {
             正在生成改写建议… <Button onClick={() => void commandRewrite('cancel')}>取消改写</Button>
           </div>}
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} draftReset={draftReset} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
+            model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
               reference={resumeReference} selectReference={selectResumeReference}
               addInstruction={text => setResumeInstruction({ text })} comparison={comparison}
               closeComparison={() => setComparison(undefined)} refresh={refreshMessages}
-              cancelInput={() => { selectResumeReference(undefined); setDraftReset(value => value + 1) }} requestedPreview={requestedPreview}
+              requestedPreview={requestedPreview}
               editDraft={(name, body) => {
                 navigate('resumes')
                 setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })

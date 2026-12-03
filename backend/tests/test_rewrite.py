@@ -172,3 +172,48 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(edited[1]["id"], original[1]["id"])
             self.assertEqual(edited[1]["text"], "React 40%")
             self.assertNotEqual(edited[1]["text"], original[1]["text"])
+
+    def test_shortcuts_only_freeze_known_ids_and_history(self):
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+            self.upload(client)
+            path = "/api/rewrite/session/runs"
+            for ids, detail in [([], "INSTRUCTION_REQUIRED"), (["unknown"], "UNKNOWN_SHORTCUT")]:
+                response = client.post(path, json={**self.request, "text": " ", "shortcut_ids": ids}, headers=key())
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"], detail)
+            model.assert_not_called()
+            idempotency = key()
+            request = {**self.request, "text": "", "shortcut_ids": ["concise", "concise", "highlight_results"]}
+            created = client.post(path, json=request, headers=idempotency)
+            self.assertEqual(created.status_code, 202)
+            run = created.json()["run_id"]
+            self.assertEqual(client.post(path, json=request, headers=idempotency).json(), created.json())
+            self.assertEqual(client.post(path, json={**request, "shortcut_ids": ["concise"]}, headers=idempotency).status_code, 409)
+            self.assertIn("精简表述", model.call_args.args[1])
+            self.assertIn("突出原文已有成果", model.call_args.args[1])
+            model.assert_called_once()
+            history = client.get("/api/chat/session/messages").json()
+            self.assertEqual(history[0]["text"], "")
+            self.assertEqual(history[0]["shortcut_ids"], ["concise", "highlight_results"])
+            suggestion = client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
+            self.assertEqual(suggestion["instruction"], "")
+            with sqlite3.connect(app.DATABASE) as conn:
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 1)
+
+    def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+            self.upload(client)
+            run = self.create(client, text="", shortcut_ids=["tailor_to_job"])
+            path = f"/api/rewrite/session/runs/{run}"
+            self.assertEqual(client.get(path).json()["status"], "waiting_input")
+            model.assert_not_called()
+            response = client.post(path + "/commands", headers=key(), json={
+                "action": "supply_jd", "generation": 1, "jd": "React engineer",
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(client.get(path).json()["status"], "succeeded")
+            self.assertIn("结合已提供的岗位 JD", model.call_args.args[1])
+            self.assertNotIn("精简表述", model.call_args.args[1])
+            self.assertEqual(model.call_args.args[2], "React engineer")
+            model.assert_called_once()
