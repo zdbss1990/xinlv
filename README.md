@@ -4,23 +4,35 @@
 
 ## 本机启动
 
-终端一（Python 3.12）：
+从仓库根目录运行。该目录同时有 `backend/` 和 `xinglv-frontend/`。需要 Python 3.12 和 Node.js 22 或以上。
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r backend/requirements.txt
-uvicorn --app-dir backend app:app --host 127.0.0.1 --port 8000
-```
+### 首次安装依赖
 
-Windows PowerShell 的激活命令为 `.venv\Scripts\Activate.ps1`。可用 `XINGLV_DB` 指定数据库文件，默认在启动目录创建 `xinglv.sqlite3`。当前工程面向单用户本机联调，使用单进程和回环地址。公网部署需要先完成鉴权、资源归属校验和独立解析 worker。
+Windows PowerShell：
 
-终端二（Node 22 或以上）：
-
-```bash
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 npm --prefix xinglv-frontend ci
-npm --prefix xinglv-frontend run dev -- --host 127.0.0.1
 ```
+
+macOS / Linux：
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r backend/requirements.txt
+npm --prefix xinglv-frontend ci
+```
+
+### 日常启动
+
+```bash
+npm run dev
+```
+
+这条命令会启动前端 Vite（5173）与 Python FastAPI（8000），在同一个终端显示日志。无需激活 `.venv`，按 Ctrl+C 可结束两个服务。端口冲突时会停止另一项服务并报错。可用 `XINGLV_DEV_WEB_PORT`、`XINGLV_DEV_API_PORT` 指定端口，前端代理会使用同一个后端端口设置。
+
+可用 `XINGLV_DB` 指定数据库文件，默认在仓库根目录创建 `xinglv.sqlite3`。当前工程面向单用户本机联调，使用单进程和回环地址。公网部署需要先完成鉴权、资源归属校验和独立解析 worker。
 
 打开 `http://127.0.0.1:5173` → 工作台输入框「导入简历」 → 上传 PDF → 查看处理状态 → 在右侧抽屉查看原版页面 → 刷新。可从预览进入「编辑提取文本」。新工作台从空白对话开始。Chrome 扩展按 [安装步骤](Xinglv-Chrome-Extension/INSTALL.md) 选择独立目录。
 
