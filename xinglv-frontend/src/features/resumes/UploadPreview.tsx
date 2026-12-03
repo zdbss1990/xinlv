@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { Button } from '../../components/ui'
@@ -47,23 +48,25 @@ function PdfPage({ id }: { id: string }) {
       <Button disabled={page >= count} onClick={() => setPage(value => value + 1)}>下一页</Button>
     </div>
     {error && <p role="alert">{error}</p>}
-    <canvas ref={canvas} aria-label={`简历第 ${page} 页`} style={{ maxWidth: '100%' }} />
+    <canvas ref={canvas} aria-label={`简历第 ${page} 页`} className="mx-auto block h-auto max-w-full" />
   </div>
 }
 
-export function UploadPreview({ sessionId, editDraft, attachment, selectAttachment, requestedPreview }: {
+export function UploadPreview({ sessionId, editDraft, attachment, selectAttachment, requestedPreview, input, previewContainer, openDrawer }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   attachment?: string
   selectAttachment: (id?: string) => void
   requestedPreview?: string
+  input: RefObject<HTMLInputElement>
+  previewContainer: HTMLDivElement | null
+  openDrawer: () => void
 }) {
   const [uploads, setUploads] = useState<Upload[]>([])
   const [draft, setDraft] = useState<Draft>()
-  const [open, setOpen] = useState('')
+  const [open, setOpen] = useState(() => sessionStorage.getItem(`preview:${sessionId}`) ?? '')
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const input = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState('')
   const active = uploads.filter(file => ['running', 'paused'].includes(file.status)).map(file => file.id).join(',')
   const selected = uploads.find(file => file.id === open && file.status === 'ready')
   useEffect(() => {
@@ -81,7 +84,6 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
     void request<Upload[]>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`).then(items => {
       if (!mounted) return
       setUploads(items)
-      setOpen(sessionStorage.getItem(`preview:${sessionId}`) ?? '')
     }).catch(() => { if (mounted) setError('无法连接简历处理服务。') })
     return () => { mounted = false }
   }, [sessionId])
@@ -96,14 +98,18 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
   }, [active])
   const show = (id: string) => {
     setOpen(id)
+    if (id) openDrawer()
     sessionStorage.setItem(`preview:${sessionId}`, id)
   }
+  useEffect(() => {
+    if (selected) openDrawer()
+  }, [selected?.id, openDrawer])
   useEffect(() => {
     if (requestedPreview) show(requestedPreview)
   }, [requestedPreview])
   const send = async (file: File) => {
     setError('')
-    setBusy(true)
+    setUploading(file.name)
     const data = new FormData()
     data.set('file', file)
     try {
@@ -113,7 +119,7 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
       update(state)
       show(state.id)
     } catch (cause) { setError(String(cause)) }
-    finally { setBusy(false) }
+    finally { setUploading('') }
   }
   const control = async (id: string, action: string) => {
     setError('')
@@ -124,13 +130,14 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
       }))
     } catch (cause) { setError(String(cause)) }
   }
-  return <section className="px-4 py-2" aria-label="简历 PDF 预览">
+  return <section className="px-2 py-1" aria-label="简历上传">
     <input hidden ref={input} type="file" accept=".pdf,.docx,.txt,.md" onChange={event => {
       const file = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
       if (file) void send(file)
     }} />
-    <Button disabled={busy} onClick={() => input.current?.click()}>{busy ? '上传中…' : '上传简历预览'}</Button>
+    <Button tone="quiet" disabled={Boolean(uploading)} onClick={() => input.current?.click()}>导入简历</Button>
+    {uploading && <div role="status">{uploading} · 上传中… <progress aria-label="简历上传进度" /></div>}
     {error && <p role="alert">{error}</p>}
     {uploads.map(file => <div key={file.id} className="flex flex-wrap items-center gap-2 py-1">
       <span>{file.name}</span>
@@ -143,7 +150,7 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
         onClick={() => selectAttachment(attachment === file.id ? undefined : file.id)}>
         {attachment === file.id ? '取消本轮引用' : '用于下一条消息'}
       </Button>}
-      {file.status === 'ready' && <Button onClick={() => show(open === file.id ? '' : file.id)}>{open === file.id ? '关闭预览' : '打开预览'}</Button>}
+      {file.status === 'ready' && <Button onClick={() => show(open === file.id && previewContainer ? '' : file.id)}>{open === file.id && previewContainer ? '关闭预览' : '打开预览'}</Button>}
       {file.status === 'running' && <Button onClick={() => void control(file.id, 'pause')}>暂停</Button>}
       {file.status === 'paused' && <Button onClick={() => void control(file.id, 'resume')}>继续</Button>}
       {['running', 'paused'].includes(file.status) && <Button onClick={() => void control(file.id, 'stop')}>停止</Button>}
@@ -152,12 +159,13 @@ export function UploadPreview({ sessionId, editDraft, attachment, selectAttachme
         void control(file.id, 'remove')
       } }}>移除</Button>
     </div>)}
-    {selected && <div className="max-h-[45vh] overflow-auto">
+    {selected && previewContainer && createPortal(<div className="resume-preview">
+      <h3 className="break-all">{selected.name}</h3>
       {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id} /> :
         draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
       {draft?.source_id === selected.id && (draft.blocks.length ?
-        <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>打开简历编辑</Button> :
+        <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :
         <p>当前工件未提取到正文，可以在简历模块手动补录。</p>)}
-    </div>}
+    </div>, previewContainer)}
   </section>
 }

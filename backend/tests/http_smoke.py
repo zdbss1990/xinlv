@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory() as temp, httpx.Client(base_url=URL, timeout=1
         second, ready = event(client, url + "/events", first)
         assert second > first and ready["status"] == "ready"
         pdf = client.get(url + "/pdf").raise_for_status().content
+        assert pdf == fixture, "A valid PDF preview must serve the original uploaded bytes"
         with fitz.open(stream=pdf, filetype="pdf") as doc:
             assert doc.page_count == 1 and "HTTP smoke" in doc[0].get_text()
     with sqlite3.connect(database) as conn:

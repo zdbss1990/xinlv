@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, Plus } from 'lucide-react'
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
 import { Composer, Conversation } from '../features/chat/Chat'
-import { defaultSlots, initialSessions, type Message, type Session, type Skill } from '../features/chat/conversation'
+import { defaultSlots, initialSessions, restoreSessions, type Message, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
@@ -23,10 +23,10 @@ const menu = [
   ['knowledge', '知识库', BookOpen],
 ] as const
 type Page = typeof menu[number][0]
-const restoreSessions = (saved: Session[]) => {
-  if (!Array.isArray(saved) || !saved.length) return initialSessions
-  return saved.map(session => ({ ...session, run: undefined }))
-}
+const restoreResumes = (saved: Resume[]) => Array.isArray(saved) ? saved.filter(resume =>
+  !exampleResumes.some(sample => !resume.version && sample.id === resume.id &&
+    sample.title === resume.title && sample.body === resume.body),
+) : []
 
 export function App() {
   const [sessions, setSessions, storageError] = useLocalState('sessions', initialSessions, restoreSessions)
@@ -35,7 +35,10 @@ export function App() {
   const [profile, setProfile] = useLocalState('model', defaultProfile)
   const [page, setPage] = useState<Page>('workspace')
   const [drawer, setDrawer] = useState<'queue' | 'resume' | null>(null)
-  const [resumes, setResumes] = useLocalState('resumes', exampleResumes)
+  const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null)
+  const openResumeDrawer = useCallback(() => setDrawer('resume'), [])
+  const workspaceResumeFile = useRef<HTMLInputElement>(null)
+  const [resumes, setResumes] = useLocalState<Resume[]>('resumes', [], restoreResumes)
   const [savedResumes, setSavedResumes] = useState<Resume[]>([])
   useEffect(() => {
     const abort = new AbortController()
@@ -113,7 +116,7 @@ export function App() {
     setDocument(undefined)
     setPage(nextPage)
   }
-  const importResume = () => resumeFile.current?.click()
+  const importResume = () => (page === 'workspace' ? workspaceResumeFile : resumeFile).current?.click()
   const editImportedResume = async (file: File) => {
     const generation = ++importGeneration.current
     setImportError('')
@@ -143,7 +146,7 @@ export function App() {
   }
   const send = async (text: string, files: string[]) => {
     if (sending) throw new Error('上一轮正在提交')
-    if (files.length) throw new Error('请通过「上传简历预览」上传后，点击「用于下一条消息」。')
+    if (files.length) throw new Error('请通过「导入简历」上传后，点击「用于下一条消息」。')
     setChatError('')
     setSending(true)
     try {
@@ -203,16 +206,18 @@ export function App() {
       }} />
       {importError && <p className="storage-alert" role="alert">{importError} <Button tone="quiet" onClick={() => setImportError('')}>关闭</Button></p>}
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
-      <div className={`workspace-body ${drawer ? 'with-drawer' : ''}`}>
+      <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <UploadPreview key={session.id} sessionId={session.id} attachment={attachment} selectAttachment={selectAttachment} requestedPreview={requestedPreview} editDraft={(name, body) => {
-            navigate('resumes')
-            setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, ''), body })
-          }} />
           <Conversation key={session.id} session={session} openJob={setJob} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} importResume={importResume} openModel={() => setModelOpen(true)}
+            model={profile.provider} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
+              input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
+              attachment={attachment} selectAttachment={selectAttachment} requestedPreview={requestedPreview}
+              editDraft={(name, body) => {
+                navigate('resumes')
+                setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })
+              }} />} openModel={() => setModelOpen(true)}
             send={send} />
         </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
           : page === 'applications' ? <Applications entries={applications}
@@ -227,7 +232,10 @@ export function App() {
             openInterview={question => { navigate('interviews'); setRetest(question) }} />}
         {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}>
           {drawer === 'queue' ? <Queue applications={applications} open={setJob} /> :
-            <ResumeDrawer importResume={importResume} resumes={resumeLibrary} openModule={() => navigate('resumes')} />}
+            <>
+              {page === 'workspace' && <div ref={setPreviewContainer} />}
+              <ResumeDrawer importResume={importResume} resumes={resumeLibrary} openModule={() => navigate('resumes')} />
+            </>}
         </Drawer>}
       </div>
     </main>

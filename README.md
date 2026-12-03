@@ -22,7 +22,7 @@ npm --prefix xinglv-frontend ci
 npm --prefix xinglv-frontend run dev -- --host 127.0.0.1
 ```
 
-打开 `http://127.0.0.1:5173` → 工作台 → 上传 PDF 简历 → 查看处理状态和预览 → 刷新。Chrome 扩展按 [安装步骤](Xinglv-Chrome-Extension/INSTALL.md) 选择独立目录。
+打开 `http://127.0.0.1:5173` → 工作台输入框「导入简历」 → 上传 PDF → 查看处理状态 → 在右侧抽屉查看原版页面 → 刷新。可从预览进入「编辑提取文本」。新工作台从空白对话开始。Chrome 扩展按 [安装步骤](Xinglv-Chrome-Extension/INSTALL.md) 选择独立目录。
 
 ## 复测命令
 

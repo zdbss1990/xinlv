@@ -46,6 +46,7 @@
   .count { @apply rounded-md bg-selected px-1.5 text-brand; font-size: 11px; }
   .workspace-body { @apply grid flex-1 min-h-0; grid-template-columns: minmax(0, 1fr); position: relative; }
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 360px); }
+  .workspace-body.with-resume-drawer { grid-template-columns: minmax(0, 1fr) clamp(400px, 46%, 660px); }
   .drawer { @apply flex min-h-0 min-w-0 flex-col border-l border-line bg-white; }
   .drawer > header { @apply flex items-center justify-between px-4; min-height: 58px; }
   .drawer h2, .modal h2 { @apply font-semibold; font-size: 16px; }
@@ -134,6 +135,7 @@
 @media (max-width: 1080px) {
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr); }
   .drawer { position: absolute; inset: 0 0 0 auto; width: min(350px, 100%); z-index: 2; box-shadow: -8px 0 24px #20263413; }
+  .with-resume-drawer > .drawer { width: min(550px, 100%); }
 }
 @media (prefers-reduced-motion: reduce) { .caret, .dots i { animation: none; } }
 

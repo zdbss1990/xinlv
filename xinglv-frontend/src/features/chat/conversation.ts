@@ -26,7 +26,7 @@ export type Run = {
 }
 export type Session = { id: string; title: string; messages: Message[]; run?: Run }
 
-export const initialSessions: Session[] = [
+const demoSessions: Session[] = [
   { id: 'jobs', title: '筛选北京 25K+ 的产品岗位', messages: [
     { id: 'question-1', role: 'user', text: '帮我筛选北京月薪 25K 以上的产品岗位。' },
     { id: 'answer-1', role: 'assistant', text: '我筛出了 5 个符合「北京、月薪 ≥ 25K」的产品岗位。', jobIds: jobs.slice(0, 5).map(job => job.id) },
@@ -36,6 +36,22 @@ export const initialSessions: Session[] = [
     { id: 'answer-2', role: 'assistant', text: '先选一段项目经历，把你的职责、采取的动作和可以核验的成果放在同一段里。可以上传简历，或在「我的简历」里选中一段。' },
   ] },
 ]
+
+export const initialSessions: Session[] = [{ id: 'jobs', title: '新对话', messages: [] }]
+
+export function restoreSessions(saved: Session[]): Session[] {
+  if (!Array.isArray(saved) || !saved.length) return initialSessions
+  return saved.map(session => {
+    const demo = demoSessions.find(item => item.id === session.id)
+    const messages = session.messages.filter(message => !demo?.messages.some(
+      sample => sample.id === message.id && sample.role === message.role && sample.text === message.text,
+    ))
+    const title = demo?.title === session.title
+      ? messages.find(message => message.role === 'user')?.text.slice(0, 24) || '新对话'
+      : session.title
+    return { ...session, title, messages, run: undefined }
+  })
+}
 
 export function createRun(id: string, skill: Skill, query: string, slots: Slots): Run {
   if (skill === '岗位筛选' || skill === '核对通勤') {

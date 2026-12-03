@@ -222,7 +222,9 @@ def get_upload(run_id: str):
 @app.get("/api/uploads/{run_id}/pdf")
 def pdf(run_id: str):
     with db() as conn:
-        row = conn.execute("""SELECT preview FROM artifacts JOIN runs ON id=run_id
+        row = conn.execute("""SELECT CASE WHEN format='pdf' AND reason!='PDF_REPAIRED_VERIFY_PAGES'
+                                     THEN original ELSE preview END AS preview
+                              FROM artifacts JOIN runs ON id=run_id
                               WHERE id=? AND status='ready' AND removed=0""", (run_id,)).fetchone()
         if row is None or row["preview"] is None:
             raise HTTPException(404, "预览不可用")
