@@ -237,7 +237,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     {reference && <div className="resume-file-strip" aria-label="本轮简历引用">
       {reference.section ? <>
         <Tag color="blue" closable onClose={event => { event.preventDefault(); selectReference(undefined) }}>
-          {reference.section.title}
+          <span className="inline-block max-w-[min(26ch,40vw)] truncate align-bottom" title={reference.section.title}>
+            {reference.section.title}
+          </span>
         </Tag>
         {reference.section.shortcutIds.map(id => <Tag key={id} color="blue" closable onClose={event => {
           event.preventDefault()
