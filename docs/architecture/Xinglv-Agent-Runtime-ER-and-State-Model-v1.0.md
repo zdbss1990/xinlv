@@ -8,6 +8,36 @@
 
 ---
 
+## 阅读方式：中文优先，英文术语辅助
+
+本文件中的实体表名、字段名和状态枚举保留英文，以便直接映射到数据库和代码；所有实体含义、字段用途、状态说明和关系解释均以中文为主。ER 图中的英文实体名对应下方的中文实体对照表。
+
+### 核心实体中英文对照
+
+| 数据库实体 / 英文名称 | 中文名称 | 作用 |
+|---|---|---|
+| agent_session | 智能体会话 | 关联用户会话，一个会话可以包含多个运行实例 |
+| agent_run | 任务运行实例 | 一次用户目标的完整执行生命周期 |
+| agent_goal | 目标 | Run 中可单独验收的业务目标 |
+| agent_task | 子任务 | 可独立调度、执行和验收的工作单元 |
+| task_dependency | 任务依赖关系 | 记录子任务之间的先后依赖 |
+| agent_attempt | 执行尝试 | 一个子任务的一次执行过程 |
+| node_execution | 工作流节点执行记录 | 记录某次执行中的节点状态和输入输出 |
+| run_checkpoint | 运行检查点 | 保存任务恢复所需的状态快照 |
+| resource_binding | 资源绑定 | 固定本次任务使用的简历、岗位或文档版本 |
+| agent_interaction | 人机交互 | 保存澄清、选择、授权、审批等待用户响应事项 |
+| agent_approval | 人工审批记录 | 保存对具体业务动作的批准或拒绝 |
+| agent_event | 运行事件 | 记录任务状态变化，支持审计和事件回放 |
+| event_outbox | 事件待发布队列 | 确保已提交的事件最终可以被发布 |
+| agent_artifact | 交付产物 | 保存报告、简历草稿、学习计划等产物元数据 |
+| artifact_evidence | 产物证据 | 记录产物中的结论由什么来源支持 |
+| idempotency_record | 幂等记录 | 防止重试或重复点击导致副作用重复执行 |
+| run_budget_ledger | 运行预算流水 | 记录模型、工具、Token 和反思等消耗 |
+
+### 状态枚举阅读说明
+
+状态值保留英文大写，方便代码直接使用；每个状态首次出现时都应同时给出中文解释。例如，WAITING_APPROVAL 表示“等待人工审批”，RETRY_WAIT 表示“等待重试”，ABANDONED 表示“执行尝试已废弃 / 失去租约”。
+
 ## 1. 设计目标与边界
 
 本文定义 Xinglv Agent Runtime 的核心持久化模型，重点解决：
@@ -555,36 +585,36 @@ Attempt 失败不等于 Task 失败。Task 是否重试由 Retry Policy、错误
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> CREATED
-    CREATED --> QUEUED
-    QUEUED --> RUNNING
+    [*] --> 已创建（CREATED）
+    已创建（CREATED） --> 排队中（QUEUED）
+    排队中（QUEUED） --> 执行中（RUNNING）
 
-    RUNNING --> WAITING_INPUT
-    RUNNING --> WAITING_APPROVAL
-    RUNNING --> PAUSED
-    RUNNING --> RETRY_WAIT
-    RUNNING --> SUCCEEDED
-    RUNNING --> PARTIAL
-    RUNNING --> FAILED
-    RUNNING --> CANCELLED
+    执行中（RUNNING） --> 等待用户补充信息（WAITING_INPUT）
+    执行中（RUNNING） --> 等待人工审批（WAITING_APPROVAL）
+    执行中（RUNNING） --> 已暂停（PAUSED）
+    执行中（RUNNING） --> 等待重试（RETRY_WAIT）
+    执行中（RUNNING） --> 成功完成（SUCCEEDED）
+    执行中（RUNNING） --> 部分完成（PARTIAL）
+    执行中（RUNNING） --> 执行失败（FAILED）
+    执行中（RUNNING） --> 已取消（CANCELLED）
 
-    WAITING_INPUT --> QUEUED: 用户响应有效
-    WAITING_INPUT --> EXPIRED: 超时策略
-    WAITING_INPUT --> CANCELLED: 用户取消
+    等待用户补充信息（WAITING_INPUT） --> 排队中（QUEUED）: 用户响应有效
+    等待用户补充信息（WAITING_INPUT） --> 已过期（EXPIRED）: 超时策略
+    等待用户补充信息（WAITING_INPUT） --> 已取消（CANCELLED）: 用户取消
 
-    WAITING_APPROVAL --> QUEUED: 批准且复核通过
-    WAITING_APPROVAL --> CANCELLED: 拒绝
-    WAITING_APPROVAL --> EXPIRED: 审批过期
+    等待人工审批（WAITING_APPROVAL） --> 排队中（QUEUED）: 批准且复核通过
+    等待人工审批（WAITING_APPROVAL） --> 已取消（CANCELLED）: 拒绝
+    等待人工审批（WAITING_APPROVAL） --> 已过期（EXPIRED）: 审批过期
 
-    PAUSED --> QUEUED: 用户恢复
-    RETRY_WAIT --> QUEUED: 退避结束且可重试
+    已暂停（PAUSED） --> 排队中（QUEUED）: 用户恢复
+    等待重试（RETRY_WAIT） --> 排队中（QUEUED）: 退避结束且可重试
 
-    QUEUED --> CANCELLED
-    SUCCEEDED --> [*]
-    PARTIAL --> [*]
-    FAILED --> [*]
-    CANCELLED --> [*]
-    EXPIRED --> [*]
+    排队中（QUEUED） --> 已取消（CANCELLED）
+    成功完成（SUCCEEDED） --> [*]
+    部分完成（PARTIAL） --> [*]
+    执行失败（FAILED） --> [*]
+    已取消（CANCELLED） --> [*]
+    已过期（EXPIRED） --> [*]
 ~~~
 
 ---
