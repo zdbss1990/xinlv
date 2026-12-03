@@ -69,6 +69,7 @@ type ComposerProps = {
   model: string
   openModel: () => void
   importResume: () => void
+  resumeImportStatus?: ReactNode
   run?: Run
   send: (text: string, attachments: string[]) => void
   pause: () => void
@@ -81,7 +82,7 @@ const slotFields = [
   { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, importResume, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, importResume, resumeImportStatus, run, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<string[]>([])
   const [showSlots, setShowSlots] = useState(false)
@@ -147,6 +148,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, i
           aria-expanded={showSlots} onClick={toggleSlots}>{showSlots ? '收起条件' : '＋ 筛选条件'}</button>}
         {files.map(name => <Chip key={name} onRemove={() => setFiles(files.filter(item => item !== name))}>{name}</Chip>)}
       </div>
+      {resumeImportStatus}
       <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {

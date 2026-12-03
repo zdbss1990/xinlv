@@ -6,7 +6,7 @@ import { Composer, Conversation } from '../features/chat/Chat'
 import { createRun, defaultSlots, initialSessions, transition, type RunAction, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
-import { readResume } from '../features/resumes/readResume'
+import { readResume, type ResumePageProgress } from '../features/resumes/readResume'
 import { ImportedResumePreview, ResumeDrawer, type ImportedResume } from '../features/resumes/ResumeDrawer'
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
@@ -38,8 +38,10 @@ export function App() {
   const [resumes, setResumes] = useLocalState('resumes', exampleResumes)
   const [resumeDraft, setResumeDraft] = useState<Resume>()
   const [importedResume, setImportedResume] = useState<ImportedResume>()
-  const [importing, setImporting] = useState(false)
-  const [importError, setImportError] = useState('')
+  const [resumeImport, setResumeImport] = useState<{
+    fileName: string
+    result: { status: 'reading'; progress?: ResumePageProgress } | { status: 'failed'; message: string }
+  }>()
   const resumeFile = useRef<HTMLInputElement>(null)
   const importGeneration = useRef(0)
   const [records, setRecords] = useLocalState<Interview[]>('interviews', [])
@@ -68,7 +70,7 @@ export function App() {
 
   const navigate = (nextPage: Page) => {
     importGeneration.current++
-    setImporting(false)
+    setResumeImport(undefined)
     setDrawer(null)
     setResumeDraft(undefined)
     setDiscoveryJob(undefined)
@@ -80,12 +82,16 @@ export function App() {
   const importResume = () => resumeFile.current?.click()
   const editImportedResume = async (file: File) => {
     const generation = ++importGeneration.current
-    setImportError('')
-    setImporting(true)
+    setResumeImport({ fileName: file.name, result: { status: 'reading' } })
     try {
-      const body = await readResume(file)
+      const body = await readResume(file, progress => {
+        if (generation === importGeneration.current) {
+          setResumeImport({ fileName: file.name, result: { status: 'reading', progress } })
+        }
+      })
       if (generation !== importGeneration.current) return
       const resume = { id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, '') || file.name, body }
+      setResumeImport(undefined)
       if (page === 'workspace') {
         setImportedResume({ fileName: file.name, resume })
         setDrawer('resume')
@@ -94,9 +100,12 @@ export function App() {
         setResumeDraft(resume)
       }
     } catch (error) {
-      if (generation === importGeneration.current) setImportError(error instanceof Error ? error.message : '读取失败，请重试。')
-    } finally {
-      if (generation === importGeneration.current) setImporting(false)
+      if (generation === importGeneration.current) {
+        setResumeImport({
+          fileName: file.name,
+          result: { status: 'failed', message: error instanceof Error ? error.message : '读取失败，请重试。' },
+        })
+      }
     }
   }
   const saveResume = (resume: Resume) => setResumes(current => current.some(item => item.id === resume.id)
@@ -106,7 +115,7 @@ export function App() {
     setSlots(defaultSlots)
     setSelected(id)
     importGeneration.current++
-    setImporting(false)
+    setResumeImport(undefined)
     setPage('workspace')
   }
   const newSession = () => {
@@ -134,6 +143,20 @@ export function App() {
   const confirmApplication = (selectedJob: Job) => setApplications(current => current.some(item => item.jobId === selectedJob.id)
     ? current : [...current, {jobId: selectedJob.id, status: '待投递', next: ''}])
 
+  const resumeImportStatus = resumeImport && <div className="resume-import-status">
+    <FileText size={18} aria-hidden="true" />
+    <div className="min-w-0 flex-1">
+      <div className="truncate font-medium" title={resumeImport.fileName}>{resumeImport.fileName}</div>
+      {resumeImport.result.status === 'reading' ? <>
+        <div role="status">{resumeImport.result.progress
+          ? `正在解析 PDF · ${resumeImport.result.progress.completed} / ${resumeImport.result.progress.total} 页`
+          : '正在读取简历…'}</div>
+        <progress aria-label="简历读取进度" max={resumeImport.result.progress?.total} value={resumeImport.result.progress?.completed} />
+      </> : <div role="alert">{resumeImport.result.message}</div>}
+    </div>
+    {resumeImport.result.status === 'failed' && <Button tone="quiet" onClick={() => setResumeImport(undefined)}>关闭</Button>}
+  </div>
+
   return <div className="app-shell grid h-dvh overflow-hidden">
     <aside className="sidebar flex min-h-0 flex-col">
       <div className="sidebar-brand"><Brand /></div>
@@ -157,20 +180,18 @@ export function App() {
         event.currentTarget.value = ''
         if (file) void editImportedResume(file)
       }} />
-      {importing && <p className="storage-alert" role="status">正在读取简历…</p>}
-      {importError && <p className="storage-alert" role="alert">{importError} <Button tone="quiet" onClick={() => setImportError('')}>关闭</Button></p>}
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
           <Conversation key={session.id} session={session} openJob={setJob} />
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} importResume={importResume} openModel={() => setModelOpen(true)} run={session.run} send={send}
+            model={profile.provider} importResume={importResume} resumeImportStatus={resumeImportStatus} openModel={() => setModelOpen(true)} run={session.run} send={send}
             pause={() => control('pause')} resume={() => control('resume')} stop={() => control('stop')} />
         </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumes} initialJobId={discoveryJob} />
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />
-          : page === 'resumes' ? <Resumes key={resumeDraft?.id ?? 'library'} initialDraft={resumeDraft} importResume={importResume} resumes={resumes} remove={id => setResumes(current => current.filter(item => item.id !== id))} save={saveResume} />
+          : page === 'resumes' ? <Resumes key={resumeDraft?.id ?? 'library'} initialDraft={resumeDraft} importResume={importResume} importStatus={drawer !== 'resume' ? resumeImportStatus : undefined} resumes={resumes} remove={id => setResumes(current => current.filter(item => item.id !== id))} save={saveResume} />
           : page === 'interviews' ? <Interviews key={interviewTitle ?? retest ?? 'interviews'} records={records} resumes={resumes} initialTitle={interviewTitle} retest={retest}
             save={record => setRecords(current => [record, ...current.filter(item => item.id !== record.id)])}
             addLearning={addLearning} openDocument={title => { navigate('knowledge'); setDocument(title) }} />
@@ -180,6 +201,7 @@ export function App() {
         {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}>
           {drawer === 'queue' ? <Queue applications={applications} open={setJob} /> :
             <>
+              {page !== 'workspace' && resumeImportStatus}
               {importedResume && <ImportedResumePreview key={importedResume.resume.id} draft={importedResume}
                 discard={() => setImportedResume(undefined)}
                 save={resume => {

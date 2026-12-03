@@ -98,6 +98,8 @@
   .composer textarea { @apply my-1 block w-full resize-none border-0 px-2 py-1; }
   .composer-tools { @apply gap-2; }
   .composer-spacer { flex: 1; }
+  .resume-import-status { @apply my-2 flex max-w-md items-start gap-2 rounded-lg border border-line px-3 py-2 text-sm; }
+  .resume-import-status progress { @apply mt-1 block h-1.5 w-full accent-blue-600; }
   .skill-control { @apply inline-flex items-center gap-0.5 rounded-md border border-line px-1.5; }
   .skill-control select { @apply border-0 bg-transparent py-0; min-height: 27px; }
   .chip { @apply inline-flex items-center overflow-hidden rounded-md bg-selected text-brand; font-size: 12px; }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { FileText, Trash2 } from 'lucide-react'
 import { Card } from 'antd'
 import { Button, Empty, IconButton, Modal, PageTitle } from '../../components/ui'
@@ -9,7 +9,7 @@ export const exampleResumes: Resume[] = [
   { id: 'product', title: '产品经理简历', body: '求职方向 · AI 应用产品\n\n项目经历\n梳理客服场景需求，设计原型并参与上线验收。' },
 ]
 
-export function Resumes({ resumes, save, remove, initialDraft, importResume }: { resumes: Resume[]; save: (resume: Resume) => void; remove: (id: string) => void; initialDraft?: Resume; importResume: () => void }) {
+export function Resumes({ resumes, save, remove, initialDraft, importResume, importStatus }: { resumes: Resume[]; save: (resume: Resume) => void; remove: (id: string) => void; initialDraft?: Resume; importResume: () => void; importStatus?: ReactNode }) {
   const [selected, setSelected] = useState(resumes[0]?.id)
   const [editing, setEditing] = useState<Resume | undefined>(initialDraft)
   const [pendingDelete, setPendingDelete] = useState<Resume>()
@@ -19,6 +19,7 @@ export function Resumes({ resumes, save, remove, initialDraft, importResume }: {
       <Button onClick={importResume}>导入简历</Button>
       <Button tone="primary" onClick={() => setEditing({ id: crypto.randomUUID(), title: '', body: '' })}>新建简历</Button>
     </div>} />
+    {importStatus}
     <div className="module-columns narrow-first">
       <section className="resume-card-list" aria-label="简历列表">
         {resumes.length === 0 && <Empty>暂无简历，可新建或导入。</Empty>}

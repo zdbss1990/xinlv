@@ -1,16 +1,18 @@
 const supportedFormats = /\.(txt|md|pdf)$/i
 
-export async function readResume(file: File): Promise<string> {
+export type ResumePageProgress = { completed: number; total: number }
+
+export async function readResume(file: File, onPageProgress: (progress: ResumePageProgress) => void): Promise<string> {
   if (!supportedFormats.test(file.name)) {
     throw new Error('请选择 TXT、Markdown 或 PDF 简历。')
   }
 
-  const body = /\.pdf$/i.test(file.name) ? await readPdf(file) : await file.text()
+  const body = /\.pdf$/i.test(file.name) ? await readPdf(file, onPageProgress) : await file.text()
   if (!body.trim()) throw new Error('简历内容为空，请选择其他文件。')
   return body
 }
 
-async function readPdf(file: File): Promise<string> {
+async function readPdf(file: File, onPageProgress: (progress: ResumePageProgress) => void): Promise<string> {
   const [{ getDocument, GlobalWorkerOptions }, { default: workerUrl }] = await Promise.all([
     import('pdfjs-dist'),
     import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
@@ -21,6 +23,7 @@ async function readPdf(file: File): Promise<string> {
   const pages: string[] = []
   try {
     const document = await task.promise
+    onPageProgress({ completed: 0, total: document.numPages })
     for (let index = 1; index <= document.numPages; index++) {
       const page = await document.getPage(index)
       const content = await page.getTextContent()
@@ -29,6 +32,7 @@ async function readPdf(file: File): Promise<string> {
         : '').join('').trim()
       if (text) pages.push(text)
       page.cleanup()
+      onPageProgress({ completed: index, total: document.numPages })
     }
   } catch (error) {
     if (error instanceof Error && error.name === 'PasswordException') {
