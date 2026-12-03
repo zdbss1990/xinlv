@@ -96,7 +96,7 @@ def messages(session_id: str):
     with db() as conn:
         rows = conn.execute(
             """SELECT m.id,m.role,m.body AS text,
-                      s.id AS suggestion_id,s.state AS suggestion_state,
+                      s.id AS suggestion_id,s.state AS suggestion_state, s.applied_version,
                       j.section_title AS section_title,j.base_version AS source_version,
                       CASE WHEN m.role='user' THEN j.shortcut_ids END AS shortcut_ids,
                       CASE WHEN m.role='user' THEN COALESCE(f.source_id, j.source_id) END AS file_id,

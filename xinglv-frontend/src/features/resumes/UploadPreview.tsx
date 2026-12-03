@@ -41,7 +41,7 @@ function uploadFile(file: File, sessionId: string, progress: (percent: number) =
   })
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, comparison, closeComparison, refresh, toolbar }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, comparison, closeComparison, refresh, toolbar }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -55,11 +55,13 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   input: RefObject<HTMLInputElement>
   previewContainer: HTMLDivElement | null
   openDrawer: () => void
+  closeDrawer: () => void
 }) {
   const [uploads, setUploads] = useState<Upload[]>([])
   const [rewriteDocument, setRewriteDocument] = useState<RewriteDocument>()
-  const [appliedVersion, setAppliedVersion] = useState(0)
-  const [editing, setEditing] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [pendingUpload, setPendingUpload] = useState<string>()
+  const [listing, setListing] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [prompt, setPrompt] = useState<{ section: string; text: string; parent: string; shortcutIds: ShortcutId[] }>()
   const [commandBusy, setCommandBusy] = useState(false)
   const [draft, setDraft] = useState<Draft>()
@@ -68,6 +70,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const [uploading, setUploading] = useState<{ name: string; percent: number }>()
   const active = uploads.filter(file => ['running', 'paused'].includes(file.status)).map(file => file.id).join(',')
   const selected = uploads.find(file => file.id === open && file.status === 'ready')
+  const currentFile = uploads.find(file => file.status === 'ready')
+  const incoming = uploads.find(file => file.id === pendingUpload)
   useEffect(() => {
     if (!selected) return
     let active = true
@@ -83,15 +87,16 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       if (active) setRewriteDocument(data)
     }).catch(cause => { if (active) setError(String(cause)) })
     return () => { active = false }
-  }, [selected?.id, sessionId, appliedVersion])
+  }, [selected?.id, sessionId, revision])
   const update = (file: Upload) => setUploads(current => file.removed ? current.filter(item => item.id !== file.id)
     : current.some(item => item.id === file.id) ? current.map(item => item.id === file.id ? file : item) : [file, ...current])
   useEffect(() => {
     let mounted = true
     void request<Upload[]>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`).then(items => {
       if (!mounted) return
-      setUploads(items)
-    }).catch(() => { if (mounted) setError('无法连接简历处理服务。') })
+      setUploads(current => [...current, ...items.filter(item => !current.some(file => file.id === item.id))])
+      setListing('ready')
+    }).catch(() => { if (mounted) setListing('failed') })
     return () => { mounted = false }
   }, [sessionId])
   useEffect(() => {
@@ -104,11 +109,30 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     return () => sources.forEach(source => source.close())
   }, [active])
   const show = (id: string) => {
-    if (id !== open) { setEditing(false); setPrompt(undefined) }
+    if (id !== open) setPrompt(undefined)
     setOpen(id)
     if (id) openDrawer()
-    sessionStorage.setItem(`preview:${sessionId}`, id)
+    if (id) sessionStorage.setItem(`preview:${sessionId}`, id)
+    else sessionStorage.removeItem(`preview:${sessionId}`)
   }
+  useEffect(() => {
+    if (listing === 'ready' && open && !uploads.some(file => file.id === open)) show('')
+  }, [listing, open, uploads])
+  useEffect(() => {
+    if (!pendingUpload || (incoming && ['running', 'paused'].includes(incoming.status))) return
+    setPendingUpload(undefined)
+    if (!incoming) return
+    if (incoming.status === 'ready') {
+      selectReference(undefined)
+      closeComparison()
+      show(incoming.id)
+    } else {
+      setError(incoming.status === 'cancelled' ? '已停止导入简历。' : '简历处理失败，请检查文件后重试。')
+    }
+  }, [pendingUpload, incoming])
+  useEffect(() => {
+    if (previewContainer && !open && currentFile) show(currentFile.id)
+  }, [previewContainer, open, currentFile?.id])
   useEffect(() => {
     if (selected) openDrawer()
   }, [selected?.id, openDrawer])
@@ -124,10 +148,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     setCommandBusy(true)
     setError('')
     try {
-      const result = await rewriteRequest<{ version: number }>(`${sessionId}/suggestions/${comparison.id}/commands`,
+      await rewriteRequest<{ version: number }>(`${sessionId}/suggestions/${comparison.id}/commands`,
         { action, expected_version: comparison.version })
-      setAppliedVersion(result.version)
-      if (action !== 'withdraw') setEditing(true)
+      if (action !== 'withdraw') {
+        setRewriteDocument(undefined)
+        setRevision(value => value + 1)
+      }
       closeComparison()
       await refresh()
     } catch (cause) { setError(String(cause)) }
@@ -139,7 +165,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     try {
       const state = await uploadFile(file, sessionId, percent => setUploading({ name: file.name, percent }))
       update(state)
-      show(state.id)
+      setPendingUpload(state.id)
     } catch (cause) { setError(String(cause)) }
     finally { setUploading(undefined) }
   }
@@ -161,7 +187,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     }} />
     <div className="resume-composer-toolbar">
     {toolbar}
-    <Button className="shrink-0" tone="quiet" disabled={Boolean(uploading)} onClick={() => input.current?.click()}>导入简历</Button>
+    <Button className="shrink-0" tone="quiet" disabled={Boolean(uploading || pendingUpload)} onClick={() => input.current?.click()}>导入简历</Button>
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
@@ -170,7 +196,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           <Progress percent={uploading.percent} size="small" style={{ margin: 0 }} />
         </div>
       </div>}
-      {uploads.map(file => {
+      {uploads.filter(file => file.id === currentFile?.id || file.id === pendingUpload).map(file => {
         const previewing = open === file.id && Boolean(previewContainer)
         const wholeFile = reference?.id === file.id && !reference.blocks.length
         const actions = file.status === 'ready' ? [
@@ -188,12 +214,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         return <div key={file.id} className="resume-file-card">
           <FileText size={19} aria-hidden="true" />
           <Tooltip title={file.name}><button type="button" className="resume-file-name"
-            disabled={file.status !== 'ready'} onClick={() => show(previewing ? '' : file.id)}>{file.name}</button></Tooltip>
+            disabled={file.status !== 'ready'} onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</button></Tooltip>
           <Tooltip title={detail}><span className="shrink-0 text-muted">{status}</span></Tooltip>
           <Dropdown trigger={['click']} menu={{
             items: [...actions, { key: 'remove', label: '移除', danger: true }],
             onClick: ({ key }) => {
-              if (key === 'preview') show(previewing ? '' : file.id)
+              if (key === 'preview') (previewing ? closeDrawer() : show(file.id))
               else if (key === 'reference') selectReference(wholeFile ? undefined : { id: file.id, name: file.name, blocks: [] })
               else if (key === 'remove') {
                 if (!window.confirm(`移除「${file.name}」？`)) return
@@ -229,28 +255,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           {`整份简历 · ${reference.name.slice(0, 24)}`}
         </Tag>}
     </div>}
-    {selected && previewContainer && createPortal(<div className="resume-preview">
+    {previewContainer && createPortal(selected ? <div className="resume-preview">
       <h3 className="break-all">{selected.name}</h3>
-      <div className="mb-2 flex gap-2">
-        <Button aria-pressed={!editing} onClick={() => setEditing(false)}>原版 PDF</Button>
-        <Button aria-pressed={editing} onClick={() => setEditing(true)}>编辑稿</Button>
-      </div>
-      {selected.has_pdf && <p className="mb-3 text-xs text-slate-600">
-        {editing
-          ? '从上传件提取的分块文本。确认替换后，所选模块会在这里更新。'
-          : '这里显示上传件的原始排版。确认替换后的内容请在编辑稿查看。'}
-      </p>}
-      {editing && rewriteDocument?.source_id === selected.id && <p className="mb-3 text-xs font-medium">
-        {rewriteDocument.version > 0 ? `已保存 · v${rewriteDocument.version}` : '尚未应用修改'}
-      </p>}
-      {editing ? rewriteDocument?.source_id === selected.id && rewriteDocument.sections.map(section =>
-        <section key={section.id} className="mb-5">
-          <h4 className="mb-2">{section.title}</h4><p className="mb-2 whitespace-pre-wrap">{section.text}</p>
-          <Button onClick={() => {
-            setEditing(false)
-            setPrompt({ section: section.id, text: '', parent: '', shortcutIds: [] })
-          }}>修改此模块</Button>
-        </section>) : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+      {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
         active={reference?.section?.id} initialPrompt={prompt}
         select={(section, instruction, confirmed, shortcutIds) => {
@@ -274,7 +281,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         {comparison.state === 'needs_review' && <p>建议含待核对内容，不能应用。</p>}
         <div className="flex flex-wrap gap-1">
           <Button onClick={() => {
-            setEditing(false)
             setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id, shortcutIds: comparison.shortcut_ids })
             closeComparison()
           }}>继续调整</Button>
@@ -290,6 +296,18 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {!selected.has_pdf && draft?.source_id === selected.id && (draft.blocks.length ?
         <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :
         <p>当前工件未提取到正文，可以在简历模块手动补录。</p>)}
+    </div> : <div className="resume-preview-state">
+      {listing === 'failed' ? <p role="alert">无法加载简历，请刷新后重试。</p>
+        : error && !uploading && !pendingUpload ? <>
+          <p>{error}</p>
+          <Button tone="primary" onClick={() => input.current?.click()}>重新导入</Button>
+        </>
+        : listing === 'loading' || uploading || pendingUpload || currentFile ? <p role="status">正在加载简历…</p>
+        : <>
+          <FileText size={20} aria-hidden="true" />
+          <p>上传简历后可在这里预览</p>
+          <Button tone="primary" onClick={() => input.current?.click()}>导入简历</Button>
+        </>}
     </div>, previewContainer)}
   </section>
 }

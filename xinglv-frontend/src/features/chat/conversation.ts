@@ -19,6 +19,7 @@ export type Message = {
   file_available?: boolean
   shortcut_ids?: ShortcutId[]
   section_title?: string
+  applied_version?: number
   source_version?: number
   suggestion_id?: string
   suggestion_state?: string

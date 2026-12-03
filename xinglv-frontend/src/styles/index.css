@@ -46,7 +46,7 @@
   .count { @apply rounded-md bg-selected px-1.5 text-brand; font-size: 11px; }
   .workspace-body { @apply grid flex-1 min-h-0; grid-template-columns: minmax(0, 1fr); position: relative; }
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 360px); }
-  .workspace-body.with-resume-drawer { grid-template-columns: minmax(0, 1fr) clamp(400px, 46%, 660px); }
+  .workspace-body.with-resume-drawer { grid-template-columns: minmax(0, 1fr) 55%; }
   .drawer { @apply flex min-h-0 min-w-0 flex-col border-l border-line bg-white; }
   .drawer > header { @apply flex items-center justify-between px-4; min-height: 58px; }
   .drawer h2, .modal h2 { @apply font-semibold; font-size: 16px; }
@@ -73,6 +73,7 @@
     @apply border-brand/65 bg-brand/10;
   }
   .resume-preview { @apply my-3 rounded-md border border-line p-3; }
+  .resume-preview-state { @apply mx-auto my-4 flex max-w-xs flex-col items-center gap-3 rounded-md border border-line p-4 text-center text-sm text-muted; }
   .resume-preview h3, .resume-preview h4 { @apply mb-1 font-semibold; }
   .resume-preview p { @apply mb-2 text-muted; }
   .drawer-action { @apply mt-3; }
@@ -156,7 +157,10 @@
 @media (max-width: 1080px) {
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr); }
   .drawer { position: absolute; inset: 0 0 0 auto; width: min(350px, 100%); z-index: 2; box-shadow: -8px 0 24px #20263413; }
-  .with-resume-drawer > .drawer { width: min(550px, 100%); }
+  .with-resume-drawer > .drawer { width: 100%; }
+}
+@media (max-width: 760px) {
+  .with-resume-drawer > .drawer { position: fixed; inset: 0; z-index: 10; }
 }
 @media (prefers-reduced-motion: reduce) { .caret, .dots i { animation: none; } }
 

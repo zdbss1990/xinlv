@@ -118,7 +118,7 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
           {message.suggestion_id && <div className="flex items-center gap-2">
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
-              <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}</small>}
+              <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}{message.suggestion_state === 'applied' && message.applied_version != null && ` · v${message.applied_version}`}</small>}
             <Button tone="quiet" onClick={() => compare(message.suggestion_id!)}>对比并替换</Button>
           </div>}
           {message.partial && <small className="muted">回复未完成</small>}

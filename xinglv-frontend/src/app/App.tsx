@@ -31,6 +31,7 @@ const restoreResumes = (saved: Resume[]) => Array.isArray(saved) ? saved.filter(
 
 export function App() {
   const [sessions, setSessions, storageError] = useLocalState('sessions', initialSessions, restoreSessions)
+  const [restoredSessions] = useState(sessions)
   const [selected, setSelected] = useLocalState('active-session', initialSessions[0].id)
   const [applications, setApplications] = useLocalState<Application[]>('applications', [])
   const [profile, setProfile] = useLocalState('model', defaultProfile)
@@ -99,17 +100,29 @@ export function App() {
 
   useEffect(() => {
     const abort = new AbortController()
-    void fetch(`/api/chat/${encodeURIComponent(session.id)}/messages`, { signal: abort.signal })
-      .then(response => {
-        if (!response.ok) throw new Error('无法读取会话记录')
-        return response.json() as Promise<Message[]>
-      }).then(messages => {
-        if (!abort.signal.aborted && messages.length) {
-          setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
-        }
+    for (const cached of restoredSessions) {
+      const id = encodeURIComponent(cached.id)
+      void Promise.all([
+        fetch(`/api/chat/${id}/messages`, { signal: abort.signal }),
+        fetch(`/api/sessions/${id}/uploads`, { signal: abort.signal }),
+      ]).then(async ([history, attachments]) => {
+        if (!history.ok || !attachments.ok) throw new Error('无法同步会话记录')
+        const messages = await history.json() as Message[]
+        const uploads: unknown[] = await attachments.json()
+        if (!Array.isArray(messages) || !Array.isArray(uploads) || abort.signal.aborted) return
+        if (!messages.length && !uploads.length) sessionStorage.removeItem(`preview:${cached.id}`)
+        setSessions(current => {
+          const remains = current.flatMap(item => {
+            if (item !== cached) return [item]
+            if (messages.length || uploads.length) return [{ ...item, messages }]
+            return []
+          })
+          return remains.length ? remains : initialSessions
+        })
       }).catch(error => { if (!abort.signal.aborted) setChatError(String(error)) })
+    }
     return () => abort.abort()
-  }, [session.id, setSessions])
+  }, [restoredSessions, setSessions])
 
   const refreshMessages = useCallback(async () => {
     const response = await fetch(`/api/chat/${encodeURIComponent(session.id)}/messages`)
@@ -274,7 +287,7 @@ export function App() {
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
-              input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
+              input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
               addInstruction={text => setResumeInstruction({ text })} comparison={comparison}
               closeComparison={() => setComparison(undefined)} refresh={refreshMessages}
@@ -297,10 +310,8 @@ export function App() {
             openInterview={question => { navigate('interviews'); setRetest(question) }} />}
         {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}>
           {drawer === 'queue' ? <Queue applications={applications} open={setJob} /> :
-            <>
-              {page === 'workspace' && <div ref={setPreviewContainer} />}
-              <ResumeDrawer importResume={importResume} resumes={resumeLibrary} openModule={() => navigate('resumes')} />
-            </>}
+            page === 'workspace' ? <div ref={setPreviewContainer} /> :
+              <ResumeDrawer importResume={importResume} resumes={resumeLibrary} openModule={() => navigate('resumes')} />}
         </Drawer>}
       </div>
     </main>
