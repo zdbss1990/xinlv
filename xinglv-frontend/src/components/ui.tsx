@@ -1,15 +1,19 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronRight, X } from 'lucide-react'
-import type { ButtonHTMLAttributes, Key, ReactNode } from 'react'
+import { forwardRef, type ButtonHTMLAttributes, type Key, type ReactNode } from 'react'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'quiet' | 'default' }
-export function Button({ tone = 'default', className = '', type = 'button', ...props }: ButtonProps) {
-  return <button type={type} className={`button button-${tone} ${className}`} {...props} />
-}
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { tone = 'default', className = '', type = 'button', ...props }, ref,
+) {
+  return <button ref={ref} type={type} className={`button button-${tone} ${className}`} {...props} />
+})
 
-export function IconButton({ label, children, ...props }: ButtonProps & { label: string }) {
-  return <Button tone="quiet" className="icon-button" title={label} aria-label={label} {...props}>{children}</Button>
-}
+export const IconButton = forwardRef<HTMLButtonElement, ButtonProps & { label: string }>(function IconButton(
+  { label, children, ...props }, ref,
+) {
+  return <Button ref={ref} tone="quiet" className="icon-button" title={label} aria-label={label} {...props}>{children}</Button>
+})
 
 export function Brand({ small = false }: { small?: boolean }) {
   return <span className={small ? 'brand brand-avatar' : 'brand'}>
