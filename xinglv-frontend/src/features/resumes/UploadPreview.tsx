@@ -179,6 +179,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       }))
     } catch (cause) { setError(String(cause)) }
   }
+  const sectionTitle = reference?.section?.title ?? ''
+  const titleCharacters = Array.from(sectionTitle)
+  const shortSectionTitle = titleCharacters.length > 18 ? `${titleCharacters.slice(0, 18).join('')}…` : sectionTitle
+
   return <section className="px-2 py-1" aria-label="简历上传">
     <input hidden ref={input} type="file" accept=".pdf,.docx,.txt,.md" onChange={event => {
       const file = event.currentTarget.files?.[0]
@@ -238,7 +242,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {reference.section ? <>
         <Tag color="blue" closable onClose={event => { event.preventDefault(); selectReference(undefined) }}>
           <span className="inline-block max-w-[min(26ch,40vw)] truncate align-bottom" title={reference.section.title}>
-            {reference.section.title}
+            {shortSectionTitle}
           </span>
         </Tag>
         {reference.section.shortcutIds.map(id => <Tag key={id} color="blue" closable onClose={event => {
