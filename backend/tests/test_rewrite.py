@@ -37,8 +37,10 @@ class RewriteTest(unittest.TestCase):
         source = client.post("/api/uploads?session_id=session",
                              files={"file": ("resume.pdf", self.original)}, headers=key()).json()["id"]
         self.doc = f"/api/rewrite/session/sources/{source}"
-        section = client.get(self.doc).json()["sections"][0]
-        self.assertEqual({region["page"] for region in section["regions"]}, {1, 2})
+        sections = client.get(self.doc).json()["sections"]
+        section = next(item for item in sections if item["text"] == "React 40%")
+        self.assertEqual(section["page"], 2)
+        self.assertEqual({region["page"] for region in section["regions"]}, {2})
         self.request = {"source_id": source, "section_id": section["id"], "confirmed": True,
                         "version": 0, "text": "更简洁"}
         self.source = source
@@ -70,7 +72,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(self.action(client, run, "apply", 0, command).json(), applied.json())
             self.assertEqual(self.action(client, older, "apply", 1).status_code, 409)
             self.assertEqual(self.action(client, run, "undo", 1).json()["version"], 2)
-            self.assertEqual(client.get(self.doc).json()["sections"][0]["text"], suggestion["before_text"])
+            self.assertEqual(next(item for item in client.get(self.doc).json()["sections"] if item["id"] == self.request["section_id"])["text"], suggestion["before_text"])
             self.assertEqual(client.get(f"/api/uploads/{self.source}/pdf").content, self.original)
             self.assertEqual(model.call_count, 2)
             with sqlite3.connect(app.DATABASE) as conn:
@@ -147,10 +149,13 @@ class RewriteTest(unittest.TestCase):
             {"anchor": str(index), "text": text, "page": 1 if index < 6 else 2, "bbox": [0, 0, 1, 1]}
             for index, text in enumerate(sample)
         ])
-        self.assertEqual([group["title"] for group in groups], ["个人优势", "项目：甲", "项目：乙", "教育经历"])
+        self.assertEqual([group["title"] for group in groups], ["个人优势", "项目：甲（第 1 页）", "项目：甲（第 2 页）", "项目：乙", "教育经历"])
         self.assertEqual(groups[0]["text"], "善于交付\n注重质量")
-        self.assertEqual(groups[1]["text"], "React 工作台\n跨页结果")
-        self.assertEqual({region["page"] for region in groups[1]["regions"]}, {1, 2})
+        self.assertEqual(groups[1]["text"], "React 工作台")
+        self.assertEqual(groups[1]["page"], 1)
+        self.assertEqual(groups[2]["page"], 2)
+        self.assertEqual(groups[2]["parent_id"], groups[1]["logical_id"])
+        self.assertEqual(groups[2]["text"], "跨页结果")
 
     def test_only_selected_project_changes(self):
         source_text = "个人优势\n擅长交付\n项目经历\n项目：甲\n交付 React 40%\n项目：乙\nPython 支持"

@@ -28,7 +28,8 @@ def digest(text):
 
 
 def group_blocks(blocks):
-    groups = []
+    """Return page-scoped visual slices while preserving each logical section id."""
+    logical_groups = []
     chapter = ""
     for block in blocks:
         text = block["text"].strip()
@@ -44,21 +45,61 @@ def group_blocks(blocks):
         if heading:
             chapter = heading[1]
             kind = chapter
-        if heading or entry or not groups:
-            groups.append({
-                "id": "section:" + block["anchor"], "title": first.rstrip("：:") if heading or entry else "待确认范围",
-                "kind": kind, "has_heading": bool(heading or entry),
+        if heading or entry or not logical_groups:
+            logical_groups.append({
+                "logical_id": "section:" + block["anchor"],
+                "title": first.rstrip("：:") if heading or entry else "待确认范围",
+                "kind": kind,
+                "has_heading": bool(heading or entry),
                 "confirmed": bool(entry or heading and chapter not in PROJECT_CHAPTERS | EMPLOYMENT_CHAPTERS),
-                "anchors": [], "regions": [], "text": "",
+                "items": [],
             })
-        group = groups[-1]
-        group["anchors"].append(block["anchor"])
-        if block.get("bbox") and block.get("page"):
-            group["regions"].append({"page": block["page"], "bbox": block["bbox"]})
-        if not (heading or entry) or len(lines) > 1:
-            value = "\n".join(lines[1:]).strip() if heading or entry else text
-            group["text"] = "\n".join(filter(None, [group["text"], value]))
-    return [group for group in groups if group["text"]]
+        logical = logical_groups[-1]
+        logical["items"].append({
+            "anchor": block["anchor"],
+            "page": block.get("page"),
+            "bbox": block.get("bbox"),
+            "text": text,
+            "is_heading_or_entry": bool(heading or entry),
+            "line_count": len(lines),
+            "body_text": "\n".join(lines[1:]).strip() if heading or entry else text,
+        })
+
+    slices = []
+    for logical in logical_groups:
+        buckets = {}
+        for item in logical["items"]:
+            buckets.setdefault(item["page"], []).append(item)
+        pages = list(buckets)
+        for page, items in buckets.items():
+            anchors = [item["anchor"] for item in items]
+            regions = [
+                {"page": page, "bbox": item["bbox"]}
+                for item in items if page is not None and item["bbox"]
+            ]
+            body = "\n".join(item["body_text"] for item in items
+                             if not item["is_heading_or_entry"] or item["line_count"] > 1)
+            if not body.strip():
+                continue
+            is_multipage = len(pages) > 1 and page is not None
+            first_anchor = anchors[0]
+            slice_id = logical["logical_id"] if not is_multipage or page == pages[0] else "section:" + first_anchor
+            title = logical["title"] + (f"（第 {page} 页）" if is_multipage else "")
+            slices.append({
+                "id": slice_id,
+                "logical_id": logical["logical_id"],
+                "parent_id": logical["logical_id"] if is_multipage and slice_id != logical["logical_id"] else None,
+                "slice_id": f"{logical['logical_id']}:page:{page}" if page is not None else logical["logical_id"],
+                "page": page,
+                "title": title,
+                "kind": logical["kind"],
+                "has_heading": logical["has_heading"],
+                "confirmed": logical["confirmed"],
+                "anchors": anchors,
+                "regions": regions,
+                "text": body,
+            })
+    return slices
 
 
 def load_document(conn, session, source):
@@ -80,6 +121,12 @@ def load_document(conn, session, source):
     if linked and linked["sections"] is None:
         raise HTTPException(409, "MANUALLY_EDITED_VERSION")
     sections = json.loads(linked["sections"]) if linked else group_blocks(blocks)
+    # Legacy persisted versions may contain multiple pages in one section. Fail closed
+    # for rewrite rather than exposing a multi-page region as a single visual target.
+    for section in sections:
+        pages = {region.get("page") for region in section.get("regions", []) if region.get("page") is not None}
+        if len(pages) > 1:
+            raise HTTPException(409, "LEGACY_CROSS_PAGE_SECTION")
     return row["filename"], linked, sections, blocks
 
 
@@ -87,4 +134,9 @@ def selected_section(sections, section_id):
     section = next((item for item in sections if item["id"] == section_id), None)
     if not section:
         raise HTTPException(404, "SECTION_UNAVAILABLE")
+    pages = {region.get("page") for region in section.get("regions", []) if region.get("page") is not None}
+    if len(pages) > 1:
+        raise HTTPException(409, "CROSS_PAGE_SECTION")
+    if section.get("page") is not None and pages and pages != {section["page"]}:
+        raise HTTPException(409, "SLICE_PAGE_MISMATCH")
     return section
