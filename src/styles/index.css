@@ -46,6 +46,21 @@
   .count { @apply rounded-md bg-selected px-1.5 text-brand; font-size: 11px; }
   .workspace-body { @apply grid flex-1 min-h-0; grid-template-columns: minmax(0, 1fr); position: relative; }
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr) clamp(290px, 24vw, 360px); }
+  .workspace-body.with-resume-drawer {
+    --resume-width: clamp(360px, var(--preferred-resume-width, min(46%, 580px)), min(60%, 760px));
+    grid-template-columns: minmax(0, 1fr) var(--resume-width);
+  }
+  .with-resume-drawer > .drawer { position: relative; }
+  .resume-drawer-resize {
+    @apply absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none select-none;
+  }
+  .resume-drawer-resize::after {
+    content: '';
+    @apply absolute left-1/2 top-1/2 h-8 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted/55;
+  }
+  .resume-drawer-resize:hover, .resume-drawer-resize:active, .resume-drawer-resize:focus-visible {
+    @apply bg-brand/30;
+  }
   .drawer { @apply flex min-h-0 min-w-0 flex-col border-l border-line bg-white; }
   .drawer > header { @apply flex items-center justify-between px-4; min-height: 58px; }
   .drawer h2, .modal h2 { @apply font-semibold; font-size: 16px; }
@@ -136,6 +151,14 @@
 @media (max-width: 1080px) {
   .workspace-body.with-drawer { grid-template-columns: minmax(0, 1fr); }
   .drawer { position: absolute; inset: 0 0 0 auto; width: min(350px, 100%); z-index: 2; box-shadow: -8px 0 24px #20263413; }
+  .with-resume-drawer > .drawer {
+    position: absolute;
+    width: clamp(min(360px, 100%), var(--preferred-resume-width, 520px), min(100%, 760px));
+  }
+}
+@media (max-width: 720px) {
+  .with-resume-drawer > .drawer { width: 100%; }
+  .resume-drawer-resize { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .caret, .dots i { animation: none; } }
 

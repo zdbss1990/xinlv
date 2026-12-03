@@ -44,10 +44,11 @@ export function DataTable<T>({ rows, columns, rowKey, empty = '暂无记录' }: 
   </table></div>
 }
 
-export function Drawer({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Drawer({ title, children, close, resizeHandle }: { title: string; children: ReactNode; close: () => void; resizeHandle?: ReactNode }) {
   return <aside className="drawer" aria-label={title}>
     <header><h2>{title}</h2><IconButton label="关闭抽屉" onClick={close}><X size={17} /></IconButton></header>
     <div className="drawer-body">{children}</div>
+    {resizeHandle}
   </aside>
 }
 

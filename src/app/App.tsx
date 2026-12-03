@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, Plus } from 'lucide-react'
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
@@ -7,7 +7,7 @@ import { createRun, defaultSlots, initialSessions, transition, type RunAction, t
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { readResume, type ResumePageProgress } from '../features/resumes/readResume'
-import { ImportedResumePreview, ResumeDrawer, type ImportedResume } from '../features/resumes/ResumeDrawer'
+import { ImportedResumePreview, ResumeDrawer, ResumeDrawerResizeHandle, type ImportedResume } from '../features/resumes/ResumeDrawer'
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
 import { Interviews, type Interview } from '../features/interviews/Interviews'
@@ -35,6 +35,7 @@ export function App() {
   const [profile, setProfile] = useLocalState('model', defaultProfile)
   const [page, setPage] = useState<Page>('workspace')
   const [drawer, setDrawer] = useState<'queue' | 'resume' | null>(null)
+  const [resumeDrawerWidth, setResumeDrawerWidth] = useState<number>()
   const [resumes, setResumes] = useLocalState('resumes', exampleResumes)
   const [resumeDraft, setResumeDraft] = useState<Resume>()
   const [importedResume, setImportedResume] = useState<ImportedResume>()
@@ -181,7 +182,8 @@ export function App() {
         if (file) void editImportedResume(file)
       }} />
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
-      <div className={`workspace-body ${drawer ? 'with-drawer' : ''}`}>
+      <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}
+        style={resumeDrawerWidth === undefined ? undefined : { '--preferred-resume-width': `${resumeDrawerWidth}px` } as CSSProperties}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
           <Conversation key={session.id} session={session} openJob={setJob} />
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
@@ -198,7 +200,8 @@ export function App() {
           : <Knowledge key={document ?? 'knowledge'} tasks={tasks} add={addLearning} initialDocument={document}
             toggle={title => setTasks(current => current.map(item => item.title === title ? { ...item, done: !item.done } : item))}
             openInterview={question => { navigate('interviews'); setRetest(question) }} />}
-        {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}>
+        {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}
+          resizeHandle={drawer === 'resume' && <ResumeDrawerResizeHandle resize={setResumeDrawerWidth} />}>
           {drawer === 'queue' ? <Queue applications={applications} open={setJob} /> :
             <>
               {page !== 'workspace' && resumeImportStatus}

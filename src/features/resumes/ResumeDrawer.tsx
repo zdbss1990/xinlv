@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import { Card } from 'antd'
 import { Button, Empty } from '../../components/ui'
@@ -40,4 +40,28 @@ export function ResumeDrawer({ resumes, openModule, importResume }: { resumes: R
     <Button className="drawer-action" onClick={importResume}>导入简历</Button>
     <Button className="drawer-action" onClick={openModule}>打开简历模块</Button>
   </>
+}
+
+export function ResumeDrawerResizeHandle({ resize }: { resize: (width: number) => void }) {
+  const start = useRef<{ pointerId: number; x: number; width: number }>()
+  return <button type="button" className="resume-drawer-resize" aria-label="调整简历抽屉宽度"
+    title="拖动调整宽度，也可使用左右方向键"
+    onPointerDown={event => {
+      const drawer = event.currentTarget.parentElement
+      if (!event.isPrimary || event.button !== 0 || !drawer) return
+      start.current = { pointerId: event.pointerId, x: event.clientX, width: drawer.offsetWidth }
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      if (start.current?.pointerId === event.pointerId) {
+        resize(start.current.width + start.current.x - event.clientX)
+      }
+    }}
+    onLostPointerCapture={() => { start.current = undefined }}
+    onKeyDown={event => {
+      const drawer = event.currentTarget.parentElement
+      if (!drawer || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+      event.preventDefault()
+      resize(drawer.offsetWidth + (event.key === 'ArrowLeft' ? 24 : -24))
+    }} />
 }
