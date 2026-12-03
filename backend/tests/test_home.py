@@ -64,3 +64,24 @@ class HomeTest(unittest.TestCase):
             print({"chat_trace": reply["trace_id"], "preview_trace": preview["trace_id"]})
         with TestClient(app.app) as client:
             self.assertEqual(len(client.get("/api/chat/session/messages").json()), 4)
+
+    def test_chat_uses_only_selected_resume_blocks(self):
+        with TestClient(app.app) as client:
+            upload = client.post("/api/uploads?session_id=session",
+                                 files={"file": ("resume.txt", b"Selected experience\nUnselected experience")},
+                                 headers=self.key()).json()
+            draft = client.get(f"/api/uploads/{upload['id']}/draft").json()
+            command = {
+                "text": "请评价这段经历",
+                "attachment": upload["id"],
+                "anchors": [draft["blocks"][0]["anchor"]],
+            }
+            with patch("chat.model_reply", return_value=("TEST", "测试回答")) as model:
+                response = client.post("/api/chat/session/messages", json=command, headers=self.key())
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(model.call_args.args[2], "Selected experience")
+                missing = client.post("/api/chat/session/messages",
+                                      json={**command, "anchors": ["unknown"]},
+                                      headers=self.key())
+                self.assertEqual(missing.json()["reason"], "ANCHOR_UNAVAILABLE")
+                model.assert_called_once()

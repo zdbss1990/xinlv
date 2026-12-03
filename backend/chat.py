@@ -17,6 +17,7 @@ LOG = logging.getLogger("uvicorn.error")
 class Turn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     attachment: str | None = None
+    anchors: list[str] = Field(default_factory=list, max_length=30)
 
 
 def respond(conn, session_id, message):
@@ -35,11 +36,17 @@ def respond(conn, session_id, message):
             return "clarify", "ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。", None
         if source["status"] != "ready":
             return "clarify", "ATTACHMENT_NOT_READY", "所选附件仍在处理，请在预览就绪后重发。", None
+        blocks = json.loads(source["blocks"] or "[]")
+        if message.anchors:
+            by_anchor = {block["anchor"]: block for block in blocks}
+            anchors = list(dict.fromkeys(message.anchors))
+            if any(anchor not in by_anchor for anchor in anchors):
+                return "clarify", "ANCHOR_UNAVAILABLE", "选中的简历段落已不可用，请重新选择。", None
+            blocks = [by_anchor[anchor] for anchor in anchors]
         if re.search(r"预览|打开.{0,4}简历", text):
             return "preview_resume", "PREVIEW_AVAILABLE", "已找到本轮选中的简历，请打开预览。", None
-        if re.search(r"优化|修改|改写|调整", text):
+        if not message.anchors and re.search(r"优化|修改|改写|调整", text):
             return "resume_patch", "PATCH_UNAVAILABLE", "已定位所选简历。选区改写尚未接入，你可以先打开简历编辑。", None
-        blocks = json.loads(source["blocks"] or "[]")
         if not blocks:
             return "clarify", "TEXT_UNAVAILABLE", "这份简历可预览，正文暂不可读。请粘贴想讨论的段落。", None
         return "resume_qa", None, None, "\n".join(block["text"] for block in blocks)
@@ -99,7 +106,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header()):
         raise HTTPException(422, "请输入问题")
     key = str(idempotency_key)
     scope = "chat:" + session_id
-    fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
+    fingerprint = hashlib.sha256(body.model_dump_json(exclude={"anchors"} if not body.anchors else None).encode()).hexdigest()
     started = time.monotonic()
     trace_id, run_id, reply_id = uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex
     with db() as conn:
@@ -131,7 +138,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header()):
             if not source or source["removed"] or source["status"] != "ready":
                 status, reason, reply = "needs_input", "ATTACHMENT_UNAVAILABLE", "所选附件已失效，请重新选择。"
         conn.execute("UPDATE runs SET status=?,reason=? WHERE id=?", (status, reason, run_id))
-        refs = {"message_id": run_id, "attachment_id": body.attachment}
+        refs = {"message_id": run_id, "attachment_id": body.attachment, "anchors": body.anchors}
         conn.execute("""INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason)
           VALUES(?,1,?,?,?,?,?)""", (run_id, route, json.dumps(refs), status, elapsed, reason))
         conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (reply_id, session_id, run_id, "assistant", reply))

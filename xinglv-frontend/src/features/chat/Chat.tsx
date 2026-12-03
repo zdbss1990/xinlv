@@ -69,6 +69,8 @@ type ComposerProps = {
   model: string
   openModel: () => void
   resumeImport: ReactNode
+  instruction?: { text: string }
+  consumeInstruction: () => void
   run?: Run
   send: (text: string, attachments: string[]) => Promise<void>
   pause?: () => void
@@ -81,7 +83,7 @@ const slotFields = [
   { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
@@ -90,6 +92,12 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
   const [activeSlot, setActiveSlot] = useState<keyof Slots>()
   const fileInput = useRef<HTMLInputElement>(null)
   const messageInput = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!instruction) return
+    setDraft(current => current ? `${current.trimEnd()}\n${instruction.text}` : instruction.text)
+    consumeInstruction()
+    messageInput.current?.focus()
+  }, [instruction, consumeInstruction])
   const composing = useRef(false)
   const conditionsButton = useRef<HTMLButtonElement>(null)
   const supportsSlots = skill === '岗位筛选' || skill === '核对通勤'

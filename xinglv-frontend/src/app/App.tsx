@@ -7,7 +7,7 @@ import { defaultSlots, initialSessions, restoreSessions, type Message, type Sess
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
-import { UploadPreview } from "../features/resumes/UploadPreview"
+import { UploadPreview, type ResumeReference } from "../features/resumes/UploadPreview"
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
 import { Interviews, type Interview } from '../features/interviews/Interviews'
@@ -86,7 +86,9 @@ export function App() {
   const [skill, setSkill] = useState<Skill>('自由对话')
   const [slots, setSlots] = useState(defaultSlots)
   const session = sessions.find(item => item.id === selected) ?? sessions[0]
-  const [attachment, selectAttachment] = useState<string>()
+  const [resumeInstruction, setResumeInstruction] = useState<{ text: string }>()
+  const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
+  const [resumeReference, selectResumeReference] = useState<ResumeReference>()
   const [requestedPreview, setRequestedPreview] = useState<string>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
@@ -134,7 +136,8 @@ export function App() {
   const addLearning = (task: LearningTask) => setTasks(current => current.some(item => item.title === task.title) ? current : [...current, task])
   const selectSession = (id: string) => {
     setSlots(defaultSlots)
-    selectAttachment(undefined)
+    selectResumeReference(undefined)
+    clearResumeInstruction()
     setRequestedPreview(undefined)
     setSelected(id)
     setPage('workspace')
@@ -151,7 +154,7 @@ export function App() {
     setSending(true)
     try {
       const url = `/api/chat/${encodeURIComponent(session.id)}/messages`
-      const payload = JSON.stringify({ text, attachment })
+      const payload = JSON.stringify({ text, attachment: resumeReference?.id, anchors: resumeReference?.blocks.map(block => block.anchor) })
       const fingerprint = session.id + payload
       if (pendingChat.current?.fingerprint !== fingerprint) {
         pendingChat.current = { fingerprint, key: crypto.randomUUID() }
@@ -170,7 +173,7 @@ export function App() {
         ...item, title: item.messages.length ? item.title : text.slice(0, 24), messages,
       } : item))
       if (result.attachment) setRequestedPreview(result.attachment)
-      selectAttachment(undefined)
+      selectResumeReference(undefined)
       pendingChat.current = undefined
     } finally {
       setSending(false)
@@ -211,9 +214,10 @@ export function App() {
           <Conversation key={session.id} session={session} openJob={setJob} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
+            model={profile.provider} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
-              attachment={attachment} selectAttachment={selectAttachment} requestedPreview={requestedPreview}
+              reference={resumeReference} selectReference={selectResumeReference}
+              addInstruction={text => setResumeInstruction({ text })} requestedPreview={requestedPreview}
               editDraft={(name, body) => {
                 navigate('resumes')
                 setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })
