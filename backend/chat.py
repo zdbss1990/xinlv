@@ -81,7 +81,7 @@ def model_reply(history, text, evidence):
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         response = httpx.post(base.rstrip("/") + "/chat/completions",
                               json={"model": name, "messages": messages, "max_tokens": 512},
-                              headers=headers, timeout=25, trust_env=False).raise_for_status()
+                              headers=headers, timeout=25).raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
         if not isinstance(content, str) or not content.strip():
             raise ValueError("Empty model response")
