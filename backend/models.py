@@ -1,0 +1,40 @@
+from fastapi import APIRouter
+
+from model_gateway import ModelGatewayError, status, test_connection, test_tool_calling
+
+router = APIRouter(prefix="/api/models")
+
+
+@router.get("/status")
+def model_status():
+    return status()
+
+
+@router.post("/test")
+def model_test():
+    try:
+        return test_connection()
+    except ModelGatewayError as exc:
+        return {
+            "success": False,
+            "provider": "DeepSeek",
+            "model": status().get("model", "deepseek-chat"),
+            "latency_ms": None,
+            "safe_error_code": exc.code,
+            "message": exc.safe_message,
+        }
+
+
+@router.post("/test-tools")
+def model_test_tools():
+    try:
+        return test_tool_calling()
+    except ModelGatewayError as exc:
+        return {
+            "success": False,
+            "provider": "DeepSeek",
+            "model": status().get("model", "deepseek-chat"),
+            "latency_ms": None,
+            "safe_error_code": exc.code,
+            "message": exc.safe_message,
+        }

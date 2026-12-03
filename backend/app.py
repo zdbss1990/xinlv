@@ -17,6 +17,7 @@ from documents import convert_docx, docx_paragraphs
 from resumes import router as resume_router
 from chat import router as chat_router
 from rewrite import router as rewrite_router, execute as execute_rewrite
+from models import router as models_router
 from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -170,6 +171,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(resume_router)
 app.include_router(chat_router)
 app.include_router(rewrite_router)
+app.include_router(models_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 
