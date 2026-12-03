@@ -34,7 +34,7 @@ export function App() {
   const [restoredSessions] = useState(sessions)
   const [selected, setSelected] = useLocalState('active-session', initialSessions[0].id)
   const [applications, setApplications] = useLocalState<Application[]>('applications', [])
-  const [profile, setProfile] = useLocalState('model', defaultProfile)
+  const [profile, setProfile] = useState(defaultProfile)
   const [page, setPage] = useState<Page>('workspace')
   const [drawer, setDrawer] = useState<'queue' | 'resume' | null>(null)
   const [previewContainer, setPreviewContainer] = useState<HTMLDivElement | null>(null)
