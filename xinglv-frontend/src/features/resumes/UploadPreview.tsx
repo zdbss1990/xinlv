@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom'
 import { Dropdown, Progress, Tag, Tooltip } from 'antd'
 import { Ellipsis, FileText } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
-import { PdfPage, type ResumeBlock } from './PdfPage'
+import { rewriteRequest, type RewriteDocument, type RewriteSuggestion } from './rewriteApi'
+import { PdfPage, type ResumeBlock, type ResumeSection } from './PdfPage'
 
-export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[] }
+export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string } }
 
 type Upload = { id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }
@@ -38,18 +39,27 @@ function uploadFile(file: File, sessionId: string, progress: (percent: number) =
   })
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, comparison, closeComparison, refresh, cancelInput }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
   selectReference: (reference?: ResumeReference) => void
   addInstruction: (text: string) => void
   requestedPreview?: string
+  comparison?: RewriteSuggestion
+  closeComparison: () => void
+  refresh: () => Promise<void>
+  cancelInput: () => void
   input: RefObject<HTMLInputElement>
   previewContainer: HTMLDivElement | null
   openDrawer: () => void
 }) {
   const [uploads, setUploads] = useState<Upload[]>([])
+  const [rewriteDocument, setRewriteDocument] = useState<RewriteDocument>()
+  const [appliedVersion, setAppliedVersion] = useState(0)
+  const [editing, setEditing] = useState(false)
+  const [prompt, setPrompt] = useState<{ section: string; text: string; parent: string }>()
+  const [commandBusy, setCommandBusy] = useState(false)
   const [draft, setDraft] = useState<Draft>()
   const [open, setOpen] = useState(() => sessionStorage.getItem(`preview:${sessionId}`) ?? '')
   const [error, setError] = useState('')
@@ -64,6 +74,14 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     }).catch(cause => { if (active) setError(String(cause)) })
     return () => { active = false }
   }, [selected?.id])
+  useEffect(() => {
+    if (!selected) return
+    let active = true
+    void rewriteRequest<RewriteDocument>(`${sessionId}/sources/${selected.id}`).then(data => {
+      if (active) setRewriteDocument(data)
+    }).catch(cause => { if (active) setError(String(cause)) })
+    return () => { active = false }
+  }, [selected?.id, sessionId, appliedVersion])
   const update = (file: Upload) => setUploads(current => file.removed ? current.filter(item => item.id !== file.id)
     : current.some(item => item.id === file.id) ? current.map(item => item.id === file.id ? file : item) : [file, ...current])
   useEffect(() => {
@@ -84,6 +102,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     return () => sources.forEach(source => source.close())
   }, [active])
   const show = (id: string) => {
+    if (id !== open) { setEditing(false); setPrompt(undefined) }
     setOpen(id)
     if (id) openDrawer()
     sessionStorage.setItem(`preview:${sessionId}`, id)
@@ -94,6 +113,24 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   useEffect(() => {
     if (requestedPreview) show(requestedPreview)
   }, [requestedPreview])
+  useEffect(() => {
+    if (comparison) show(comparison.source_id)
+  }, [comparison?.id])
+  const settleSuggestion = async (action: 'apply' | 'undo' | 'withdraw') => {
+    if (!comparison || commandBusy) return
+    if (action === 'undo' && !window.confirm('撤销该改动并保存新版本？')) return
+    setCommandBusy(true)
+    setError('')
+    try {
+      const result = await rewriteRequest<{ version: number }>(`${sessionId}/suggestions/${comparison.id}/commands`,
+        { action, expected_version: comparison.version })
+      setAppliedVersion(result.version)
+      if (action !== 'withdraw') setEditing(true)
+      closeComparison()
+      await refresh()
+    } catch (cause) { setError(String(cause)) }
+    finally { setCommandBusy(false) }
+  }
   const send = async (file: File) => {
     setError('')
     setUploading({ name: file.name, percent: 0 })
@@ -124,8 +161,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     <div className="resume-file-strip">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
-        <Tooltip title={uploading.name}><span className="resume-file-name">{uploading.name}</span></Tooltip>
-        <Progress percent={uploading.percent} size="small" style={{ width: 72, flexShrink: 0, margin: 0 }} />
+        <div className="min-w-0 flex-1">
+          <Tooltip title={uploading.name}><span className="block truncate">{uploading.name}</span></Tooltip>
+          <Progress percent={uploading.percent} size="small" style={{ margin: 0 }} />
+        </div>
       </div>}
       {uploads.map(file => {
         const previewing = open === file.id && Boolean(previewContainer)
@@ -165,7 +204,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>
     {error && <p role="alert">{error}</p>}
     {reference && <div className="resume-file-strip" aria-label="本轮简历引用">
-      {reference.blocks.length ? reference.blocks.map(block =>
+      {reference.section ? <Tag closable onClose={event => { event.preventDefault(); cancelInput() }}>
+        {reference.section.title}
+      </Tag> : reference.blocks.length ? reference.blocks.map(block =>
         <Tag key={block.anchor} closable title={block.text} onClose={event => {
           event.preventDefault()
           const blocks = reference.blocks.filter(item => item.anchor !== block.anchor)
@@ -177,20 +218,51 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>}
     {selected && previewContainer && createPortal(<div className="resume-preview">
       <h3 className="break-all">{selected.name}</h3>
-      {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
-        blocks={draft?.source_id === selected.id ? draft.blocks : []}
-        anchors={reference?.id === selected.id ? reference.blocks.map(block => block.anchor) : []}
-        select={(block, instruction) => {
-          const existing = reference?.id === selected.id ? reference.blocks : []
-          const alreadySelected = existing.some(item => item.anchor === block.anchor)
-          const blocks = alreadySelected
-            ? (instruction ? existing : existing.filter(item => item.anchor !== block.anchor))
-            : [...existing, block]
-          if (blocks.length > 30) { setError('每条消息最多引用 30 个段落。'); return }
-          selectReference(blocks.length ? { id: selected.id, name: selected.name, blocks } : undefined)
-          if (instruction) addInstruction(instruction)
-        }} /> :
-        draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
+      <div className="mb-2 flex gap-2">
+        <Button aria-pressed={!editing} onClick={() => setEditing(false)}>原版 PDF</Button>
+        <Button aria-pressed={editing} onClick={() => setEditing(true)}>编辑稿</Button>
+      </div>
+      {editing ? rewriteDocument?.source_id === selected.id && rewriteDocument.sections.map(section =>
+        <section key={section.id} className="mb-3">
+          <h4>{section.title}</h4><p className="whitespace-pre-wrap">{section.text}</p>
+          <Button onClick={() => {
+            setEditing(false)
+            setPrompt({ section: section.id, text: '', parent: '' })
+          }}>修改此模块</Button>
+        </section>) : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+        sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
+        active={reference?.section?.id} initialPrompt={prompt}
+        select={(section, instruction, confirmed) => {
+          selectReference({ id: selected.id, name: selected.name, blocks: [], section: {
+            id: section.id, title: section.title, version: rewriteDocument?.version ?? 0,
+            confirmed, parent: prompt?.section === section.id ? prompt.parent || undefined : undefined,
+          } })
+          addInstruction(instruction)
+          setPrompt(undefined)
+        }} /> : draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
+      {comparison?.source_id === selected.id && <section role="dialog" aria-label="对比改写建议"
+        className="fixed right-6 top-[28vh] z-50 w-[min(440px,85vw)] rounded-lg border border-line bg-white p-3 text-xs shadow-lg">
+        <h3>对比改写建议</h3>
+        <div className="grid max-h-60 grid-cols-2 gap-2 overflow-auto">
+          <div><strong>原文</strong><p className="whitespace-pre-wrap">{comparison.before_text}</p></div>
+          <div><strong>改写建议</strong><p className="whitespace-pre-wrap">{comparison.proposed}</p></div>
+        </div>
+        {comparison.state === 'needs_review' && <p>建议含待核对内容，不能应用。</p>}
+        <div className="flex flex-wrap gap-1">
+          <Button onClick={() => {
+            setEditing(false)
+            setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id })
+            closeComparison()
+          }}>继续调整</Button>
+          {comparison.state === 'pending' && <Button tone="primary" disabled={commandBusy}
+            onClick={() => void settleSuggestion('apply')}>确认替换</Button>}
+          {['pending', 'needs_review'].includes(comparison.state) && <Button disabled={commandBusy}
+            onClick={() => void settleSuggestion('withdraw')}>撤回建议</Button>}
+          {comparison.state === 'applied' && <Button disabled={commandBusy}
+            onClick={() => void settleSuggestion('undo')}>撤销修改</Button>}
+          <Button tone="quiet" onClick={closeComparison}>关闭</Button>
+        </div>
+      </section>}
       {draft?.source_id === selected.id && (draft.blocks.length ?
         <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :
         <p>当前工件未提取到正文，可以在简历模块手动补录。</p>)}

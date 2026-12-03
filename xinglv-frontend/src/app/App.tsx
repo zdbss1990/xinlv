@@ -7,6 +7,7 @@ import { defaultSlots, initialSessions, restoreSessions, type Message, type Sess
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
+import { rewriteRequest, type RewriteRun, type RewriteSuggestion } from '../features/resumes/rewriteApi'
 import { UploadPreview, type ResumeReference } from "../features/resumes/UploadPreview"
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
@@ -89,6 +90,10 @@ export function App() {
   const [resumeInstruction, setResumeInstruction] = useState<{ text: string }>()
   const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
   const [resumeReference, selectResumeReference] = useState<ResumeReference>()
+  const [comparison, setComparison] = useState<RewriteSuggestion>()
+  const [rewriteRun, setRewriteRun] = useState<RewriteRun>()
+  const [jd, setJd] = useState('')
+  const [draftReset, setDraftReset] = useState(0)
   const [requestedPreview, setRequestedPreview] = useState<string>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
@@ -108,6 +113,48 @@ export function App() {
       }).catch(error => { if (!abort.signal.aborted) setChatError(String(error)) })
     return () => abort.abort()
   }, [session.id, setSessions])
+
+  const refreshMessages = useCallback(async () => {
+    const response = await fetch(`/api/chat/${encodeURIComponent(session.id)}/messages`)
+    if (!response.ok) throw new Error('无法读取会话记录')
+    const messages = await response.json() as Message[]
+    setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
+  }, [session.id, setSessions])
+
+  const pendingRewrite = [...session.messages].reverse().find(message => message.rewrite_run &&
+    ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))?.rewrite_run
+  const observedRun = pendingRewrite ?? rewriteRun?.run_id
+  useEffect(() => {
+    if (!observedRun) return
+    const source = new EventSource(`/api/rewrite/${session.id}/runs/${observedRun}/events`)
+    source.onmessage = event => {
+      const result = JSON.parse(event.data) as RewriteRun
+      setRewriteRun(result)
+      if (!['queued', 'running', 'waiting_input'].includes(result.status)) {
+        source.close()
+        void refreshMessages().catch(error => setChatError(String(error)))
+      }
+    }
+    return () => source.close()
+  }, [observedRun, session.id, refreshMessages])
+
+  const compareSuggestion = async (id: string) => {
+    setChatError('')
+    try {
+      setComparison(await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`))
+      openResumeDrawer()
+    } catch (error) { setChatError(String(error)) }
+  }
+
+  const commandRewrite = async (action: 'cancel' | 'supply_jd') => {
+    if (!rewriteRun) return
+    try {
+      setRewriteRun(await rewriteRequest<RewriteRun>(`${session.id}/runs/${rewriteRun.run_id}/commands`,
+        { action, generation: rewriteRun.generation, jd }))
+      setJd('')
+      await refreshMessages()
+    } catch (error) { setChatError(String(error)) }
+  }
 
   const navigate = (nextPage: Page) => {
     setDrawer(null)
@@ -139,6 +186,9 @@ export function App() {
     selectResumeReference(undefined)
     clearResumeInstruction()
     setRequestedPreview(undefined)
+    setComparison(undefined)
+    setRewriteRun(undefined)
+    setJd('')
     setSelected(id)
     setPage('workspace')
   }
@@ -153,6 +203,20 @@ export function App() {
     setChatError('')
     setSending(true)
     try {
+      if (resumeReference?.section) {
+        const { section, id } = resumeReference
+        const payload = { source_id: id, section_id: section.id, version: section.version, text,
+          confirmed: section.confirmed, parent_suggestion: section.parent }
+        const fingerprint = session.id + JSON.stringify(payload)
+        if (pendingChat.current?.fingerprint !== fingerprint) {
+          pendingChat.current = { fingerprint, key: crypto.randomUUID() }
+        }
+        setRewriteRun(await rewriteRequest<RewriteRun>(`${session.id}/runs`, payload, pendingChat.current.key))
+        pendingChat.current = undefined
+        selectResumeReference(undefined)
+        await refreshMessages()
+        return
+      }
       const url = `/api/chat/${encodeURIComponent(session.id)}/messages`
       const payload = JSON.stringify({ text, attachment: resumeReference?.id, anchors: resumeReference?.blocks.map(block => block.anchor) })
       const fingerprint = session.id + payload
@@ -211,13 +275,23 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={session.id} session={session} openJob={setJob} />
+          <Conversation key={session.id} session={session} openJob={setJob} compare={id => void compareSuggestion(id)} />
           {chatError && <p role="alert">{chatError}</p>}
+          {rewriteRun?.status === 'waiting_input' && <div className="px-4 py-2">
+            <label>补充岗位 JD <textarea aria-label="岗位 JD" value={jd} onChange={event => setJd(event.target.value)} /></label>
+            <Button disabled={!jd.trim()} onClick={() => void commandRewrite('supply_jd')}>补充并继续</Button>
+            <Button onClick={() => void commandRewrite('cancel')}>取消改写</Button>
+          </div>}
+          {rewriteRun && ['queued', 'running'].includes(rewriteRun.status) && <div className="px-4 py-2" role="status">
+            正在生成改写建议… <Button onClick={() => void commandRewrite('cancel')}>取消改写</Button>
+          </div>}
           <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
+            model={profile.provider} draftReset={draftReset} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={<UploadPreview key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
               reference={resumeReference} selectReference={selectResumeReference}
-              addInstruction={text => setResumeInstruction({ text })} requestedPreview={requestedPreview}
+              addInstruction={text => setResumeInstruction({ text })} comparison={comparison}
+              closeComparison={() => setComparison(undefined)} refresh={refreshMessages}
+              cancelInput={() => { selectResumeReference(undefined); setDraftReset(value => value + 1) }} requestedPreview={requestedPreview}
               editDraft={(name, body) => {
                 navigate('resumes')
                 setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })

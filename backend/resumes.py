@@ -47,24 +47,29 @@ def save_resume(resume_id: str, body: SaveResume, idempotency_key: uuid.UUID = H
             raise HTTPException(410, "该简历已删除")
         if (row["active_version"] if row else 0) != body.version:
             raise HTTPException(409, "简历版本已变化，请重新打开后保存")
-        version = body.version + 1
-        if row is None:
-            conn.execute("INSERT INTO resume_library(id,active_version) VALUES(?,?)", (resume_id, version))
-        conn.execute("INSERT INTO resume_versions VALUES(?,?,?,?,?)", (resume_id, version, title, content, time.time()))
-        conn.execute("DELETE FROM resume_search WHERE resume_id=?", (resume_id,))
-        ordinal = 0
-        for paragraph in re.finditer(r"\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*", content):
-            text = paragraph.group()
-            for offset in range(0, len(text), 1200):
-                chunk = text[offset:offset + 1200]
-                conn.execute("INSERT INTO resume_chunks VALUES(?,?,?,?,?)",
-                             (resume_id, version, ordinal, paragraph.start() + offset, chunk))
-                conn.execute("INSERT INTO resume_search VALUES(?,?)", (resume_id, chunk))
-                ordinal += 1
-        conn.execute("UPDATE resume_library SET active_version=? WHERE id=?", (version, resume_id))
+        version = write_version(conn, resume_id, body.version, title, content, exists=row is not None)
         result = {"id": resume_id, "title": title, "body": content, "version": version}
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, str(idempotency_key), fingerprint, json.dumps(result)))
         return result
+
+
+def write_version(conn, resume_id, base_version, title, content, *, exists):
+    version = base_version + 1
+    if not exists:
+        conn.execute("INSERT INTO resume_library(id,active_version) VALUES(?,?)", (resume_id, version))
+    conn.execute("INSERT INTO resume_versions VALUES(?,?,?,?,?)", (resume_id, version, title, content, time.time()))
+    conn.execute("DELETE FROM resume_search WHERE resume_id=?", (resume_id,))
+    ordinal = 0
+    for paragraph in re.finditer(r"\S[^\n]*(?:\n(?!\s*\n)[^\n]+)*", content):
+        text = paragraph.group()
+        for offset in range(0, len(text), 1200):
+            chunk = text[offset:offset + 1200]
+            conn.execute("INSERT INTO resume_chunks VALUES(?,?,?,?,?)",
+                         (resume_id, version, ordinal, paragraph.start() + offset, chunk))
+            conn.execute("INSERT INTO resume_search VALUES(?,?)", (resume_id, chunk))
+            ordinal += 1
+    conn.execute("UPDATE resume_library SET active_version=? WHERE id=?", (version, resume_id))
+    return version
 
 
 @router.delete("/{resume_id}")

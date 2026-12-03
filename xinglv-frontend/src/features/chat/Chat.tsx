@@ -27,7 +27,9 @@ function RunProgress({ run }: { run: Run }) {
   </MessageRow>
 }
 
-export function Conversation({ session, openJob }: { session: Session; openJob: (job: Job) => void }) {
+export function Conversation({ session, openJob, compare }: {
+  session: Session; openJob: (job: Job) => void; compare: (id: string) => void
+}) {
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
@@ -48,6 +50,12 @@ export function Conversation({ session, openJob }: { session: Session; openJob: 
           {message.text && <p className={message.role === 'user' ? 'bubble' : 'reply'}>{message.text}</p>}
           {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
+          {message.role === 'user' && message.section_title && <Chip>{message.section_title}{message.source_version ? ` · v${message.source_version}` : ' · 原版'}</Chip>}
+          {message.suggestion_id && <div className="flex items-center gap-2">
+            {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
+              <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}</small>}
+            <Button tone="quiet" onClick={() => compare(message.suggestion_id!)}>对比并替换</Button>
+          </div>}
           {message.partial && <small className="muted">回复未完成</small>}
         </MessageRow>)}
         {session.run && <RunProgress key={session.run.id} run={session.run} />}
@@ -71,6 +79,7 @@ type ComposerProps = {
   resumeImport: ReactNode
   instruction?: { text: string }
   consumeInstruction: () => void
+  draftReset: number
   run?: Run
   send: (text: string, attachments: string[]) => Promise<void>
   pause?: () => void
@@ -83,8 +92,9 @@ const slotFields = [
   { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, instruction, consumeInstruction, draftReset, run, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
+  useEffect(() => { if (draftReset) setDraft('') }, [draftReset])
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [files, setFiles] = useState<string[]>([])

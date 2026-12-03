@@ -13,6 +13,12 @@ export type Message = {
   progress?: string
   partial?: boolean
   attachments?: string[]
+  section_title?: string
+  source_version?: number
+  suggestion_id?: string
+  suggestion_state?: string
+  rewrite_run?: string
+  rewrite_status?: string
 }
 export type RunStatus = 'running' | 'paused'
 export type Run = {

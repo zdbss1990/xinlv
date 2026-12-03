@@ -15,6 +15,7 @@ import fitz
 from documents import convert_docx, docx_paragraphs
 from resumes import router as resume_router
 from chat import router as chat_router
+from rewrite import router as rewrite_router, execute as execute_rewrite
 from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
@@ -137,6 +138,10 @@ async def lifespan(_app):
             conn.executescript(Path(__file__).with_name("002.sql").read_text())
         if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
             conn.executescript(Path(__file__).with_name("003.sql").read_text())
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+            conn.executescript(Path(__file__).with_name("004.sql").read_text())
+        queued_rewrites = [row[0] for row in conn.execute(
+            "SELECT id FROM runs WHERE name='resume_section_rewrite' AND status='queued'")]
         interrupted = conn.execute("SELECT id FROM runs WHERE status='running' AND id IN (SELECT run_id FROM artifacts)").fetchall()
         for row in interrupted:
             conn.execute("UPDATE runs SET status='paused',generation=generation+1,reason='WORKER_RESTART' WHERE id=?", (row["id"],))
@@ -150,12 +155,17 @@ async def lifespan(_app):
             conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (row["id"], json.dumps(result)))
             conn.execute("UPDATE commands SET response=? WHERE scope=? AND json_extract(response,'$.run_id')=?",
                          (json.dumps(result), "chat:" + row["session_id"], row["id"]))
-    yield
+    recovery = [asyncio.create_task(asyncio.to_thread(execute_rewrite, run)) for run in queued_rewrites]
+    try:
+        yield
+    finally:
+        await asyncio.gather(*recovery, return_exceptions=True)
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(resume_router)
 app.include_router(chat_router)
+app.include_router(rewrite_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
 

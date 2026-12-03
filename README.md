@@ -2,7 +2,7 @@
 
 把本目录作为一个 GitHub 仓库根目录。PC 在 `xinglv-frontend/`，FastAPI 和 SQLite 迁移在 `backend/`，可独立加载的 Chrome 扩展在 `Xinglv-Chrome-Extension/`。后续按统一仓库提交和拉取。当前交付范围与复测记录见 [验收报告](docs/Acceptance.md)。
 
-[简历模块改写 Agent 技术方案](docs/BossHelp-Resume-Rewrite-Agent-Implementation.md)
+[简历模块改写 Agent 技术方案](docs/BossHelp-Resume-Rewrite-Agent-Implementation.md) · [简历模块改写验收报告](docs/Resume-Rewrite-Acceptance.md)
 
 ## 本机启动
 

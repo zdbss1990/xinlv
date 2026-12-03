@@ -1,0 +1,27 @@
+import type { ResumeSection } from './PdfPage'
+
+export type RewriteDocument = { source_id: string; version: number; sections: ResumeSection[] }
+export type RewriteSuggestion = {
+  id: string; source_id: string; section_id: string; before_text: string; proposed: string
+  instruction: string; base_version: number; version: number; state: string
+}
+export type RewriteRun = { run_id: string; status: string; generation: number; reason: string }
+
+export async function rewriteRequest<T>(path: string, payload?: object, key?: string): Promise<T> {
+  const response = await fetch(`/api/rewrite/${path}`, payload ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key ?? crypto.randomUUID() },
+    body: JSON.stringify(payload),
+  } : undefined)
+  const data = await response.json()
+  if (!response.ok) {
+    const messages: Record<string, string> = {
+      VERSION_CONFLICT: '简历版本已变化，请重新选择并对比。',
+      SUGGESTION_STATE_CHANGED: '建议状态已变化，请刷新后重试。',
+      SOURCE_UNAVAILABLE: '简历来源已失效。',
+      MANUALLY_EDITED_VERSION: '简历已在完整编辑器修改，原版模块无法直接对应。',
+    }
+    throw new Error(messages[data.detail] ?? '简历改写操作失败，请刷新后重试。')
+  }
+  return data
+}

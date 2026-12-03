@@ -1,0 +1,174 @@
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
+import fitz
+from fastapi.testclient import TestClient
+
+import app
+from rewrite import Candidate
+
+
+def key(value=None):
+    return {"Idempotency-Key": value or str(uuid.uuid4())}
+
+
+class RewriteTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        database = patch.object(app, "DATABASE", os.path.join(directory.name, "rewrite.sqlite"))
+        database.start()
+        self.addCleanup(database.stop)
+
+    def upload(self, client):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((40, 50), "Project baseline")
+            page = pdf.new_page()
+            page.insert_text((40, 50), "React 40%")
+            self.original = pdf.tobytes()
+        source = client.post("/api/uploads?session_id=session",
+                             files={"file": ("resume.pdf", self.original)}, headers=key()).json()["id"]
+        self.doc = f"/api/rewrite/session/sources/{source}"
+        section = client.get(self.doc).json()["sections"][0]
+        self.assertEqual({region["page"] for region in section["regions"]}, {1, 2})
+        self.request = {"source_id": source, "section_id": section["id"], "confirmed": True,
+                        "version": 0, "text": "更简洁"}
+        self.source = source
+
+    def create(self, client, **overrides):
+        response = client.post("/api/rewrite/session/runs", json={**self.request, **overrides}, headers=key())
+        self.assertEqual(response.status_code, 202, response.text)
+        return response.json()["run_id"]
+
+    def action(self, client, run, action, version, headers=None):
+        return client.post(f"/api/rewrite/session/suggestions/{run}/commands",
+                           json={"action": action, "expected_version": version}, headers=headers or key())
+
+    @staticmethod
+    def candidate():
+        return "MODEL_REPLIED", Candidate(text="React 40%", evidence=["React 40%"], concerns=[])
+
+    def test_apply_undo_conflict_and_original(self):
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+            self.upload(client)
+            run = self.create(client)
+            older = self.create(client)
+            history = client.get("/api/chat/session/messages").json()
+            suggestion = client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(next(msg["text"] for msg in history if msg["suggestion_id"] == run), suggestion["proposed"])
+            command = key()
+            applied = self.action(client, run, "apply", 0, command)
+            self.assertEqual(applied.json()["version"], 1, applied.text)
+            self.assertEqual(self.action(client, run, "apply", 0, command).json(), applied.json())
+            self.assertEqual(self.action(client, older, "apply", 1).status_code, 409)
+            self.assertEqual(self.action(client, run, "undo", 1).json()["version"], 2)
+            self.assertEqual(client.get(self.doc).json()["sections"][0]["text"], suggestion["before_text"])
+            self.assertEqual(client.get(f"/api/uploads/{self.source}/pdf").content, self.original)
+            self.assertEqual(model.call_count, 2)
+            with sqlite3.connect(app.DATABASE) as conn:
+                trace = conn.execute("SELECT trace_id FROM runs WHERE id=?", (run,)).fetchone()[0]
+                nodes = conn.execute("SELECT name,input_ref FROM nodes WHERE run_id=?", (run,)).fetchall()
+                self.assertEqual(len(nodes), 7)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM resume_versions").fetchone()[0], 2)
+            print(json.dumps({"trace_id": trace, "nodes": [node[0] for node in nodes], "new_version": 2}))
+
+    def test_wait_restart_replay_and_race(self):
+        with patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+            with TestClient(app.app) as client:
+                self.upload(client)
+                run = self.create(client, text="请结合 JD 修改")
+                snapshot = client.get(f"/api/rewrite/session/runs/{run}").json()
+                self.assertEqual(snapshot["status"], "waiting_input")
+                model.assert_not_called()
+            with TestClient(app.app) as client:
+                path = f"/api/rewrite/session/runs/{run}"
+                self.assertEqual(client.get(path).json()["status"], "waiting_input")
+                command = key()
+                payload = {"action": "supply_jd", "generation": snapshot["generation"], "jd": "React"}
+                supplied = client.post(path + "/commands", json=payload, headers=command)
+                self.assertEqual(supplied.status_code, 200, supplied.text)
+                self.assertEqual(client.post(path + "/commands", json=payload, headers=command).status_code, 200)
+                initial = client.get(path + "/events").text
+                self.assertIn("SUGGESTION_READY", initial)
+                first = next(line.split(": ", 1)[1] for line in initial.splitlines() if line.startswith("id: "))
+                replay = client.get(path + "/events", headers={"Last-Event-ID": first}).text
+                self.assertNotIn(f"id: {first}\n", replay)
+                self.assertIn("SUGGESTION_READY", replay)
+                model.assert_called_once()
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(lambda action: self.action(client, run, action, 0), ["apply", "withdraw"]))
+                self.assertEqual(sorted(response.status_code for response in responses), [200, 409])
+                if responses[1].status_code == 200:
+                    self.assertEqual(client.get(self.doc).json()["version"], 0)
+                other = self.create(client, version=client.get(self.doc).json()["version"])
+                version = client.get(self.doc).json()["version"]
+                self.assertEqual(self.action(client, other, "withdraw", version).status_code, 200)
+                self.assertEqual(self.action(client, other, "apply", version).status_code, 409)
+
+    def test_revocation_blocks_late_worker_and_reviews_novel_facts(self):
+        entered, release = threading.Event(), threading.Event()
+        def slow(*_):
+            entered.set()
+            release.wait(5)
+            return self.candidate()
+        with TestClient(app.app) as client:
+            self.upload(client)
+            with patch("rewrite.rewrite_candidate", return_value=(
+                "MODEL_REPLIED", Candidate(text="Vue 70%", evidence=["React"], concerns=[])
+            )):
+                review = self.create(client)
+            self.assertEqual(self.action(client, review, "apply", 0).status_code, 409)
+            with patch("rewrite.rewrite_candidate", side_effect=slow), ThreadPoolExecutor(max_workers=1) as pool:
+                result = pool.submit(self.create, client)
+                self.assertTrue(entered.wait(5))
+                try:
+                    removed = client.post(f"/api/uploads/{self.source}/commands", json={"action": "remove"}, headers=key())
+                    self.assertEqual(removed.status_code, 200)
+                finally:
+                    release.set()
+                run = result.result()
+            self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["status"], "failed")
+            with sqlite3.connect(app.DATABASE) as conn:
+                self.assertIsNone(conn.execute("SELECT 1 FROM rewrite_suggestions WHERE id=?", (run,)).fetchone())
+
+    def test_groups_personal_advantages_and_projects(self):
+        from rewrite_sections import group_blocks
+        sample = ["个人优势", "善于交付", "注重质量", "项目经历", "项目：甲", "React 工作台",
+                  "跨页结果", "项目：乙", "另一个项目", "教育经历", "某大学"]
+        groups = group_blocks([
+            {"anchor": str(index), "text": text, "page": 1 if index < 6 else 2, "bbox": [0, 0, 1, 1]}
+            for index, text in enumerate(sample)
+        ])
+        self.assertEqual([group["title"] for group in groups], ["个人优势", "项目：甲", "项目：乙", "教育经历"])
+        self.assertEqual(groups[0]["text"], "善于交付\n注重质量")
+        self.assertEqual(groups[1]["text"], "React 工作台\n跨页结果")
+        self.assertEqual({region["page"] for region in groups[1]["regions"]}, {1, 2})
+
+    def test_only_selected_project_changes(self):
+        source_text = "个人优势\n擅长交付\n项目经历\n项目：甲\n交付 React 40%\n项目：乙\nPython 支持"
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()):
+            source = client.post("/api/uploads?session_id=session", headers=key(),
+                                 files={"file": ("projects.txt", source_text.encode())}).json()["id"]
+            path = f"/api/rewrite/session/sources/{source}"
+            original = client.get(path).json()["sections"]
+            self.assertEqual([item["title"] for item in original], ["个人优势", "项目：甲", "项目：乙"])
+            result = client.post("/api/rewrite/session/runs", headers=key(), json={
+                "source_id": source, "section_id": original[1]["id"], "version": 0, "text": "更简洁",
+            })
+            self.assertEqual(result.status_code, 202)
+            run = result.json()["run_id"]
+            self.assertEqual(self.action(client, run, "apply", 0).status_code, 200)
+            edited = client.get(path).json()["sections"]
+            self.assertEqual(edited[0], original[0])
+            self.assertEqual(edited[2], original[2])
+            self.assertEqual(edited[1]["id"], original[1]["id"])
+            self.assertEqual(edited[1]["text"], "React 40%")
+            self.assertNotEqual(edited[1]["text"], original[1]["text"])
