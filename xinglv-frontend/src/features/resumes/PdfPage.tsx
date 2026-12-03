@@ -90,7 +90,7 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
             setOpenSection(open ? section.id : undefined)
           }}
           content={<div className="w-[min(360px,75vw)] text-xs">
-            <strong>修改「{section.title}」</strong>
+            <strong className="mb-2 block">修改「{section.title}」</strong>
             {!section.confirmed && <label className="my-2 flex gap-2"><input type="checkbox" checked={confirmed}
               onChange={event => setConfirmed(event.target.checked)} />确认高亮范围是要改写的模块</label>}
             <Input.TextArea aria-label="修改要求" placeholder="这块内容怎么改？" value={instruction}

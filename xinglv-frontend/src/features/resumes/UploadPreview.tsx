@@ -235,9 +235,17 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         <Button aria-pressed={!editing} onClick={() => setEditing(false)}>原版 PDF</Button>
         <Button aria-pressed={editing} onClick={() => setEditing(true)}>编辑稿</Button>
       </div>
+      {selected.has_pdf && <p className="mb-3 text-xs text-slate-600">
+        {editing
+          ? '从上传件提取的分块文本。确认替换后，所选模块会在这里更新。'
+          : '这里显示上传件的原始排版。确认替换后的内容请在编辑稿查看。'}
+      </p>}
+      {editing && rewriteDocument?.source_id === selected.id && <p className="mb-3 text-xs font-medium">
+        {rewriteDocument.version > 0 ? `已保存 · v${rewriteDocument.version}` : '尚未应用修改'}
+      </p>}
       {editing ? rewriteDocument?.source_id === selected.id && rewriteDocument.sections.map(section =>
-        <section key={section.id} className="mb-3">
-          <h4>{section.title}</h4><p className="whitespace-pre-wrap">{section.text}</p>
+        <section key={section.id} className="mb-5">
+          <h4 className="mb-2">{section.title}</h4><p className="mb-2 whitespace-pre-wrap">{section.text}</p>
           <Button onClick={() => {
             setEditing(false)
             setPrompt({ section: section.id, text: '', parent: '', shortcutIds: [] })
@@ -279,7 +287,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           <Button tone="quiet" onClick={closeComparison}>关闭</Button>
         </div>
       </section>}
-      {draft?.source_id === selected.id && (draft.blocks.length ?
+      {!selected.has_pdf && draft?.source_id === selected.id && (draft.blocks.length ?
         <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :
         <p>当前工件未提取到正文，可以在简历模块手动补录。</p>)}
     </div>, previewContainer)}
