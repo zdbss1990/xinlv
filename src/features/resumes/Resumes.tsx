@@ -30,18 +30,11 @@ export function Resumes({ resumes, save, remove, initialDraft, importResume }: {
         </Card>)}
       </section>
       <section className="module-panel resume-stage">
-        {editing ? <form className="dialog-form" onSubmit={event => {
-          event.preventDefault()
-          const title = editing.title.trim()
-          const body = editing.body.trim()
-          if (!title || !body) return
-          save({ ...editing, title, body }); setSelected(editing.id); setEditing(undefined)
-        }}>
-          <h2>编辑简历</h2>
-          <label>简历名称<input value={editing.title} onChange={event => setEditing({ ...editing, title: event.target.value })} required /></label>
-          <label>简历正文<textarea rows={12} value={editing.body} onChange={event => setEditing({ ...editing, body: event.target.value })} required /></label>
-          <footer><Button onClick={() => setEditing(undefined)}>取消</Button><Button tone="primary" type="submit">保存到我的简历库</Button></footer>
-        </form> : resume ? <><header><h2>预览</h2><div className="filters"><Button onClick={() => setEditing(resume)}>编辑</Button><a className="button" download={`${resume.title}.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(resume.body)}`}>导出文本</a></div></header>
+        {editing ? <ResumeEditor resume={editing} change={setEditing} cancel={() => setEditing(undefined)} save={item => {
+          save(item)
+          setSelected(item.id)
+          setEditing(undefined)
+        }} /> : resume ? <><header><h2>预览</h2><div className="filters"><Button onClick={() => setEditing(resume)}>编辑</Button><a className="button" download={`${resume.title}.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(resume.body)}`}>导出文本</a></div></header>
           <article className="resume-paper"><h2>{resume.title}</h2><p>{resume.body}</p></article></> : <Empty>{resumes.length ? '请选择简历。' : '新建或导入简历后可在这里预览。'}</Empty>}
       </section>
     </div>
@@ -60,4 +53,23 @@ export function Resumes({ resumes, save, remove, initialDraft, importResume }: {
       </div>
     </Modal>}
   </section>
+}
+
+export function ResumeEditor({ resume, change, cancel, save }: {
+  resume: Resume
+  change: (resume: Resume) => void
+  cancel: () => void
+  save: (resume: Resume) => void
+}) {
+  return <form className="dialog-form" onSubmit={event => {
+    event.preventDefault()
+    const title = resume.title.trim()
+    const body = resume.body.trim()
+    if (title && body) save({ ...resume, title, body })
+  }}>
+    <h2>编辑简历</h2>
+    <label>简历名称<input value={resume.title} onChange={event => change({ ...resume, title: event.target.value })} required /></label>
+    <label>简历正文<textarea rows={12} value={resume.body} onChange={event => change({ ...resume, body: event.target.value })} required /></label>
+    <footer><Button onClick={cancel}>取消</Button><Button tone="primary" type="submit">保存到我的简历库</Button></footer>
+  </form>
 }

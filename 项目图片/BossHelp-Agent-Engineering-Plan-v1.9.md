@@ -184,7 +184,7 @@ flowchart TD
 [简历库与预览图稿](https://chatgpt.com/library?file_id=libfile_046d5197b2408191bfb45f3d88446702)
 
 - **业务闭环**：导入或新建 → 自动打开编辑面板 → 核对原文 → 可选手改或生成待审建议 → 确认保存到我的简历库 → END。简历库与顶栏抽屉使用同一份简历卡片数据。历史简历可删除，含名称二次确认，取消保留。确认后库和抽屉同步。
-- **入库节点**：`quarantine → parse → draft_ready → open_editor → optional_optimize → confirm_save → publish_version → END`。需要模型处理时，先校验资料权限并脱敏；索引作为已保存版本的后续任务。PC 原型共用简历导入入口，TXT/Markdown 读取本地正文，有文本层的 PDF 由浏览器内 PDF.js Worker 逐页提取。成功后进入编辑草稿，确认才写浏览器存储。加密、损坏或无可提取文字时提示重试或换文件。服务端解析、DOCX 与 OCR 分阶段验收。解析失败可粘贴文本，识别出的联系方式与替换映射仅留受控本地存储。只发布授权版本。暂缓索引的已保存文本可以预览。
+- **入库节点**：`quarantine → parse → draft_ready → open_editor → optional_optimize → confirm_save → publish_version → END`。需要模型处理时，先校验资料权限并脱敏；索引作为已保存版本的后续任务。PC 原型共用简历导入入口，TXT/Markdown 读取本地正文，有文本层的 PDF 由浏览器内 PDF.js Worker 逐页提取。成功后生成未保存草稿。工作台自动打开右侧抽屉预览，用户可在当前对话旁编辑；简历库打开预填编辑面板。确认才写浏览器存储。加密、损坏或无可提取文字时提示重试或换文件。服务端解析、DOCX 与 OCR 分阶段验收。解析失败可粘贴文本，识别出的联系方式与替换映射仅留受控本地存储。只发布授权版本。暂缓索引的已保存文本可以预览。
 - **改写节点**：`freeze(resume_version, block_id, source_hash, jd_version?) → load_evidence → rewrite → validate → save_proposal → END`。应用由独立业务命令完成，校验 `expected_version`、目标段落、来源事实及摘要，写新版本后 END。模型输出 `replacement, retained_fact_ids, unsupported_claims, evidence_refs`；只允许绑定段落和经授权经历。职责升级、数字新增、跨段修改进入候选修订或请求补证。
 - **删除节点**：`preview_impact → confirmed_delete → tombstone → enqueue_cleanup → END`。受影响的历史引用预先展示，保留必要状态与审计标识。撤销原文读取、候选应用、FTS/向量和缓存读取即时生效，后台清除派生物。已发送记录不能由删除推断成撤回。引用如需保留正文，须按明示选择与保留约定处理。
 - **契约**：`POST /v1/documents`、`GET /v1/resumes/{id}/versions`、`POST /v1/resume-proposals/{id}/apply`、`DELETE /v1/resumes/{id}`。导出标明版本；重复应用或删除使用命令键；页面在提交失败时仍显示可恢复状态。

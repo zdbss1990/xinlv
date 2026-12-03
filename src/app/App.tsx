@@ -7,7 +7,7 @@ import { createRun, defaultSlots, initialSessions, transition, type RunAction, t
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { readResume } from '../features/resumes/readResume'
-import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
+import { ImportedResumePreview, ResumeDrawer, type ImportedResume } from '../features/resumes/ResumeDrawer'
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
 import { Interviews, type Interview } from '../features/interviews/Interviews'
@@ -37,6 +37,7 @@ export function App() {
   const [drawer, setDrawer] = useState<'queue' | 'resume' | null>(null)
   const [resumes, setResumes] = useLocalState('resumes', exampleResumes)
   const [resumeDraft, setResumeDraft] = useState<Resume>()
+  const [importedResume, setImportedResume] = useState<ImportedResume>()
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState('')
   const resumeFile = useRef<HTMLInputElement>(null)
@@ -84,14 +85,22 @@ export function App() {
     try {
       const body = await readResume(file)
       if (generation !== importGeneration.current) return
-      navigate('resumes')
-      setResumeDraft({ id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, ''), body })
+      const resume = { id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, '') || file.name, body }
+      if (page === 'workspace') {
+        setImportedResume({ fileName: file.name, resume })
+        setDrawer('resume')
+      } else {
+        navigate('resumes')
+        setResumeDraft(resume)
+      }
     } catch (error) {
       if (generation === importGeneration.current) setImportError(error instanceof Error ? error.message : '读取失败，请重试。')
     } finally {
       if (generation === importGeneration.current) setImporting(false)
     }
   }
+  const saveResume = (resume: Resume) => setResumes(current => current.some(item => item.id === resume.id)
+    ? current.map(item => item.id === resume.id ? resume : item) : [...current, resume])
   const addLearning = (task: LearningTask) => setTasks(current => current.some(item => item.title === task.title) ? current : [...current, task])
   const selectSession = (id: string) => {
     setSlots(defaultSlots)
@@ -161,8 +170,7 @@ export function App() {
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />
-          : page === 'resumes' ? <Resumes key={resumeDraft?.id ?? 'library'} initialDraft={resumeDraft} importResume={importResume} resumes={resumes} remove={id => setResumes(current => current.filter(item => item.id !== id))} save={resume => setResumes(current => current.some(item => item.id === resume.id)
-            ? current.map(item => item.id === resume.id ? resume : item) : [...current, resume])} />
+          : page === 'resumes' ? <Resumes key={resumeDraft?.id ?? 'library'} initialDraft={resumeDraft} importResume={importResume} resumes={resumes} remove={id => setResumes(current => current.filter(item => item.id !== id))} save={saveResume} />
           : page === 'interviews' ? <Interviews key={interviewTitle ?? retest ?? 'interviews'} records={records} resumes={resumes} initialTitle={interviewTitle} retest={retest}
             save={record => setRecords(current => [record, ...current.filter(item => item.id !== record.id)])}
             addLearning={addLearning} openDocument={title => { navigate('knowledge'); setDocument(title) }} />
@@ -171,7 +179,15 @@ export function App() {
             openInterview={question => { navigate('interviews'); setRetest(question) }} />}
         {drawer && <Drawer title={drawer === 'queue' ? '待投清单' : '我的简历'} close={() => setDrawer(null)}>
           {drawer === 'queue' ? <Queue applications={applications} open={setJob} /> :
-            <ResumeDrawer importResume={importResume} resumes={resumes} openModule={() => navigate('resumes')} />}
+            <>
+              {importedResume && <ImportedResumePreview key={importedResume.resume.id} draft={importedResume}
+                discard={() => setImportedResume(undefined)}
+                save={resume => {
+                  saveResume(resume)
+                  setImportedResume(undefined)
+                }} />}
+              <ResumeDrawer importResume={importResume} resumes={resumes} openModule={() => navigate('resumes')} />
+            </>}
         </Drawer>}
       </div>
     </main>

@@ -2,7 +2,29 @@ import { useState } from 'react'
 import { FileText } from 'lucide-react'
 import { Card } from 'antd'
 import { Button, Empty } from '../../components/ui'
-import type { Resume } from './Resumes'
+import { ResumeEditor, type Resume } from './Resumes'
+
+export type ImportedResume = { fileName: string; resume: Resume }
+
+export function ImportedResumePreview({ draft, save, discard }: {
+  draft: ImportedResume
+  save: (resume: Resume) => void
+  discard: () => void
+}) {
+  const [editing, setEditing] = useState<Resume>()
+  return <section className="resume-preview mb-4">
+    <p className="preserve-lines">{draft.fileName} · 未保存</p>
+    {editing ? <ResumeEditor resume={editing} change={setEditing} cancel={() => setEditing(undefined)} save={save} /> : <>
+      <h3>{draft.resume.title}</h3>
+      <p className="preserve-lines">{draft.resume.body}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button onClick={() => setEditing(draft.resume)}>编辑简历</Button>
+        <Button tone="primary" onClick={() => save(draft.resume)}>保存到我的简历库</Button>
+        <Button tone="quiet" onClick={discard}>放弃导入</Button>
+      </div>
+    </>}
+  </section>
+}
 
 export function ResumeDrawer({ resumes, openModule, importResume }: { resumes: Resume[]; openModule: () => void; importResume: () => void }) {
   const [preview, setPreview] = useState<string>()
