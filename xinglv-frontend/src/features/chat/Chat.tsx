@@ -1,7 +1,7 @@
-import { Dropdown } from 'antd'
+import { Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, Fragment, type ReactNode } from 'react'
 import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
@@ -28,8 +28,61 @@ function RunProgress({ run }: { run: Run }) {
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, compare, openFile }: {
+type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel'
+
+function RewritePrompt({ message, command }: {
+  message: Session['messages'][number]
+  command: (run: string, generation: number, action: RewriteAction, jd?: string) => Promise<void>
+}) {
+  const [jd, setJd] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const status = message.rewrite_status
+  const pending = status === 'queued' || status === 'running'
+  if (!message.rewrite_run || (!message.jd_requested && !pending)) return null
+  const run = message.rewrite_run
+  const generation = message.rewrite_generation ?? 1
+  const invoke = async (action: RewriteAction) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { await command(run, generation, action, action === 'supply_jd' ? jd.trim() : undefined) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败，请重试。') }
+    finally { setBusy(false) }
+  }
+  if (!message.jd_requested) return <MessageRow role="assistant">
+    <span role="status">正在生成改写建议…</span>
+    <Button tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消改写</Button>
+    {error && <p role="alert">{error}</p>}
+  </MessageRow>
+
+  const resolved = message.jd_action === 'continue_general' ? '已改为通用优化' : '已补充'
+  return <MessageRow role="assistant">
+    <section className="w-[min(440px,100%)] rounded-xl border border-line bg-white p-3 text-xs"
+      aria-label="补充岗位描述">
+      <div className="mb-2 flex items-center gap-2">
+        <strong>补充岗位描述</strong>
+        {status === 'waiting_input' ? <Tag color="gold">等待补充</Tag>
+          : <Tag>{status === 'cancelled' ? '已取消' : status === 'failed' ? '未完成' : pending ? `${resolved} · 处理中` : resolved}</Tag>}
+      </div>
+      {status === 'waiting_input' && <>
+        <p className="mb-2 text-muted">补充岗位描述后，我可以按岗位要求调整这段。</p>
+        <Input.TextArea aria-label="岗位 JD" placeholder="粘贴岗位职责与任职要求…" rows={3}
+          maxLength={6000} value={jd} disabled={busy} onChange={event => setJd(event.target.value)} />
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button tone="primary" disabled={busy || !jd.trim()} onClick={() => void invoke('supply_jd')}>补充并继续</Button>
+          <Button disabled={busy} onClick={() => void invoke('continue_general')}>改为通用优化</Button>
+          <Button tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消</Button>
+        </div>
+      </>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  </MessageRow>
+}
+
+export function Conversation({ session, openJob, compare, openFile, rewriteCommand }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; compare: (id: string) => void
+  rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -46,7 +99,7 @@ export function Conversation({ session, openJob, compare, openFile }: {
     }}>
       <div className="conversation-inner">
         {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1><p>从筛选职位、优化简历或准备面试开始。</p></div>}
-        {session.messages.map(message => <MessageRow key={message.id} role={message.role}>
+        {session.messages.map(message => <Fragment key={message.id}><MessageRow role={message.role}>
           {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
           {message.role === 'user' && <div className="message-references">
             {message.file_name && <button type="button" className="resume-file-card"
@@ -69,7 +122,9 @@ export function Conversation({ session, openJob, compare, openFile }: {
             <Button tone="quiet" onClick={() => compare(message.suggestion_id!)}>对比并替换</Button>
           </div>}
           {message.partial && <small className="muted">回复未完成</small>}
-        </MessageRow>)}
+        </MessageRow>
+          {message.role === 'user' && <RewritePrompt message={message} command={rewriteCommand} />}
+        </Fragment>)}
         {session.run && <RunProgress key={session.run.id} run={session.run} />}
       </div>
     </div>

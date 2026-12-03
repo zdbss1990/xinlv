@@ -94,3 +94,31 @@ python backend/tests/rewrite_restart_smoke.py
 XINGLV_TEST_URL=http://127.0.0.1:15178/ node xinglv-frontend/tests/rewrite-shortcuts.browser.mjs
 XINGLV_TEST_URL=http://127.0.0.1:15178/ node xinglv-frontend/tests/rewrite.browser.mjs
 ```
+
+## 岗位描述补充卡验收
+
+| 场景 | 结果 | 实测证据 |
+|---|---|---|
+| 普通问答、通用 TAG、已带 JD 的定向改写 | 通过 | Chromium 等到模型回复并核对补参卡数量为 0。同轮可用标记行提供 JD，如 `岗位描述：…`。接口测试另验证模糊提到岗位不触发 |
+| 定向且缺 JD | 通过 | 对话中只创建一张左对齐的助手补参卡，位于对应用户消息正下方。JD 为空时仅主动作不可用，主输入框保留 |
+| 刷新和切换会话 | 通过 | 切走时等待卡从界面移除，返回和刷新后由会话接口恢复。初测发现对话与输入框的 React key 重复，已修复并复测 |
+| 补交继续 | 通过 | 延迟受控模型让「已补充 · 处理中」可观察；命令响应、SSE 和最终建议使用原 run，同一轮只有一条建议 |
+| 转通用 | 通过 | 保持同一 run，`effective_mode=general`；模型仍收到精简等快捷要求和手写内容，跳过定向模板且无 JD；继续执行不再等待 |
+| 取消、并发、归属 | 通过 | Chromium 刷新后仍显示已取消，表单已关闭。后端并发测试一个动作成功，另一个 409；同幂等键回放，跨会话请求 404 |
+| Trace 与重启恢复 | 通过 | 运行事件保留 `JD_REQUIRED`，节点轨迹记录动作、模式与最终结果。受控日志断言不含简历与 JD 正文。真实 FastAPI 重启流程回归通过 |
+| 外部模型质量与 Windows 实机 | 未验证 | 浏览器联调使用受控模型和云端 Chromium |
+
+服务启动命令与前文一致。启动受控模型时设置 `REWRITE_MODEL_DELAY_MS=1500`，并让测试脚本使用同一延迟变量以核对处理中状态。
+
+```bash
+REWRITE_MODEL_DELAY_MS=1500 node xinglv-frontend/tests/rewrite-model.mjs
+(cd backend && python -m unittest discover -s tests -v)
+npm --prefix xinglv-frontend run build
+npm --prefix xinglv-frontend test
+python backend/tests/rewrite_restart_smoke.py
+XINGLV_TEST_URL=http://127.0.0.1:15180/ REWRITE_MODEL_DELAY_MS=1500 node xinglv-frontend/tests/job-description-card.browser.mjs
+XINGLV_TEST_URL=http://127.0.0.1:15180/ node xinglv-frontend/tests/rewrite-shortcuts.browser.mjs
+XINGLV_TEST_URL=http://127.0.0.1:15180/ node xinglv-frontend/tests/rewrite.browser.mjs
+```
+
+实测脱敏轨迹 `trace_id=956fe57516994c998a857e2562f359f4`。第一代 `load_evidence/WAITING_INPUT`，第二代 `continue_general/ACCEPTED → bind_section/VERIFIED → load_evidence/VERIFIED → generate_candidate/MODEL_REPLIED → validate_candidate/VERIFIED → publish_suggestion/SUCCEEDED`。最终模式为 `general`。

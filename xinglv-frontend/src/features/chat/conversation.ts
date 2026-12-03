@@ -24,6 +24,9 @@ export type Message = {
   suggestion_state?: string
   rewrite_run?: string
   rewrite_status?: string
+  rewrite_generation?: number
+  jd_requested?: number
+  jd_action?: 'supply_jd' | 'continue_general' | 'cancel'
 }
 export type RunStatus = 'running' | 'paused'
 export type Run = {

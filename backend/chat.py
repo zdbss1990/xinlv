@@ -103,7 +103,9 @@ def messages(session_id: str):
                       CASE WHEN m.role='user' THEN COALESCE(f.filename, source.name) END AS file_name,
                       CASE WHEN m.role='user' THEN source.status='ready' AND source.removed=0 END AS file_available,
                       CASE WHEN j.run_id IS NOT NULL THEN m.run_id END AS rewrite_run,
-                      CASE WHEN j.run_id IS NOT NULL THEN r.status END AS rewrite_status
+                      CASE WHEN j.run_id IS NOT NULL THEN r.status END AS rewrite_status,
+                      CASE WHEN j.run_id IS NOT NULL THEN r.generation END AS rewrite_generation,
+                      j.jd_requested, j.jd_action
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
                LEFT JOIN rewrite_runs j ON j.run_id=m.run_id

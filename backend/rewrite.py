@@ -47,7 +47,7 @@ class Candidate(BaseModel):
 
 
 class RunCommand(BaseModel):
-    action: Literal["supply_jd", "cancel"]
+    action: Literal["supply_jd", "continue_general", "cancel"]
     generation: int
     jd: str | None = Field(default=None, max_length=6000)
 
@@ -66,7 +66,8 @@ def event(conn, run, status, reason, **data):
 def audit(conn, row, node, outcome, started, **extra):
     elapsed = int((time.monotonic() - started) * 1000)
     run = row["id"]
-    refs = {"section_id": row["section_id"], "base_version": row["base_version"], **extra}
+    refs = {"section_id": row["section_id"], "base_version": row["base_version"],
+            "effective_mode": row["effective_mode"], **extra}
     conn.execute("""INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason)
                     VALUES(?,?,?,?,?,?,?)""",
                  (run, row["generation"], node, json.dumps(refs), outcome, elapsed, outcome.upper()))
@@ -87,7 +88,9 @@ def checkpoint(conn, row, status, node, reason):
     conn.execute("UPDATE runs SET status=?,reason=? WHERE id=?", (status, reason, row["id"]))
     conn.execute("INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)",
                  (row["id"], row["generation"], node))
-    return event(conn, row["id"], status, reason, trace_id=row["trace_id"], generation=row["generation"])
+    return event(conn, row["id"], status, reason, trace_id=row["trace_id"], generation=row["generation"],
+                 jd_requested=bool(row["jd_requested"]), jd_action=row["jd_action"],
+                 effective_mode=row["effective_mode"])
 
 
 def bound(conn, row):
@@ -104,8 +107,20 @@ def fail(conn, row, reason, message):
                  (uuid.uuid4().hex, row["session_id"], row["id"], "assistant", message))
 
 
-def needs_jd(text):
-    return bool(re.search(r"针对.{0,8}(岗位|职位)|贴合.{0,6}(岗位|职位)|根据.{0,8}JD|结合.{0,8}JD", text, re.I))
+JD_MARKER = re.compile(r"(?:^|\n)[ \t]*(?:JD|岗位描述|职位描述|岗位职责(?:与任职要求)?|岗位要求|任职要求)[ \t]*[:：][ \t]*", re.I)
+TARGETED_REQUEST = re.compile(
+    r"(?<!不)(?<!无需)(?<!不用)(?<!不要)(?<!不需要)(?:"
+    r"贴合(?:目标)?(?:岗位|职位)|(?:针对|根据|结合|按(?:照)?)[^。！？\n]{0,20}(?:岗位|职位|\bJD\b)"
+    r"[^。！？\n]{0,12}(?:改写|调整|优化|精简|润色|修改|完善))",
+    re.I,
+)
+
+
+def split_jd(text):
+    marker = JD_MARKER.search(text)
+    if not marker:
+        return text.strip(), None
+    return text[:marker.start()].strip(), text[marker.end():].strip() or None
 
 
 def rewrite_candidate(original, instruction, jd):
@@ -148,19 +163,31 @@ def execute(run):
         except HTTPException as exc:
             fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
             return
-        audit(conn, row, "bind_section", "verified", started)
         shortcut_ids = json.loads(row["shortcut_ids"])
         directives = SHORTCUT_TEMPLATES[row["prompt_template_version"]]
-        waiting = (needs_jd(row["instruction"]) or "tailor_to_job" in shortcut_ids) and not row["jd"]
-        instruction = "\n".join([*(directives[item] for item in shortcut_ids), row["instruction"]]).strip()
-        audit(conn, row, "load_evidence", "waiting_input" if waiting else "verified", started)
-        if waiting:
+        manual_instruction, inline_jd = split_jd(row["instruction"])
+        mode = row["effective_mode"]
+        jd = row["jd"] or inline_jd
+        if mode == "auto":
+            mode = "targeted" if jd or TARGETED_REQUEST.search(manual_instruction) or "tailor_to_job" in shortcut_ids else "general"
+            conn.execute("UPDATE rewrite_runs SET effective_mode=? WHERE run_id=?", (mode, run))
+            row = run_row(conn, run)
+        audit(conn, row, "bind_section", "verified", started)
+        if mode == "targeted" and not jd:
+            conn.execute("UPDATE rewrite_runs SET jd_requested=1 WHERE run_id=?", (run,))
+            row = run_row(conn, run)
+            audit(conn, row, "load_evidence", "waiting_input", started, trigger_reason="JD_REQUIRED")
             checkpoint(conn, row, "waiting_input", "load_evidence", "JD_REQUIRED")
             return
+        instructions = [directives[item] for item in shortcut_ids if item != "tailor_to_job" or mode == "targeted"]
+        if row["jd_action"] == "continue_general":
+            instructions.append("用户已确认改为通用优化。只执行下面要求中的通用写作部分，忽略岗位定向要求。")
+        instruction = "\n".join([*instructions, manual_instruction]).strip() or "请优化所选简历模块的表达。"
+        audit(conn, row, "load_evidence", "verified", started)
         checkpoint(conn, row, "running", "generate_candidate", "MODEL_REQUESTED")
         original = section["text"]
     started = time.monotonic()
-    reason, result = rewrite_candidate(original, instruction, row["jd"])
+    reason, result = rewrite_candidate(original, instruction, jd if mode == "targeted" else None)
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
@@ -203,6 +230,9 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
     if any(item not in SHORTCUT_TEMPLATES[PROMPT_TEMPLATE_VERSION] for item in shortcut_ids):
         raise HTTPException(422, "UNKNOWN_SHORTCUT")
     text = body.text.strip()
+    instruction, inline_jd = split_jd(text)
+    jd = (body.jd or "").strip() or inline_jd
+    mode = "targeted" if jd or "tailor_to_job" in shortcut_ids or TARGETED_REQUEST.search(instruction) else "general"
     if not text and not shortcut_ids:
         raise HTTPException(422, "INSTRUCTION_REQUIRED")
     # Preserve the old fingerprint for text-only retries created before migration.
@@ -230,10 +260,10 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, "resume_section_rewrite", "queued", 1, "ACCEPTED"))
         conn.execute("""INSERT INTO rewrite_runs(run_id,source_id,section_id,section_title,base_version,
-                     section_hash,instruction,jd,parent_suggestion,shortcut_ids,prompt_template_version)
-                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                     section_hash,instruction,jd,parent_suggestion,shortcut_ids,prompt_template_version,effective_mode)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (run, body.source_id, body.section_id, section["title"], body.version, digest(section["text"]),
-                      text, (body.jd or "").strip() or None, body.parent_suggestion, json.dumps(shortcut_ids), PROMPT_TEMPLATE_VERSION))
+                      text, jd, body.parent_suggestion, json.dumps(shortcut_ids), PROMPT_TEMPLATE_VERSION, mode))
         conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run, session, run, "user", text))
         result = checkpoint(conn, run_row(conn, run), "queued", "bind_section", "ACCEPTED")
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
@@ -246,7 +276,7 @@ def run_snapshot(session: str, run: str):
     from app import db
     with db() as conn:
         row = run_row(conn, run, session)
-        return {key: row[key] for key in ("id", "status", "reason", "generation", "trace_id")}
+        return {key: row[key] for key in ("id", "status", "reason", "generation", "trace_id", "effective_mode", "jd_requested", "jd_action")}
 
 
 @router.get("/{session}/runs/{run}/events")
@@ -285,18 +315,28 @@ def run_command(session: str, run: str, body: RunCommand, background: Background
             return existing
         if row["generation"] != body.generation or row["status"] not in {"waiting_input", "running", "queued"}:
             raise HTTPException(409, "RUN_STATE_CHANGED")
-        if body.action == "supply_jd":
-            if row["status"] != "waiting_input" or not (body.jd or "").strip():
+        resuming = body.action != "cancel"
+        if resuming:
+            if row["status"] != "waiting_input" or row["reason"] != "JD_REQUIRED":
+                raise HTTPException(409, "RUN_STATE_CHANGED")
+            jd = (body.jd or "").strip()
+            if body.action == "supply_jd" and not jd:
                 raise HTTPException(422, "JD_REQUIRED")
             bound(conn, row)
-            conn.execute("UPDATE rewrite_runs SET jd=? WHERE run_id=?", (body.jd.strip(), run))
+            conn.execute("UPDATE rewrite_runs SET jd=?,effective_mode=?,jd_action=? WHERE run_id=?",
+                         (jd if body.action == "supply_jd" else None,
+                          "targeted" if body.action == "supply_jd" else "general", body.action, run))
+        elif row["jd_requested"]:
+            if row["status"] != "waiting_input":
+                raise HTTPException(409, "RUN_STATE_CHANGED")
+            conn.execute("UPDATE rewrite_runs SET jd_action='cancel' WHERE run_id=?", (run,))
         conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?", (run,))
         updated = run_row(conn, run)
-        result = checkpoint(conn, updated, "queued" if body.action == "supply_jd" else "cancelled",
-                            "bind_section" if body.action == "supply_jd" else "cancelled", body.action.upper())
+        result = checkpoint(conn, updated, "queued" if resuming else "cancelled",
+                            "bind_section" if resuming else "cancelled", body.action.upper())
         audit(conn, updated, body.action, "accepted", time.monotonic(), command_id=key)
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
-    if body.action == "supply_jd":
+    if resuming:
         background.add_task(execute, run)
     return result
 

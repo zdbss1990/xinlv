@@ -91,8 +91,6 @@ export function App() {
   const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
   const [resumeReference, selectResumeReference] = useState<ResumeReference>()
   const [comparison, setComparison] = useState<RewriteSuggestion>()
-  const [rewriteRun, setRewriteRun] = useState<RewriteRun>()
-  const [jd, setJd] = useState('')
   const [requestedPreview, setRequestedPreview] = useState<{ id: string }>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
@@ -120,22 +118,24 @@ export function App() {
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
   }, [session.id, setSessions])
 
-  const pendingRewrite = [...session.messages].reverse().find(message => message.rewrite_run &&
-    ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))?.rewrite_run
-  const observedRun = pendingRewrite ?? rewriteRun?.run_id
+  const pendingRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
+    ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))
+    .map(message => `${message.rewrite_run}:${message.rewrite_status}:${message.rewrite_generation}`).join(',')
   useEffect(() => {
-    if (!observedRun) return
-    const source = new EventSource(`/api/rewrite/${session.id}/runs/${observedRun}/events`)
-    source.onmessage = event => {
-      const result = JSON.parse(event.data) as RewriteRun
-      setRewriteRun(result)
-      if (!['queued', 'running', 'waiting_input'].includes(result.status)) {
-        source.close()
-        void refreshMessages().catch(error => setChatError(String(error)))
+    if (!pendingRewrites) return
+    const subscriptions = pendingRewrites.split(',').map(item => {
+      const [run, previousStatus, generation] = item.split(':')
+      const source = new EventSource(`/api/rewrite/${session.id}/runs/${run}/events`)
+      source.onmessage = event => {
+        const result = JSON.parse(event.data) as RewriteRun
+        if (result.generation < Number(generation) || result.status === previousStatus) return
+        if (!['queued', 'running', 'waiting_input'].includes(result.status)) source.close()
+        if (result.status !== 'queued') void refreshMessages().catch(error => setChatError(String(error)))
       }
-    }
-    return () => source.close()
-  }, [observedRun, session.id, refreshMessages])
+      return source
+    })
+    return () => subscriptions.forEach(source => source.close())
+  }, [pendingRewrites, session.id, refreshMessages])
 
   const compareSuggestion = async (id: string) => {
     setChatError('')
@@ -145,14 +145,12 @@ export function App() {
     } catch (error) { setChatError(String(error)) }
   }
 
-  const commandRewrite = async (action: 'cancel' | 'supply_jd') => {
-    if (!rewriteRun) return
+  const commandRewrite = async (run: string, generation: number, action: 'cancel' | 'supply_jd' | 'continue_general', jd?: string) => {
     try {
-      setRewriteRun(await rewriteRequest<RewriteRun>(`${session.id}/runs/${rewriteRun.run_id}/commands`,
-        { action, generation: rewriteRun.generation, jd }))
-      setJd('')
+      await rewriteRequest<RewriteRun>(`${session.id}/runs/${run}/commands`, { action, generation, jd })
+    } finally {
       await refreshMessages()
-    } catch (error) { setChatError(String(error)) }
+    }
   }
 
   const navigate = (nextPage: Page) => {
@@ -186,8 +184,6 @@ export function App() {
     clearResumeInstruction()
     setRequestedPreview(undefined)
     setComparison(undefined)
-    setRewriteRun(undefined)
-    setJd('')
     setSelected(id)
     setPage('workspace')
   }
@@ -210,7 +206,7 @@ export function App() {
         if (pendingChat.current?.fingerprint !== fingerprint) {
           pendingChat.current = { fingerprint, key: crypto.randomUUID() }
         }
-        setRewriteRun(await rewriteRequest<RewriteRun>(`${session.id}/runs`, payload, pendingChat.current.key))
+        await rewriteRequest<RewriteRun>(`${session.id}/runs`, payload, pendingChat.current.key)
         pendingChat.current = undefined
         selectResumeReference(undefined)
         await refreshMessages()
@@ -274,17 +270,9 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={session.id} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} rewriteCommand={commandRewrite} />
           {chatError && <p role="alert">{chatError}</p>}
-          {rewriteRun?.status === 'waiting_input' && <div className="px-4 py-2">
-            <label>补充岗位 JD <textarea aria-label="岗位 JD" value={jd} onChange={event => setJd(event.target.value)} /></label>
-            <Button disabled={!jd.trim()} onClick={() => void commandRewrite('supply_jd')}>补充并继续</Button>
-            <Button onClick={() => void commandRewrite('cancel')}>取消改写</Button>
-          </div>}
-          {rewriteRun && ['queued', 'running'].includes(rewriteRun.status) && <div className="px-4 py-2" role="status">
-            正在生成改写建议… <Button onClick={() => void commandRewrite('cancel')}>取消改写</Button>
-          </div>}
-          <Composer key={session.id} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
+          <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer}
               reference={resumeReference} selectReference={selectResumeReference}
