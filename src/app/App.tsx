@@ -6,6 +6,7 @@ import { Composer, Conversation } from '../features/chat/Chat'
 import { createRun, defaultSlots, initialSessions, transition, type RunAction, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
+import { readResume } from '../features/resumes/readResume'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
@@ -36,6 +37,7 @@ export function App() {
   const [drawer, setDrawer] = useState<'queue' | 'resume' | null>(null)
   const [resumes, setResumes] = useLocalState('resumes', exampleResumes)
   const [resumeDraft, setResumeDraft] = useState<Resume>()
+  const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState('')
   const resumeFile = useRef<HTMLInputElement>(null)
   const importGeneration = useRef(0)
@@ -64,6 +66,8 @@ export function App() {
   }, [activeRuns, setSessions])
 
   const navigate = (nextPage: Page) => {
+    importGeneration.current++
+    setImporting(false)
     setDrawer(null)
     setResumeDraft(undefined)
     setDiscoveryJob(undefined)
@@ -76,21 +80,24 @@ export function App() {
   const editImportedResume = async (file: File) => {
     const generation = ++importGeneration.current
     setImportError('')
+    setImporting(true)
     try {
-      if (!/\.(txt|md)$/i.test(file.name)) throw new Error('当前支持 TXT 或 Markdown 简历。')
-      const body = await file.text()
-      if (!body.trim()) throw new Error('简历内容为空，请选择其他文件。')
+      const body = await readResume(file)
       if (generation !== importGeneration.current) return
       navigate('resumes')
       setResumeDraft({ id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, ''), body })
     } catch (error) {
       if (generation === importGeneration.current) setImportError(error instanceof Error ? error.message : '读取失败，请重试。')
+    } finally {
+      if (generation === importGeneration.current) setImporting(false)
     }
   }
   const addLearning = (task: LearningTask) => setTasks(current => current.some(item => item.title === task.title) ? current : [...current, task])
   const selectSession = (id: string) => {
     setSlots(defaultSlots)
     setSelected(id)
+    importGeneration.current++
+    setImporting(false)
     setPage('workspace')
   }
   const newSession = () => {
@@ -136,11 +143,12 @@ export function App() {
         <span className="top-separator" aria-hidden="true" />
         <Button tone="quiet" aria-expanded={drawer === 'queue'} onClick={() => toggle('queue')}><ClipboardList size={17} />待投清单<span className="count">{queued}</span></Button>
       </header>
-      <input hidden ref={resumeFile} aria-label="选择简历文件" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => {
+      <input hidden ref={resumeFile} aria-label="选择简历文件" type="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf" onChange={event => {
         const file = event.currentTarget.files?.[0]
         event.currentTarget.value = ''
         if (file) void editImportedResume(file)
       }} />
+      {importing && <p className="storage-alert" role="status">正在读取简历…</p>}
       {importError && <p className="storage-alert" role="alert">{importError} <Button tone="quiet" onClick={() => setImportError('')}>关闭</Button></p>}
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''}`}>

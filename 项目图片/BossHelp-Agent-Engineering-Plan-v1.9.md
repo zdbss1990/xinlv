@@ -8,7 +8,7 @@
 | 技术基线 | BossHelp-Backend-Agent-Architecture、BossHelp-Module-Technical-Boundaries、BossHelp-Backend-Agent-Full-Scope、Xinglv-Conversation-SSE-QA |
 | 部署假设 | 个人本机、文字优先、单机可恢复、PC 与浏览器扩展共享业务服务 |
 | 本文交付 | 可实施的模块规格、运行契约、工程顺序、时延和评测门槛、全局图 |
-| 当前实现 | PC 前端已有本地样本原型，词槽内联和简历二次确认删除已修改。下文服务、工作流、检索、真实接入与性能指标是待验证方案 |
+| 当前实现 | PC 前端已有本地样本原型，支持词槽内联、简历二次确认删除与浏览器端 PDF 文本导入。下文服务、工作流、检索、真实接入与性能指标是待验证方案 |
 
 ## 1. 一条可以追溯的业务主线
 
@@ -98,6 +98,20 @@ flowchart TD
 
 ## 3. Agent 决策、运行状态与 END
 
+### Harness 的六项执行职责
+
+| 职责 | 实施位置和约束 |
+|---|---|
+| 意图路由与任务编排 | API 优先按显式动作路由，Worker 在固定任务子图中按状态、节点和条件边推进 |
+| 受控 ReAct 与工具调用 | 节点按缺口调用获准工具，从结果决定继续、补参或结束。能力白名单、参数校验、权限和预算由 Harness 执行 |
+| 上下文与 RAG 取证 | 冻结本轮简历和 JD 引用，按工作区、用途与版本过滤证据，然后再交给模型 |
+| 输出校验与有限修订 | 发布前校验结构、引用归属和证据支持。必要时定向修订一次，证据不足则标明待核对 |
+| Checkpoint、续跑与 Trace | 首个建议验收场景是简历优化缺 JD。记录等待状态，刷新后补参恢复同一 run；恢复时重新鉴权并校验版本。SSE 回放负责补齐界面事件，Trace 定位节点失败 |
+| 人工确认与业务提交 | 领域服务处理保存简历、待投与投递回记，校验作用域、版本和幂等键。模型交付建议或报告 |
+
+验收路径见 M02a 和 §13。用户提交定向优化后等待 JD，刷新并补交，观察原任务恢复及差异预览。双击补参最多推进一次，等待期间删除源简历应停止发布。用户确认后才写简历版本。这些是后端集成目标，当前可运行的 PC 版本使用本地数据。
+
+
 ```mermaid
 flowchart TD
   A["API · 验证身份、入口与命令"] --> R{"执行类型"}
@@ -170,7 +184,7 @@ flowchart TD
 [简历库与预览图稿](https://chatgpt.com/library?file_id=libfile_046d5197b2408191bfb45f3d88446702)
 
 - **业务闭环**：导入或新建 → 自动打开编辑面板 → 核对原文 → 可选手改或生成待审建议 → 确认保存到我的简历库 → END。简历库与顶栏抽屉使用同一份简历卡片数据。历史简历可删除，含名称二次确认，取消保留。确认后库和抽屉同步。
-- **入库节点**：`quarantine → parse → draft_ready → open_editor → optional_optimize → confirm_save → publish_version → END`。需要模型处理时，先校验资料权限并脱敏；索引作为已保存版本的后续任务。TXT 走本地解析；PDF/DOCX 与 OCR 分阶段验收。解析失败可粘贴文本，识别出的联系方式与替换映射仅留受控本地存储。只发布授权版本。暂缓索引的已保存文本可以预览。
+- **入库节点**：`quarantine → parse → draft_ready → open_editor → optional_optimize → confirm_save → publish_version → END`。需要模型处理时，先校验资料权限并脱敏；索引作为已保存版本的后续任务。PC 原型共用简历导入入口，TXT/Markdown 读取本地正文，有文本层的 PDF 由浏览器内 PDF.js Worker 逐页提取。成功后进入编辑草稿，确认才写浏览器存储。加密、损坏或无可提取文字时提示重试或换文件。服务端解析、DOCX 与 OCR 分阶段验收。解析失败可粘贴文本，识别出的联系方式与替换映射仅留受控本地存储。只发布授权版本。暂缓索引的已保存文本可以预览。
 - **改写节点**：`freeze(resume_version, block_id, source_hash, jd_version?) → load_evidence → rewrite → validate → save_proposal → END`。应用由独立业务命令完成，校验 `expected_version`、目标段落、来源事实及摘要，写新版本后 END。模型输出 `replacement, retained_fact_ids, unsupported_claims, evidence_refs`；只允许绑定段落和经授权经历。职责升级、数字新增、跨段修改进入候选修订或请求补证。
 - **删除节点**：`preview_impact → confirmed_delete → tombstone → enqueue_cleanup → END`。受影响的历史引用预先展示，保留必要状态与审计标识。撤销原文读取、候选应用、FTS/向量和缓存读取即时生效，后台清除派生物。已发送记录不能由删除推断成撤回。引用如需保留正文，须按明示选择与保留约定处理。
 - **契约**：`POST /v1/documents`、`GET /v1/resumes/{id}/versions`、`POST /v1/resume-proposals/{id}/apply`、`DELETE /v1/resumes/{id}`。导出标明版本；重复应用或删除使用命令键；页面在提交失败时仍显示可恢复状态。
