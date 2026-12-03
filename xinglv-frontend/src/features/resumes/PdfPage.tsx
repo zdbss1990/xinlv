@@ -24,8 +24,8 @@ export type ResumeSection = {
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
 }
 
-function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
-  pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; active?: string
+function Sheet({ pdf, page, zoom, sections, active, initialPrompt, select }: {
+  pdf: PDFDocumentProxy; page: number; zoom: number; sections: ResumeSection[]; active?: string
   initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
 }) {
@@ -77,7 +77,7 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
   return <section className="mb-3" aria-label={`第 ${page} 页`}>
     <small>第 {page} 页</small>
     {error && <p role="alert">本页无法渲染。</p>}
-    <div className="relative mx-auto w-full overflow-hidden">
+    <div className="relative overflow-hidden" style={{ width: `${zoom}%` }}>
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
       {frame && sections.map(section => {
         const regions = section.regions.filter(region => region.page === page)
@@ -123,7 +123,8 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
   </section>
 }
 
-export function PdfPage({ id, ...props }: { id: string } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page'>) {
+export function PdfPage({ id, ...props }: { id: string } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'zoom'>) {
+  const [zoom, setZoom] = useState(115)
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [error, setError] = useState(false)
   useEffect(() => {
@@ -135,7 +136,16 @@ export function PdfPage({ id, ...props }: { id: string } & Omit<Parameters<typeo
   }, [id])
   if (error) return <p role="alert">PDF 渲染失败，请重新打开预览。</p>
   return <div>{pdf && <>
-    <p>共 {pdf.numPages} 页</p>
-    {Array.from({ length: pdf.numPages }, (_, index) => <Sheet key={index} pdf={pdf} page={index + 1} {...props} />)}
+    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs">共 {pdf.numPages} 页</span>
+      <div role="group" aria-label="PDF 显示比例" className="flex gap-1">
+        <Button aria-pressed={zoom === 100} onClick={() => setZoom(100)}>适合宽度</Button>
+        <Button aria-pressed={zoom === 115} onClick={() => setZoom(115)}>放大 115%</Button>
+      </div>
+    </div>
+    <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="PDF 页面">
+      {Array.from({ length: pdf.numPages }, (_, index) =>
+        <Sheet key={index} pdf={pdf} page={index + 1} zoom={zoom} {...props} />)}
+    </div>
   </>}</div>
 }
