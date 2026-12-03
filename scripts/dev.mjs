@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { get } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -24,7 +25,7 @@ const [backend, web] = [
   {
     name: 'FastAPI',
     program: python,
-    args: ['-m', 'uvicorn', '--app-dir', 'backend', 'app:app', '--host', '127.0.0.1', '--port', apiPort],
+    args: ['-u', '-m', 'uvicorn', '--app-dir', 'backend', 'app:app', '--host', '127.0.0.1', '--port', apiPort],
     cwd: root,
   },
   {
@@ -53,6 +54,7 @@ process.on('SIGTERM', () => stop(0))
 function start({ name, program, args, cwd }) {
   const child = spawn(program, args, { cwd, stdio: 'inherit' })
   children.push(child)
+  child.once('spawn', () => console.log(`正在启动 ${name}（PID ${child.pid}）`))
   child.on('error', error => {
     console.error(`${name} 启动失败：${error.message}`)
     stop(1)
@@ -64,20 +66,38 @@ function start({ name, program, args, cwd }) {
   })
 }
 
+const healthUrl = `http://127.0.0.1:${apiPort}/openapi.json`
+let lastProbe = ''
+
+function backendReady() {
+  return new Promise(resolve => {
+    const request = get(healthUrl, { agent: false }, response => {
+      response.resume()
+      lastProbe = `HTTP ${response.statusCode}`
+      resolve(response.statusCode === 200)
+    })
+    request.setTimeout(1000, () => request.destroy(new Error('请求超时')))
+    request.on('error', error => {
+      lastProbe = error.code || error.message
+      resolve(false)
+    })
+  })
+}
+
+console.log(`Python: ${python}`)
+console.log(`等待 FastAPI 就绪：${healthUrl}`)
 start(backend)
-const deadline = Date.now() + 10_000
+const deadline = Date.now() + 45_000
 while (!stopping && Date.now() < deadline) {
-  const ready = await fetch(`http://127.0.0.1:${apiPort}/openapi.json`, {
-    signal: AbortSignal.timeout(500),
-  }).then(response => response.ok, () => false)
+  const ready = await backendReady()
   if (stopping) break
   if (ready) {
     start(web)
     break
   }
-  await delay(100)
+  await delay(250)
 }
 if (!stopping && children.length === 1) {
-  console.error('FastAPI 启动超时，请查看后端日志。')
+  console.error(`FastAPI 在 45 秒内未就绪（${healthUrl}，最后一次检查：${lastProbe}）。请查看上面的 Python 日志。`)
   stop(1)
 }
