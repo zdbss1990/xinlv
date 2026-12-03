@@ -5,7 +5,10 @@ import re
 from fastapi import HTTPException
 
 HEADINGS = re.compile(r"^(个人优势|个人总结|自我评价|个人简介|专业技能|技能|项目经历|项目经验|工作经历|实习经历|教育经历|证书荣誉)\s*[:：]?$")
-PROJECT = re.compile(r"^(?:项目[一二三四五六七八九十\d]*\s*[:：]|[^。！？]{2,55}\s+(?:19|20)\d{2}[./年-]\d{1,2})")
+PROJECT = re.compile(
+    r"^(?:项目[一二三四五六七八九十\d]*\s*[:：]|"
+    r"(?![•●▪·*–—]|[-]\s|\d+[.、])[^。！？]{2,120}\s+(?:19|20)\d{2}\s*[-./年]\s*\d{1,2}\b)"
+)
 
 
 def digest(text):
@@ -15,7 +18,6 @@ def digest(text):
 def group_blocks(blocks):
     groups = []
     chapter = ""
-    project_open = False
     for block in blocks:
         text = block["text"].strip()
         if not text:
@@ -28,9 +30,6 @@ def group_blocks(blocks):
         if heading:
             chapter = heading[1]
             kind = chapter
-            project_open = False
-        if project:
-            project_open = True
         if heading or project or not groups:
             groups.append({
                 "id": "section:" + block["anchor"], "title": first.rstrip("：:") if heading or project else "待确认范围",
@@ -38,8 +37,6 @@ def group_blocks(blocks):
                 "anchors": [], "regions": [], "text": "",
             })
         group = groups[-1]
-        if chapter in {"项目经历", "项目经验"} and not project_open:
-            group["confirmed"] = False
         group["anchors"].append(block["anchor"])
         if block.get("bbox") and block.get("page"):
             group["regions"].append({"page": block["page"], "bbox": block["bbox"]})

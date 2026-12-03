@@ -84,6 +84,19 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
         if (!regions.length) return null
         const [x, y, right, bottom] = [0, 1, 2, 3].map((axis) =>
           (axis < 2 ? Math.min : Math.max)(...regions.map(region => region.bbox[axis])))
+        const position = blockPosition([x,y,right,bottom], frame.width, frame.height, frame.rotation)
+        const top = parseFloat(String(position.top))
+        const bottomEdge = top + parseFloat(String(position.height))
+        const height = bottomEdge - top
+        const neighbors = sections.filter(item => item.id !== section.id)
+          .flatMap(item => item.regions.filter(region => region.page === page))
+          .map(region => blockPosition(region.bbox, frame.width, frame.height, frame.rotation))
+        const above = Math.max(0, ...neighbors.map(region => parseFloat(String(region.top)) + parseFloat(String(region.height)))
+          .filter(edge => edge <= top + 0.001))
+        const below = Math.min(100, ...neighbors.map(region => parseFloat(String(region.top)))
+          .filter(edge => edge >= bottomEdge - 0.001))
+        const padding = (gap: number) => `max(-8px, ${height > 0 ? -Math.max(0, gap) / height * 100 : 0}%)`
+        const style = { ...position, '--pdf-pad-top': padding(top - above), '--pdf-pad-bottom': padding(below - bottomEdge) } as CSSProperties
         return <Popover key={section.id} trigger="click" open={openSection === section.id}
           onOpenChange={open => {
             if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
@@ -116,7 +129,7 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
               onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
           <button type="button" aria-label={`选择模块：${section.title}`} aria-pressed={active === section.id || openSection === section.id}
-            className="pdf-block-hitbox" style={blockPosition([x,y,right,bottom], frame.width, frame.height, frame.rotation)} />
+            className="pdf-block-hitbox" style={style} />
         </Popover>
       })}
     </div>

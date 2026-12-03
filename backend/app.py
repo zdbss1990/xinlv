@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 import fitz
+from pdf_blocks import extract_pdf_blocks
 from documents import convert_docx, docx_paragraphs
 from resumes import router as resume_router
 from chat import router as chat_router
@@ -91,13 +92,10 @@ def process(run_id, generation):
                 pages = document.page_count
                 for page_number, page in enumerate(document, 1):
                     page.get_pixmap(matrix=fitz.Matrix(.25, .25))
-                    extracted = page.get_text("blocks")
+                    extracted = extract_pdf_blocks(page, page_number)
                     text_pages += bool(extracted)
                     if file_format == "pdf":
-                        for index, block in enumerate(extracted, 1):
-                            if block[6] == 0 and block[4].strip():
-                                blocks.append({"anchor": f"page:{page_number}:block:{index}",
-                                               "page": page_number, "bbox": block[:4], "text": block[4]})
+                        blocks.extend(extracted)
                 preview = document.tobytes(garbage=3)
                 if document.is_repaired:
                     reason = "PDF_REPAIRED_VERIFY_PAGES"
