@@ -93,7 +93,7 @@ export function App() {
   const [comparison, setComparison] = useState<RewriteSuggestion>()
   const [rewriteRun, setRewriteRun] = useState<RewriteRun>()
   const [jd, setJd] = useState('')
-  const [requestedPreview, setRequestedPreview] = useState<string>()
+  const [requestedPreview, setRequestedPreview] = useState<{ id: string }>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
   const pendingChat = useRef<{ fingerprint: string; key: string }>()
@@ -235,7 +235,7 @@ export function App() {
       setSessions(current => current.map(item => item.id === session.id ? {
         ...item, title: item.messages.length ? item.title : text.slice(0, 24), messages,
       } : item))
-      if (result.attachment) setRequestedPreview(result.attachment)
+      if (result.attachment) setRequestedPreview({ id: result.attachment })
       selectResumeReference(undefined)
       pendingChat.current = undefined
     } finally {
@@ -274,7 +274,7 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={session.id} session={session} openJob={setJob} compare={id => void compareSuggestion(id)} />
+          <Conversation key={session.id} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} />
           {chatError && <p role="alert">{chatError}</p>}
           {rewriteRun?.status === 'waiting_input' && <div className="px-4 py-2">
             <label>补充岗位 JD <textarea aria-label="岗位 JD" value={jd} onChange={event => setJd(event.target.value)} /></label>

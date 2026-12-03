@@ -61,6 +61,10 @@ FROM events e JOIN runs r ON r.id=e.run_id
 WHERE r.trace_id=:trace_id ORDER BY e.id;
 ```
 
-DOCX 预览使用本机 LibreOffice 的 `soffice`。启动前可设置 `XINGLV_SOFFICE` 指向可执行文件。转换不可用时会展示已提取的正文。TXT 和 Markdown 采用 UTF-8，预览将内容按纯文本显示。首次启动会将既有 SQLite 数据库迁移到第 2 版。
+DOCX 预览使用本机 LibreOffice 的 `soffice`。启动前可设置 `XINGLV_SOFFICE` 指向可执行文件。转换不可用时会展示已提取的正文。TXT 和 Markdown 采用 UTF-8，预览将内容按纯文本显示。FastAPI 启动时会执行待应用的 SQLite 迁移。
 
-首页消息由 FastAPI 受理并落库。若需启用普通问答，启动前设置 `XINGLV_MODEL_BASE_URL`（包含服务 API 版本路径）、`XINGLV_MODEL_NAME` 及服务要求的 `XINGLV_MODEL_API_KEY`。当前本机只通过未配置分支的验收。需要随消息讨论某份导入简历时，先在工作台点击「用于下一条消息」。手动编辑的正式版本与当前检索索引写入 SQLite，旧浏览器本地简历在首次正式保存时进入后端版本库。
+## 模型服务
+
+普通问答和简历改写共用 FastAPI 的 OpenAI 兼容 `POST /chat/completions` 调用。复制 `backend/.env.example` 为本机的 `backend/.env`，填写服务商提供的 `XINGLV_MODEL_BASE_URL`、`XINGLV_MODEL_NAME` 和 `XINGLV_MODEL_API_KEY`。Base URL 需包含服务商要求的版本路径，保留到 API 根路径即可。启动脚本仅把文件中的配置传给 Python，父进程已有的环境变量优先。`backend/.env` 由 Git 忽略。从终端直接启动 Uvicorn 时，先在该终端设置等价的环境变量。
+
+在工作台导入简历后，可从文件菜单引用整份，也可以在预览中引用模块。发送后，消息正文上方会保留对应的文件卡和已发送的 TAG，刷新后仍可查看。手动编辑的正式版本与当前检索索引写入 SQLite。

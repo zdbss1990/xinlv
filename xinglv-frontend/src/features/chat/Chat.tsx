@@ -2,7 +2,7 @@ import { Dropdown } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, CirclePause, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
@@ -28,8 +28,8 @@ function RunProgress({ run }: { run: Run }) {
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, compare }: {
-  session: Session; openJob: (job: Job) => void; compare: (id: string) => void
+export function Conversation({ session, openJob, compare, openFile }: {
+  session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; compare: (id: string) => void
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -48,11 +48,21 @@ export function Conversation({ session, openJob, compare }: {
         {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1><p>从筛选职位、优化简历或准备面试开始。</p></div>}
         {session.messages.map(message => <MessageRow key={message.id} role={message.role}>
           {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
+          {message.role === 'user' && <div className="message-references">
+            {message.file_name && <button type="button" className="resume-file-card"
+              title={message.file_name} disabled={!message.file_available || !message.file_id}
+              onClick={() => { if (message.file_id) openFile(message.file_id) }}>
+              <FileText size={16} aria-hidden="true" />
+              <span className="resume-file-name">{message.file_name}</span>
+            </button>}
+            {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
+            {(message.section_title || !!message.shortcut_ids?.length) && <div className="attachment-list" aria-label="已发送的简历引用">
+              {message.section_title && <Chip>{message.section_title}{message.source_version ? ` · v${message.source_version}` : ' · 原版'}</Chip>}
+              {message.shortcut_ids?.map(id => <Chip key={id}>{rewriteShortcuts.find(item => item.id === id)?.label ?? id}</Chip>)}
+            </div>}
+          </div>}
           {message.text && <p className={message.role === 'user' ? 'bubble' : 'reply'}>{message.text}</p>}
-          {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
-          {message.role === 'user' && message.section_title && <Chip>{message.section_title}{message.source_version ? ` · v${message.source_version}` : ' · 原版'}</Chip>}
-          {message.shortcut_ids?.map(id => <Chip key={id}>{rewriteShortcuts.find(item => item.id === id)?.label ?? id}</Chip>)}
           {message.suggestion_id && <div className="flex items-center gap-2">
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
               <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}</small>}

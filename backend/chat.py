@@ -99,12 +99,17 @@ def messages(session_id: str):
                       s.id AS suggestion_id,s.state AS suggestion_state,
                       j.section_title AS section_title,j.base_version AS source_version,
                       CASE WHEN m.role='user' THEN j.shortcut_ids END AS shortcut_ids,
+                      CASE WHEN m.role='user' THEN COALESCE(f.source_id, j.source_id) END AS file_id,
+                      CASE WHEN m.role='user' THEN COALESCE(f.filename, source.name) END AS file_name,
+                      CASE WHEN m.role='user' THEN source.status='ready' AND source.removed=0 END AS file_available,
                       CASE WHEN j.run_id IS NOT NULL THEN m.run_id END AS rewrite_run,
                       CASE WHEN j.run_id IS NOT NULL THEN r.status END AS rewrite_status
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
                LEFT JOIN rewrite_runs j ON j.run_id=m.run_id
                LEFT JOIN runs r ON r.id=m.run_id
+               LEFT JOIN message_files f ON f.message_id=m.id
+               LEFT JOIN runs source ON source.id=COALESCE(f.source_id,j.source_id) AND source.session_id=m.session_id
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
         return [{**dict(row), "shortcut_ids": json.loads(row["shortcut_ids"] or "[]")} for row in rows]
 
@@ -133,6 +138,11 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header()):
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)",
                      (run_id, session_id, trace_id, route, "running", 1, "MESSAGE_ACCEPTED"))
         conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run_id, session_id, run_id, "user", text))
+        if body.attachment:
+            conn.execute("""INSERT INTO message_files(message_id,source_id,filename)
+                            SELECT ?,a.run_id,r.name FROM artifacts a JOIN runs r ON r.id=a.run_id
+                            WHERE r.id=? AND r.session_id=? AND r.removed=0""",
+                         (run_id, body.attachment, session_id))
         result = {"run_id": run_id, "trace_id": trace_id, "status": "running"}
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
         conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (run_id, json.dumps(result)))

@@ -14,6 +14,9 @@ export type Message = {
   progress?: string
   partial?: boolean
   attachments?: string[]
+  file_id?: string
+  file_name?: string
+  file_available?: boolean
   shortcut_ids?: ShortcutId[]
   section_title?: string
   source_version?: number

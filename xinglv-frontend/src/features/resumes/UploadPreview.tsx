@@ -47,7 +47,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   reference?: ResumeReference
   selectReference: (reference?: ResumeReference) => void
   addInstruction: (text: string) => void
-  requestedPreview?: string
+  requestedPreview?: { id: string }
   comparison?: RewriteSuggestion
   closeComparison: () => void
   refresh: () => Promise<void>
@@ -113,7 +113,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (selected) openDrawer()
   }, [selected?.id, openDrawer])
   useEffect(() => {
-    if (requestedPreview) show(requestedPreview)
+    if (requestedPreview) show(requestedPreview.id)
   }, [requestedPreview])
   useEffect(() => {
     if (comparison) show(comparison.source_id)

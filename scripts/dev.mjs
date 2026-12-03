@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const frontend = join(root, 'xinglv-frontend')
@@ -19,6 +20,10 @@ if (!python || !existsSync(vite)) {
   process.exit(1)
 }
 
+const backendEnvFile = join(root, 'backend', '.env')
+const backendSettings = existsSync(backendEnvFile) ? parseEnv(readFileSync(backendEnvFile, 'utf8')) : {}
+const backendEnv = { ...backendSettings, ...process.env }
+
 const apiPort = process.env.XINGLV_DEV_API_PORT || '8000'
 const webPort = process.env.XINGLV_DEV_WEB_PORT || '5173'
 const [backend, web] = [
@@ -27,6 +32,7 @@ const [backend, web] = [
     program: python,
     args: ['-u', '-m', 'uvicorn', '--app-dir', 'backend', 'app:app', '--host', '127.0.0.1', '--port', apiPort],
     cwd: root,
+    env: backendEnv,
   },
   {
     name: 'Vite',
@@ -51,8 +57,8 @@ function stop(exitCode) {
 process.on('SIGINT', () => stop(0))
 process.on('SIGTERM', () => stop(0))
 
-function start({ name, program, args, cwd }) {
-  const child = spawn(program, args, { cwd, stdio: 'inherit' })
+function start({ name, program, args, cwd, env }) {
+  const child = spawn(program, args, { cwd, env, stdio: 'inherit' })
   children.push(child)
   child.once('spawn', () => console.log(`正在启动 ${name}（PID ${child.pid}）`))
   child.on('error', error => {
