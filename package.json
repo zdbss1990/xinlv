@@ -2,6 +2,7 @@
   "name": "xinglv-workspace",
   "private": true,
   "scripts": {
-    "dev": "node scripts/dev.mjs"
+    "dev": "node scripts/dev.mjs",
+    "db:reset": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reset-db.ps1"
   }
 }
