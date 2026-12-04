@@ -266,7 +266,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           selectReference(blocks.length ? { ...reference, blocks } : undefined)
         }}><span className="composer-tag-label" title={block.text}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 120)}`}</span></Tag>)
         : <Tag closable title={reference.name} onClose={event => { event.preventDefault(); selectReference(undefined) }}>
-          {`整份简历 · ${reference.name.slice(0, 24)}`}
+          <span className="composer-tag-label">{`整份简历 · ${reference.name}`}</span>
         </Tag>}
     </div>}
     {previewContainer && createPortal(selected ? <div className="resume-preview">
