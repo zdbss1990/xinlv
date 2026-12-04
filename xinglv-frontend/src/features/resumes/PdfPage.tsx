@@ -92,10 +92,10 @@ function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selected
         const regions = chunk.segments.flatMap(segment => segment.regions.filter(region => region.page === page))
         if (!regions.length) return []
         const bounds: [number, number, number, number] = [
-          Math.min(...regions.map(region => region.bbox[0])),
-          Math.min(...regions.map(region => region.bbox[1])),
-          Math.max(...regions.map(region => region.bbox[2])),
-          Math.max(...regions.map(region => region.bbox[3])),
+          Math.min(...regions.map(region => region.bbox[0])) - 6,
+          Math.min(...regions.map(region => region.bbox[1])) - 5,
+          Math.max(...regions.map(region => region.bbox[2])) + 6,
+          Math.max(...regions.map(region => region.bbox[3])) + 5,
         ]
         return <div key={`chunk:${chunk.chunk_id}:page:${page}`} aria-hidden="true"
           className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)} />
