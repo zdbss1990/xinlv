@@ -46,6 +46,7 @@ class LiveModelAcceptance(unittest.TestCase):
                 uploaded = client.post(
                     "/api/uploads?session_id=live-model-acceptance",
                     files={"file": ("synthetic-resume.pdf", original_pdf, "application/pdf")},
+                    headers={"Idempotency-Key": str(uuid.uuid4())},
                 )
                 self.assertEqual(uploaded.status_code, 200, uploaded.text)
                 source_id = uploaded.json()["id"]
