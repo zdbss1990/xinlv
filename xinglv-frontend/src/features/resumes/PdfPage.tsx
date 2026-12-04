@@ -25,8 +25,16 @@ export type ResumeSection = {
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
 }
 
-function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
-  pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; active?: string
+export type ResumeChunk = {
+  chunk_id: string; title: string; content: string; source_pages: number[]
+  segments: { segment_id: string; logical_id: string; page?: number; text: string
+    regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[] }[]
+}
+
+function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, initialPrompt, select }: {
+  pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
+  hoveredSegmentId?: string; selectedChunkId?: string
+  onHover: (id?: string) => void; onSelectChunk: (chunkId: string) => void
   initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
 }) {
@@ -80,11 +88,17 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
     {error && <p role="alert">本页无法渲染。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
+      {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunkId).flatMap(chunk => chunk.segments.flatMap(segment => segment.regions
+        .filter(region => region.page === page).map((region, index) => <div key={`chunk:${chunk.chunk_id}:${segment.segment_id}:${index}`}
+          aria-hidden="true" className="pdf-chunk-selection" style={blockPosition(region.bbox, frame.width, frame.height, frame.rotation)} />)))}
       {frame && sections.flatMap(section => section.regions
         .filter(region => region.page === page)
         .map((region, regionIndex) => {
           const position = blockPosition(region.bbox, frame.width, frame.height, frame.rotation)
           const hitboxId = `${section.id}:region:${regionIndex}`
+          const chunk = chunks.find(item => item.segments.some(segment => segment.logical_id === section.logical_id
+            || segment.segment_id === (section.slice_id ?? section.id)))
+          const segmentId = section.slice_id ?? section.id
           return <Popover key={hitboxId} trigger="click" open={openSection === hitboxId}
             onOpenChange={open => {
               if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
@@ -116,7 +130,10 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
               <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
                 onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
             </div>}>
-            <button type="button" aria-label={`选择模块：${section.title}，第 ${page} 页`} aria-pressed={active === section.id || Boolean(openSection?.startsWith(`${section.id}:region:`))}
+            <button type="button" aria-label={`选择片段：${section.title}，第 ${page} 页`} aria-pressed={active === section.id || Boolean(chunk && selectedChunkId === chunk.chunk_id)}
+              data-hovered={hoveredSegmentId === segmentId}
+              onMouseEnter={() => onHover(segmentId)} onMouseLeave={() => onHover(undefined)}
+              onClick={() => { if (chunk) onSelectChunk(chunk.chunk_id) }}
               className="pdf-block-hitbox" style={position} />
           </Popover>
         }))}
@@ -124,9 +141,12 @@ function Sheet({ pdf, page, sections, active, initialPrompt, select }: {
   </section>
 }
 
-export function PdfPage({ id, ...props }: { id: string } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page'>) {
+export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeChunk[] } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'hoveredSegmentId' | 'selectedChunkId' | 'onHover' | 'onSelectChunk'>) {
+  const [hoveredSegmentId, setHoveredSegmentId] = useState<string>()
+  const [selectedChunkId, setSelectedChunkId] = useState<string>()
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [error, setError] = useState(false)
+  useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id])
   useEffect(() => {
     let mounted = true
     const task = getDocument(`/api/uploads/${id}/pdf`)
@@ -138,6 +158,7 @@ export function PdfPage({ id, ...props }: { id: string } & Omit<Parameters<typeo
   return <div>{pdf && <>
     <p className="text-xs">共 {pdf.numPages} 页</p>
     {Array.from({ length: pdf.numPages }, (_, index) =>
-      <Sheet key={index} pdf={pdf} page={index + 1} {...props} />)}
+      <Sheet key={index} pdf={pdf} page={index + 1} chunks={chunks} hoveredSegmentId={hoveredSegmentId}
+        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}
   </>}</div>
 }

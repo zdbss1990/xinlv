@@ -271,6 +271,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       <h3 className="break-all">{selected.name}</h3>
       {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
+        chunks={rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
         active={reference?.section?.id} initialPrompt={prompt}
         select={(section, instruction, confirmed, shortcutIds) => {
           const previous = reference?.id === selected.id && reference.section?.id === section.id
