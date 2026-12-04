@@ -145,7 +145,7 @@ def build_business_chunks(slices):
     for chunk_id in order:
         chunk = grouped[chunk_id]
         chunk["source_pages"].sort()
-        chunk["content"] = "\\n".join(chunk.pop("content_parts"))
+        chunk["content"] = "\n".join(chunk.pop("content_parts"))
         result.append(chunk)
     return result
 

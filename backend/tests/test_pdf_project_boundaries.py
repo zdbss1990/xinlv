@@ -73,3 +73,26 @@ class PdfProjectBoundariesTest(unittest.TestCase):
         self.assertEqual(len(groups[0]["regions"]), 3)
         self.assertEqual(groups[1]["page"], 2)
         self.assertEqual(len(groups[1]["regions"]), 1)
+
+
+    def test_business_chunks_aggregate_cross_page_project_without_cross_page_regions(self):
+        from rewrite_sections import build_business_chunks
+        blocks = [
+            {"anchor": "page:1:line:1", "text": "项目经历", "page": 1, "bbox": [10, 10, 80, 20]},
+            {"anchor": "page:1:line:2", "text": "项目：智能训练平台", "page": 1, "bbox": [10, 30, 180, 42]},
+            {"anchor": "page:1:line:3", "text": "建设训练任务编排能力", "page": 1, "bbox": [10, 50, 180, 62]},
+            {"anchor": "page:2:line:1", "text": "完善资源调度与实验追踪", "page": 2, "bbox": [10, 30, 180, 42]},
+            {"anchor": "page:2:line:2", "text": "项目：湖仓数据平台", "page": 2, "bbox": [10, 60, 180, 72]},
+            {"anchor": "page:2:line:3", "text": "建设批流一体开发平台", "page": 2, "bbox": [10, 80, 180, 92]},
+        ]
+        chunks = build_business_chunks(group_blocks(blocks))
+        self.assertEqual(len(chunks), 2)
+        first = next(item for item in chunks if item["title"] == "项目：智能训练平台")
+        self.assertEqual(first["source_pages"], [1, 2])
+        self.assertIn("建设训练任务编排能力", first["content"])
+        self.assertIn("完善资源调度与实验追踪", first["content"])
+        self.assertEqual([segment["page"] for segment in first["segments"]], [1, 2])
+        self.assertTrue(all(
+            all(region["page"] == segment["page"] for region in segment["regions"])
+            for segment in first["segments"]
+        ))
