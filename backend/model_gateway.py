@@ -192,3 +192,49 @@ def test_tool_calling():
                     "checked_at": datetime.now(timezone.utc).isoformat(),
                 }
     raise ModelGatewayError("MODEL_TOOLS_UNSUPPORTED", "模型工具调用与预期不匹配。")
+
+
+def stream_chat_completion(messages, *, max_tokens=512):
+    """Yield real text deltas from an OpenAI-compatible streaming endpoint."""
+    config = settings()
+    if not config["api_key"]:
+        raise ModelGatewayError("MODEL_UNCONFIGURED", "DeepSeek API Key 尚未配置，请在 backend/.env 中设置。")
+    payload = {"model": config["model"], "messages": messages, "max_tokens": max_tokens, "stream": True}
+    received = False
+    try:
+        with httpx.stream(
+            "POST", config["base_url"] + "/chat/completions", json=payload,
+            headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
+            timeout=httpx.Timeout(45.0, connect=8.0),
+        ) as response:
+            if response.status_code in {401, 403}:
+                raise ModelGatewayError("MODEL_AUTH_FAILED", "模型鉴权失败，请检查本机 API Key。")
+            if response.status_code == 429:
+                raise ModelGatewayError("MODEL_RATE_LIMITED", "模型请求受限或额度不足，请稍后重试。")
+            if response.status_code >= 500:
+                raise ModelGatewayError("MODEL_UNAVAILABLE", "模型服务暂时不可用，请稍后重试。")
+            if response.status_code >= 400:
+                raise ModelGatewayError("MODEL_REQUEST_REJECTED", "模型请求被拒绝，请检查模型名称和请求参数。")
+            for line in response.iter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    packet = json.loads(data)
+                    choices = packet.get("choices")
+                    delta = choices[0].get("delta", {}).get("content") if choices else None
+                except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+                    raise ModelGatewayError("MODEL_RESPONSE_INVALID", "模型流式响应无法解析。") from exc
+                if isinstance(delta, str) and delta:
+                    received = True
+                    yield delta
+        if not received:
+            raise ModelGatewayError("MODEL_RESPONSE_EMPTY", "模型没有返回有效文本。")
+    except ModelGatewayError:
+        raise
+    except httpx.TimeoutException as exc:
+        raise ModelGatewayError("MODEL_TIMEOUT", "连接模型服务超时，请检查网络后重试。") from exc
+    except httpx.RequestError as exc:
+        raise ModelGatewayError("MODEL_NETWORK_ERROR", "无法连接模型服务，请检查网络和 DNS。") from exc

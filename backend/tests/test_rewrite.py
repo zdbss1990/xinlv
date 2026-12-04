@@ -58,6 +58,14 @@ class RewriteTest(unittest.TestCase):
     def candidate():
         return "MODEL_REPLIED", Candidate(text="React 40%", evidence=["React 40%"], concerns=[])
 
+    def test_candidate_text_streamer_decodes_json_string_deltas_only(self):
+        from rewrite import CandidateTextStreamer
+        received = []
+        stream = CandidateTextStreamer(received.append)
+        stream.feed('{"text":"第一段\\n第')
+        stream.feed('二段 \\"重点\\"","evidence":["原文"]}')
+        self.assertEqual("".join(received), '第一段\\n第二段 "重点"')
+
     def test_apply_undo_conflict_and_original(self):
         revised = ("MODEL_REPLIED", Candidate(text="40% React",
                                                 evidence=["React 40%"], concerns=[]))

@@ -140,7 +140,16 @@ export function App() {
       const [run, previousStatus, generation] = item.split(':')
       const source = new EventSource(`/api/rewrite/${session.id}/runs/${run}/events`)
       source.onmessage = event => {
-        const result = JSON.parse(event.data) as RewriteRun
+        const result = JSON.parse(event.data) as RewriteRun & { event_type?: string; delta?: string }
+        if (result.event_type === 'token_delta' && result.delta) {
+          setSessions(current => current.map(item => item.id !== session.id ? item : {
+            ...item,
+            messages: item.messages.map(message => message.rewrite_run !== run ? message : {
+              ...message, rewrite_stream_text: (message.rewrite_stream_text ?? '') + result.delta,
+            }),
+          }))
+          return
+        }
         if (result.generation < Number(generation) || result.status === previousStatus) return
         if (!['queued', 'running', 'waiting_input'].includes(result.status)) source.close()
         if (result.status !== 'queued') void refreshMessages().catch(error => setChatError(String(error)))

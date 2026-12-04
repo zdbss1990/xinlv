@@ -123,8 +123,38 @@ def split_jd(text):
     return text[:marker.start()].strip(), text[marker.end():].strip() or None
 
 
-def rewrite_candidate(original, instruction, jd):
-    from chat import model_reply
+class CandidateTextStreamer:
+    """Incrementally decode only the JSON Candidate.text string for safe UI display."""
+    def __init__(self, on_delta):
+        self.on_delta = on_delta
+        self.raw = ""
+        self.value_start = None
+        self.emitted = ""
+
+    def feed(self, chunk):
+        self.raw += chunk
+        if self.value_start is None:
+            match = re.search(r'"text"\s*:\s*"', self.raw)
+            if not match:
+                return
+            self.value_start = match.end()
+        try:
+            decoded, _ = json.JSONDecoder().raw_decode('"' + self.raw[self.value_start:] + '"')
+        except json.JSONDecodeError:
+            return
+        if decoded.startswith(self.emitted):
+            delta = decoded[len(self.emitted):]
+            if delta:
+                self.emitted = decoded
+                self.on_delta(delta)
+
+
+class RewriteCancelled(Exception):
+    pass
+
+
+def rewrite_candidate(original, instruction, jd, on_delta=None):
+    from chat import model_reply, model_reply_stream
 
     prompt = ("按用户要求改写所选简历模块。只使用原文中已有的个人事实，岗位描述不是事实来源。"
               "仅输出 JSON 对象，键为 text（完整改写）、evidence（逐字摘录自原文的依据数组）、"
@@ -136,7 +166,11 @@ def rewrite_candidate(original, instruction, jd):
               "可以改写条目措辞，但不得编造数字、成果、技术、职责或事实。"
               "evidence 必须仍然是原文逐字引用，不得从改写结果生成。只返回 JSON，不要代码围栏。\n"
               + json.dumps({"instruction": instruction, "jd": jd}, ensure_ascii=False))
-    reason, content = model_reply([], prompt, original)
+    if on_delta is None:
+        reason, content = model_reply([], prompt, original)
+    else:
+        text_streamer = CandidateTextStreamer(on_delta)
+        reason, content = model_reply_stream([], prompt, original, text_streamer.feed)
     if reason != "MODEL_REPLIED":
         return reason, content
     try:
@@ -193,7 +227,22 @@ def execute(run):
         checkpoint(conn, row, "running", "generate_candidate", "MODEL_REQUESTED")
         original = section["text"]
     started = time.monotonic()
-    reason, result = rewrite_candidate(original, instruction, jd if mode == "targeted" else None)
+    def publish_delta(delta):
+        with db() as stream_conn:
+            current = run_row(stream_conn, run)
+            if current["status"] != "running" or current["generation"] != row["generation"]:
+                raise RewriteCancelled()
+            stream_conn.execute(
+                "INSERT INTO events(run_id,payload) VALUES(?,?)",
+                (run, json.dumps({
+                    "run_id": run, "status": "running", "reason": "MODEL_TOKEN",
+                    "generation": row["generation"], "event_type": "token_delta", "delta": delta,
+                }, ensure_ascii=False)),
+            )
+    try:
+        reason, result = rewrite_candidate(original, instruction, jd if mode == "targeted" else None, publish_delta)
+    except RewriteCancelled:
+        return
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
@@ -335,9 +384,7 @@ def run_command(session: str, run: str, body: RunCommand, background: Background
             conn.execute("UPDATE rewrite_runs SET jd=?,effective_mode=?,jd_action=? WHERE run_id=?",
                          (jd if body.action == "supply_jd" else None,
                           "targeted" if body.action == "supply_jd" else "general", body.action, run))
-        elif row["jd_requested"]:
-            if row["status"] != "waiting_input":
-                raise HTTPException(409, "RUN_STATE_CHANGED")
+        elif row["jd_requested"] and row["status"] == "waiting_input":
             conn.execute("UPDATE rewrite_runs SET jd_action='cancel' WHERE run_id=?", (run,))
         conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?", (run,))
         updated = run_row(conn, run)

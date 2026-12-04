@@ -94,7 +94,8 @@ function RewritePrompt({ message, command }: {
   const [error, setError] = useState('')
   const status = message.rewrite_status
   const pending = status === 'queued' || status === 'running'
-  if (!message.rewrite_run || (!message.jd_requested && !pending)) return null
+  if (!message.rewrite_run) return null
+  if (status !== 'waiting_input' && !pending) return null
   const run = message.rewrite_run
   const generation = message.rewrite_generation ?? 1
   const invoke = async (action: RewriteAction) => {
@@ -105,12 +106,18 @@ function RewritePrompt({ message, command }: {
     catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败，请重试。') }
     finally { setBusy(false) }
   }
-  if (!message.jd_requested) return <MessageRow role="assistant">
-    <span role="status">正在生成改写建议…</span>
-    <Button className="rewrite-cancel-button" tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消改写</Button>
-    {error && <p role="alert">{error}</p>}
+  if (pending) return <MessageRow role="assistant">
+    <section className="rewrite-streaming" aria-label="AI 正在生成改写建议">
+      <div className="rewrite-streaming-heading"><span role="status">正在生成改写建议</span><span className="dots" aria-hidden="true"><i /><i /><i /></span></div>
+      {message.rewrite_stream_text
+        ? <><AssistantReply text={message.rewrite_stream_text} /><span className="caret" aria-hidden="true" /></>
+        : <p className="muted">正在连接模型并整理简历内容…</p>}
+      <Button className="rewrite-cancel-button" tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消生成</Button>
+      {error && <p role="alert">{error}</p>}
+    </section>
   </MessageRow>
 
+  if (status !== 'waiting_input') return null
   const resolved = message.jd_action === 'continue_general' ? '已改为通用优化' : '已补充'
   return <MessageRow role="assistant">
     <section className="w-[min(440px,100%)] rounded-xl border border-line bg-white p-3 text-xs"

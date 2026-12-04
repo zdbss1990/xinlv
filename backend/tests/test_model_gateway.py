@@ -53,6 +53,28 @@ class ModelGatewayTests(unittest.TestCase):
             result = model_gateway.test_tool_calling()
         self.assertTrue(result["success"])
 
+    def test_stream_chat_completion_sends_stream_and_yields_real_deltas(self):
+        class FakeStream:
+            status_code = 200
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def iter_lines(self):
+                yield 'data: {"choices":[{"delta":{"content":"第一"}}]}'
+                yield 'data: {"choices":[{"delta":{"content":"段内容"}}]}'
+                yield 'data: [DONE]'
+        def fake_stream(method, url, *, json, headers, timeout):
+            self.assertEqual(method, "POST")
+            self.assertTrue(json["stream"])
+            self.assertEqual(url, "https://api.deepseek.com/chat/completions")
+            return FakeStream()
+        with patch.dict(os.environ, {
+            "XINGLV_MODEL_BASE_URL": "https://api.deepseek.com",
+            "XINGLV_MODEL_NAME": "deepseek-chat",
+            "XINGLV_MODEL_API_KEY": "test-secret",
+        }), patch.object(model_gateway.httpx, "stream", side_effect=fake_stream):
+            self.assertEqual(list(model_gateway.stream_chat_completion([{"role": "user", "content": "hello"}])),
+                             ["第一", "段内容"])
+
     def test_auth_error_is_safe(self):
         def fake_post(url, *, json, headers, timeout):
             return httpx.Response(401, json={"error": {"message": "sensitive upstream text"}})
