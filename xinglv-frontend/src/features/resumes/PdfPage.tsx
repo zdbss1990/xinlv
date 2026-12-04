@@ -149,7 +149,7 @@ function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selected
             <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
               onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
-          <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页}
+          <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
             aria-pressed={active === section.id || Boolean(chunk && selectedChunkId === chunk.chunk_id)}
             data-hovered={hoveredSegmentId === segmentId}
             onMouseEnter={() => onHover(segmentId)} onMouseLeave={() => onHover(undefined)}
