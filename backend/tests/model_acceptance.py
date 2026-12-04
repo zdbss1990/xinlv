@@ -56,7 +56,7 @@ class LiveModelAcceptance(unittest.TestCase):
                 self.assertEqual(document_data.status_code, 200, document_data.text)
                 sections = document_data.json()["sections"]
                 section = next(
-                    (item for item in sections if "星河科技有限公司" in item.get("text", "")),
+                    (item for item in sections if "星河科技有限公司" in item.get("text", "") or "星河科技有限公司" in item.get("title", "")),
                     None,
                 )
                 self.assertIsNotNone(section, "SYNTHETIC_FIXTURE_SECTION_NOT_FOUND")
