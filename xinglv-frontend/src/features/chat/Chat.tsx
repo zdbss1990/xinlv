@@ -1,11 +1,13 @@
 import { Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
-import { useEffect, useRef, useState, Fragment, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
 import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
+import type { SuggestionAction } from '../resumes/rewriteApi'
+import { diffCharacters } from './rewriteDiff'
 import { skills, type Run, type Session, type Skill, type Slots } from './conversation'
 
 function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
@@ -164,7 +166,7 @@ function RewriteSectionTitle({ title }: { title?: string }) {
   const name = title.replace(/（第 \d+ 页）$/, '')
   const date = /\s+((?:19|20)\d{2}[.年/-].*)$/.exec(name)
   const heading = date ? name.slice(0, date.index) : name
-  const [company, ...role] = heading.split(/\s*[｜|丨]\s*|\s+[—–·-]\s+/)
+  const [company, ...role] = heading.trim().split(/\s*[｜|丨]\s*|\s+[—–·-]\s+|\s{2,}/)
   return <header className="assistant-resume-heading">
     <h3>{company}</h3>
     {role.length > 0 && <p>{role.join(' · ')}</p>}
@@ -172,43 +174,103 @@ function RewriteSectionTitle({ title }: { title?: string }) {
   </header>
 }
 
-function RewriteReply({ message, compare, continueRewrite }: {
+function RewriteComparison({ original, revised }: { original: string; revised: string }) {
+  const rows = useMemo(() => {
+    const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim().split('\n')
+    const before = lines(original)
+    const after = lines(revised)
+    const read = (value = '') => {
+      const line = value.trim()
+      const ordered = orderedMarker.exec(line)?.[0]
+      const marker = ordered ?? unorderedMarker.exec(line)?.[0]
+      const list = ordered ? 'ol' : marker ? 'ul' : undefined
+      const heading = cleanReplyLine(line)
+      const isHeading = !marker && (replyHeadings.has(heading.replace(/[：:]$/, '')) || /^#{1,6}\s/.test(line))
+      return { marker, list, heading: isHeading, text: marker ? line.slice(marker.length) : isHeading ? heading : line }
+    }
+    return Array.from({ length: Math.max(before.length, after.length) }, (_, index) => {
+      const left = read(before[index])
+      const right = read(after[index])
+      const [deleted, inserted] = diffCharacters(left.text, right.text)
+      return [{ ...left, segments: deleted }, { ...right, segments: inserted }] as const
+    })
+  }, [original, revised])
+
+  return <div className="rewrite-comparison" style={{ gridTemplateRows: 'auto repeat(' + rows.length + ', auto)' }}>
+    {([0, 1] as const).map(side => {
+      const lines = rows.map(pair => pair[side])
+      const content = (line: typeof lines[number]) => line.segments.map((segment, part) => !segment.changed
+        ? <Fragment key={part}>{segment.text}</Fragment>
+        : side ? <ins key={part}>{segment.text}</ins> : <del key={part}>{segment.text}</del>)
+      return <section key={side} aria-label={side ? 'AI 改写建议' : '原文'}
+        className={side ? 'rewrite-column rewrite-column-proposed' : 'rewrite-column rewrite-column-original'}>
+        <h4><span className="rewrite-column-label">{side ? 'AI 改写建议' : '原文'}</span></h4>
+        {lines.map((line, index) => {
+          if (!line.list) return line.heading ? <h5 key={index}>{content(line)}</h5> : <p key={index}>{content(line)}</p>
+          if (lines[index - 1]?.list === line.list) return null
+          let end = index + 1
+          while (lines[end]?.list === line.list) end++
+          const List = line.list === 'ol' ? 'ol' : 'ul'
+          return <List key={index} role="list" className="rewrite-list" style={{ gridRow: 'span ' + (end - index) }}>
+            {lines.slice(index, end).map((item, offset) => <li key={offset} className="rewrite-list-line">
+              <span className="rewrite-list-marker">{item.marker?.trim()}</span><span>{content(item)}</span>
+            </li>)}
+          </List>
+        })}
+      </section>
+    })}
+  </div>
+}
+
+function RewriteReply({ message, settle, continueRewrite }: {
   message: Session['messages'][number]
-  compare: (id: string) => void
+  settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
   continueRewrite: (id: string) => void
 }) {
-  const id = message.suggestion_id!
-  if (message.suggestion_state === 'applied') return <div className="rewrite-reply-card rewrite-applied-card">
-    <strong className="rewrite-suggestion-state">已应用{message.applied_version != null && ' · v' + message.applied_version}</strong>
-    <Button tone="quiet" onClick={() => compare(id)}>撤销修改</Button>
-  </div>
-  if (message.suggestion_state === 'undone' || message.suggestion_state === 'withdrawn') {
-    return <span className="rewrite-suggestion-state">{message.suggestion_state === 'undone' ? '已撤销' : '已撤回'}</span>
+  const [action, setAction] = useState<SuggestionAction>()
+  const pending = useRef(false)
+  const [error, setError] = useState('')
+  const submit = async (next: SuggestionAction) => {
+    if (pending.current) return
+    pending.current = true
+    setAction(next)
+    setError('')
+    try { await settle(message, next) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败，请重试。') }
+    finally { pending.current = false; setAction(undefined) }
   }
-  return <section className="rewrite-reply-card" aria-label="改写建议">
+  const state = message.suggestion_state
+  const review = state === 'needs_review'
+  if (state === 'applied' || state === 'undone' || state === 'withdrawn') {
+    const version = state === 'applied' ? message.applied_version : state === 'undone' ? message.undone_version : undefined
+    return <section className="rewrite-reply-card rewrite-review-card">
+      <div className="rewrite-review-status">
+        <strong role="status">{state === 'applied' ? '已应用' : state === 'undone' ? '已撤销' : '已撤回'}{version != null && ' · v' + version}</strong>
+        {state === 'applied' && <Button disabled={Boolean(action)} onClick={() => void submit('undo')}>{action ? '撤销中…' : '撤销'}</Button>}
+      </div>
+      {error && <p className="rewrite-review-error" role="alert">{error}</p>}
+    </section>
+  }
+  return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议" aria-busy={Boolean(action)}>
     <header className="rewrite-suggestion-actions">
-      <strong>AI 改写建议</strong><Tag color="blue">{message.suggestion_state === 'needs_review' ? '待核对' : '待确认'}</Tag>
+      <strong>AI 改写建议</strong><Tag color="blue">{review ? '待核对' : '待确认 · 尚未写入'}</Tag>
     </header>
     <RewriteSectionTitle title={message.section_title} />
-    <div className="resume-comparison-grid">
-      <article className="resume-comparison-pane resume-comparison-original">
-        <strong>原文</strong><AssistantReply text={message.before_text ?? ''} />
-      </article>
-      <article className="resume-comparison-pane resume-comparison-proposed">
-        <strong>AI 改写建议</strong><AssistantReply text={message.text} />
-      </article>
-    </div>
-    <div className="rewrite-suggestion-actions">
-      <Button tone="primary" onClick={() => compare(id)}>
-        {message.suggestion_state === 'needs_review' ? '查看对比' : '对比并替换'}
+    <RewriteComparison original={message.before_text ?? ''} revised={message.text} />
+    {review && <p className="rewrite-review-error">建议包含原文无法核验的内容，暂不能替换。</p>}
+    {error && <p className="rewrite-review-error" role="alert">{error}</p>}
+    <footer className="rewrite-review-actions">
+      <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>
+      <Button disabled={Boolean(action)} onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
+      <Button tone="primary" disabled={Boolean(action) || state !== 'pending'} onClick={() => void submit('apply')}>
+        {action === 'apply' ? '保存中…' : '确认替换'}
       </Button>
-      <Button onClick={() => continueRewrite(id)}>继续优化</Button>
-    </div>
+    </footer>
   </section>
 }
 
-export function Conversation({ session, openJob, compare, openFile, rewriteCommand, rewriteStreams, continueRewrite }: {
-  session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; compare: (id: string) => void
+export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite }: {
+  session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string) => void
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
@@ -247,7 +309,7 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
-          {message.suggestion_id && <RewriteReply message={message} compare={compare} continueRewrite={continueRewrite} />}
+          {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
               onClick: ({ key }) => { if (key === 'copy' && navigator.clipboard) void navigator.clipboard.writeText(message.text) },

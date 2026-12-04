@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Input, Popover, Tag } from 'antd'
 import { getDocument, GlobalWorkerOptions, type RenderTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
@@ -33,12 +33,12 @@ export type ResumeChunk = {
     regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[] }[]
 }
 
-function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, revision, initialPrompt, select }: {
+function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, revision, zoom, select }: {
   pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; originalSections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
   hoveredSegmentId?: string; selectedChunkId?: string
   onHover: (id?: string) => void; onSelectChunk: (chunkId: string) => void
   revision?: number
-  initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
+  zoom: number
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -71,7 +71,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       const element = canvas.current
       const context = element?.getContext('2d')
       if (!mounted || !element || !context) return
-      const viewport = sheet.getViewport({ scale: 1.5 })
+      const viewport = sheet.getViewport({ scale: 1.5 * zoom / 100 })
       const original = sheet.getViewport({ scale: 1, rotation: 0 })
       element.width = viewport.width
       element.height = viewport.height
@@ -80,17 +80,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       if (mounted) setFrame({ width: original.width, height: original.height, rotation: viewport.rotation })
     }).catch(() => { if (mounted) setError(true) })
     return () => { mounted = false; render?.cancel() }
-  }, [pdf, page, visible])
-  useEffect(() => {
-    const section = sections.find(item => item.id === initialPrompt?.section)
-    if (section?.page === page && initialPrompt) {
-      canvas.current?.scrollIntoView({ block: 'nearest' })
-      setOpenSection(`${section.id}:page:${page}`)
-      setInstruction(initialPrompt.text)
-      setShortcutIds(initialPrompt.shortcutIds)
-      setConfirmed(true)
-    }
-  }, [initialPrompt, page, sections])
+  }, [pdf, page, visible, zoom])
   return <section data-pdf-page={page} className="pdf-page-section mb-3" aria-label={`第 ${page} 页`}>
     <div className="pdf-page-marker"><span>第 {page} 页</span></div>
     {error && <p role="alert">本页无法渲染。</p>}
@@ -207,11 +197,19 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
   </section>
 }
 
-export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeChunk[] } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'hoveredSegmentId' | 'selectedChunkId' | 'onHover' | 'onSelectChunk'>) {
+export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: ResumeChunk[]; header: ReactNode } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'zoom' | 'hoveredSegmentId' | 'selectedChunkId' | 'onHover' | 'onSelectChunk'>) {
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string>()
   const [selectedChunkId, setSelectedChunkId] = useState<string>()
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [currentPage, setCurrentPage] = useState(1)
+  const [zoom, setZoom] = useState(110)
+  const [pageInput, setPageInput] = useState<string>()
+  const zoomPage = useRef<number>()
+  useEffect(() => {
+    if (zoomPage.current === undefined) return
+    sheets.current?.querySelector('[data-pdf-page="' + zoomPage.current + '"]')?.scrollIntoView({ block: 'start', inline: 'nearest' })
+    zoomPage.current = undefined
+  }, [zoom])
   const sheets = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!pdf || !sheets.current) return
@@ -227,8 +225,9 @@ export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeCh
     return () => observer.disconnect()
   }, [pdf])
   const goToPage = (page: number) => {
+    if (!pdf || !Number.isInteger(page) || page < 1 || page > pdf.numPages) return
     setCurrentPage(page)
-    sheets.current?.querySelector('[data-pdf-page="' + page + '"]')?.scrollIntoView({ block: 'start' })
+    sheets.current?.querySelector('[data-pdf-page="' + page + '"]')?.scrollIntoView({ block: 'start', inline: 'nearest' })
   }
   const [error, setError] = useState(false)
   useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id, props.revision])
@@ -240,14 +239,31 @@ export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeCh
     return () => { mounted = false; void task.destroy() }
   }, [id])
   if (error) return <p role="alert">PDF 渲染失败，请重新打开预览。</p>
-  return <div>{pdf && <>
-    <nav className="pdf-page-controls" aria-label="简历翻页">
-      <IconButton label="上一页" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}><ChevronLeft size={16} /></IconButton>
-      <span aria-live="polite">{currentPage} / {pdf.numPages}</span>
-      <IconButton label="下一页" disabled={currentPage >= pdf.numPages} onClick={() => goToPage(currentPage + 1)}><ChevronRight size={16} /></IconButton>
-    </nav>
-    <div ref={sheets}>{Array.from({ length: pdf.numPages }, (_, index) =>
-      <Sheet key={index} pdf={pdf} page={index + 1} chunks={chunks} hoveredSegmentId={hoveredSegmentId}
-        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}</div>
-  </>}</div>
+  return <div>
+    <div className="pdf-preview-toolbar">{header}{pdf && <nav className="pdf-page-controls" aria-label="简历预览工具栏">
+      <div className="pdf-control-group">
+        <IconButton tone="quiet" label="上一页" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}><ChevronLeft size={16} /></IconButton>
+        <input aria-label="当前页" inputMode="numeric" value={pageInput ?? currentPage}
+          onChange={event => setPageInput(event.target.value)}
+          onBlur={() => { if (pageInput !== undefined) goToPage(Number(pageInput)); setPageInput(undefined) }}
+          onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }} />
+        <span aria-label={'共 ' + pdf.numPages + ' 页'}>/ {pdf.numPages}</span>
+        <IconButton tone="quiet" label="下一页" disabled={currentPage >= pdf.numPages} onClick={() => goToPage(currentPage + 1)}><ChevronRight size={16} /></IconButton>
+      </div>
+      <div className="pdf-control-group">
+        <IconButton tone="quiet" label="缩小" disabled={zoom <= 70} onClick={() => { zoomPage.current = currentPage; setZoom(zoom - 10) }}><Minus size={15} /></IconButton>
+        <select aria-label="缩放比例" value={zoom} onChange={event => {
+          zoomPage.current = currentPage
+          setZoom(Number(event.target.value))
+        }}>
+          {Array.from({ length: 14 }, (_, index) => 70 + index * 10).map(percent =>
+            <option key={percent} value={percent}>{percent}%</option>)}
+        </select>
+        <IconButton tone="quiet" label="放大" disabled={zoom >= 200} onClick={() => { zoomPage.current = currentPage; setZoom(zoom + 10) }}><Plus size={15} /></IconButton>
+      </div>
+    </nav>}</div>
+    {pdf && <div className="pdf-scroll-width"><div ref={sheets} style={{ width: zoom + '%' }}>{Array.from({ length: pdf.numPages }, (_, index) =>
+      <Sheet key={index} pdf={pdf} page={index + 1} chunks={chunks} zoom={zoom} hoveredSegmentId={hoveredSegmentId}
+        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}</div></div>}
+  </div>
 }

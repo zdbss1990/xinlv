@@ -20,6 +20,8 @@ export type Message = {
   shortcut_ids?: ShortcutId[]
   section_title?: string
   applied_version?: number
+  undone_version?: number
+  rewrite_source_id?: string
   source_version?: number
   before_text?: string
   suggestion_id?: string

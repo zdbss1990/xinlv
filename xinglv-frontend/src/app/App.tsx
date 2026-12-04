@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, Plus } from 'lucide-react'
+import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
 import { Composer, Conversation } from '../features/chat/Chat'
@@ -7,7 +7,7 @@ import { defaultSlots, initialSessions, restoreSessions, type Message, type Sess
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
-import { rewriteRequest, subscribeRewrite, type RewriteDocument, type RewriteRun, type RewriteSuggestion } from '../features/resumes/rewriteApi'
+import { rewriteRequest, subscribeRewrite, type RewriteDocument, type RewriteRun, type RewriteSuggestion, type SuggestionAction, type SuggestionResult } from '../features/resumes/rewriteApi'
 import { UploadPreview, type ResumeReference } from "../features/resumes/UploadPreview"
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
@@ -91,7 +91,11 @@ export function App() {
   const [resumeInstruction, setResumeInstruction] = useState<{ text: string }>()
   const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
   const [resumeReference, selectResumeReference] = useState<ResumeReference>()
-  const [comparison, setComparison] = useState<RewriteSuggestion>()
+  const [sidebarExpanded, setSidebarExpanded] = useState(false)
+  const [previewRevision, setPreviewRevision] = useState(0)
+  const activeSession = useRef(session.id)
+  activeSession.current = session.id
+  const suggestionKeys = useRef(new Map<string, string>())
   const [requestedPreview, setRequestedPreview] = useState<{ id: string }>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
@@ -182,12 +186,41 @@ export function App() {
     })])
   }
 
-  const compareSuggestion = async (id: string) => {
-    setChatError('')
+  const settleSuggestion = async (message: Message, action: SuggestionAction) => {
+    const version = action === 'undo' ? message.applied_version : message.source_version
+    const id = message.suggestion_id
+    if (!id || version == null) throw new Error('无法确认建议版本，请刷新后重试。')
+    const fingerprint = [session.id, id, action, version].join(':')
+    const key = suggestionKeys.current.get(fingerprint) ?? crypto.randomUUID()
+    suggestionKeys.current.set(fingerprint, key)
+    let result: SuggestionResult
     try {
-      setComparison(await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`))
-      openResumeDrawer()
-    } catch (error) { setChatError(String(error)) }
+      result = await rewriteRequest<SuggestionResult>(
+        session.id + '/suggestions/' + id + '/commands', { action, expected_version: version }, key,
+      )
+    } catch (error) {
+      await refreshMessages().catch(() => undefined)
+      if (activeSession.current === session.id) setPreviewRevision(current => current + 1)
+      throw error
+    }
+    suggestionKeys.current.delete(fingerprint)
+    setSessions(current => current.map(item => item.id === session.id ? {
+      ...item,
+      messages: item.messages.map(entry => entry.suggestion_id === id ? {
+        ...entry, suggestion_state: result.state,
+        applied_version: result.state === 'applied' ? result.version : entry.applied_version,
+        undone_version: result.state === 'undone' ? result.version : entry.undone_version,
+      } : entry),
+    } : item))
+    if (activeSession.current === session.id && action !== 'withdraw') {
+      selectResumeReference(undefined)
+      clearResumeInstruction()
+      setPreviewRevision(current => current + 1)
+      if (message.rewrite_source_id) setRequestedPreview({ id: message.rewrite_source_id })
+    }
+    void refreshAfterSuggestion().catch(() => {
+      if (activeSession.current === session.id) setChatError('操作已保存，会话或简历库同步失败。可以刷新重试。')
+    })
   }
 
   const continueSuggestion = async (id: string) => {
@@ -197,7 +230,6 @@ export function App() {
       const source = await rewriteRequest<RewriteDocument>(`${session.id}/sources/${item.source_id}`)
       const section = source.sections.find(value => value.id === item.section_id)
       if (!section) throw new Error('简历模块已变化，请重新选择。')
-      setComparison(undefined)
       setRequestedPreview({ id: item.source_id })
       selectResumeReference({ id: item.source_id, name: section.title, blocks: [], section: {
         id: section.id, title: section.title, version: source.version, confirmed: true,
@@ -245,7 +277,6 @@ export function App() {
     selectResumeReference(undefined)
     clearResumeInstruction()
     setRequestedPreview(undefined)
-    setComparison(undefined)
     setSelected(id)
     setPage('workspace')
   }
@@ -305,17 +336,23 @@ export function App() {
   const confirmApplication = (selectedJob: Job) => setApplications(current => current.some(item => item.jobId === selectedJob.id)
     ? current : [...current, {jobId: selectedJob.id, status: '待投递', next: ''}])
 
-  return <div className="app-shell grid h-dvh overflow-hidden">
+  return <div className={"app-shell grid h-dvh overflow-hidden" + (page === "workspace" ? " rewrite-workspace" + (sidebarExpanded ? "" : " workspace-collapsed") : "")}>
     <aside className="sidebar flex min-h-0 flex-col">
-      <div className="sidebar-brand"><Brand /></div>
+      <div className="sidebar-brand"><Brand small={page === "workspace" && !sidebarExpanded} /></div>
       <nav aria-label="主导航">{menu.map(([id, label, Icon]) => <button type="button"
         className={`nav-item ${page === id ? 'selected' : ''}`} aria-current={page === id ? 'page' : undefined}
-        key={id} onClick={() => navigate(id)}><Icon size={17} />{label}</button>)}</nav>
+        key={id} aria-label={label} title={label} onClick={() => navigate(id)}><Icon size={17} /><span>{label}</span></button>)}</nav>
       <div className="history">
         <header><span>最近对话</span><IconButton label="新建对话" onClick={newSession}><Plus size={16} /></IconButton></header>
         {sessions.map(item => <button type="button" className={`history-item ${page === 'workspace' && session.id === item.id ? 'selected' : ''}`}
           title={item.title} key={item.id} onClick={() => selectSession(item.id)}><MessageSquare size={15} /><span>{item.title}</span>{item.run && <i aria-label={item.run.status === 'paused' ? '已暂停' : '运行中'} />}</button>)}
       </div>
+      {page === 'workspace' && <div className="workspace-sidebar-toggle">
+        <IconButton tone="quiet" aria-expanded={sidebarExpanded}
+          label={sidebarExpanded ? '收起侧栏' : '展开侧栏'} onClick={() => setSidebarExpanded(value => !value)}>
+          {sidebarExpanded ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+        </IconButton>
+      </div>}
     </aside>
     <main className="workspace flex min-h-0 min-w-0 flex-col">
       <header className="topbar flex items-center justify-end gap-3">
@@ -332,14 +369,13 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} continueRewrite={id => void continueSuggestion(id)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} continueRewrite={id => void continueSuggestion(id)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
-              addInstruction={text => setResumeInstruction({ text })} comparison={comparison}
-              closeComparison={() => setComparison(undefined)} refresh={refreshAfterSuggestion}
+              addInstruction={text => setResumeInstruction({ text })} revision={previewRevision}
               requestedPreview={requestedPreview}
               editDraft={(name, body) => {
                 navigate('resumes')
