@@ -23,6 +23,14 @@ def is_employment_title(text):
     return bool(match and len(match[2]) > 4 and DATE_COLUMN.fullmatch(match[2]))
 
 
+def is_education_entry(text):
+    """Recognize a complete education row conservatively, not individual fields."""
+    value = (text or "").strip()
+    return bool(EDUCATION_DATE.search(value)
+                and EDUCATION_CREDENTIAL.search(value)
+                and EDUCATION_SCHOOL.search(value))
+
+
 def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -40,8 +48,9 @@ def group_blocks(blocks):
         heading = HEADINGS.fullmatch(first)
         project = not heading and chapter in PROJECT_CHAPTERS and bool(PROJECT.match(first))
         employment = not heading and chapter in EMPLOYMENT_CHAPTERS and is_employment_title(first)
-        entry = project or employment
-        kind = "项目" if project else chapter
+        education = not heading and chapter == "教育经历" and is_education_entry(first)
+        entry = project or employment or education
+        kind = "项目" if project else ("学历经历" if education else chapter)
         if heading:
             chapter = heading[1]
             kind = chapter

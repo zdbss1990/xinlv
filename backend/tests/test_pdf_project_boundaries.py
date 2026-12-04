@@ -133,3 +133,22 @@ class PdfProjectBoundariesTest(unittest.TestCase):
             all(region["page"] == segment["page"] for region in segment["regions"])
             for segment in employer["segments"]
         ))
+
+    def test_education_rows_form_one_business_unit_per_complete_record(self):
+        from rewrite_sections import build_business_chunks
+        blocks = [
+            {"anchor": "page:1:line:1", "page": 1, "bbox": [10, 10, 180, 22], "text": "教育经历"},
+            {"anchor": "page:1:line:2", "page": 1, "bbox": [10, 35, 400, 48],
+             "text": "北京理工大学 本科 计算机科学与技术 2018-2022"},
+            {"anchor": "page:1:line:3", "page": 1, "bbox": [10, 65, 400, 78],
+             "text": "上海交通大学 硕士 软件工程 2022-2025"},
+            {"anchor": "page:1:line:4", "page": 1, "bbox": [10, 95, 180, 107], "text": "个人优势"},
+            {"anchor": "page:1:line:5", "page": 1, "bbox": [10, 120, 400, 133], "text": "熟悉 Python 与分布式系统"},
+        ]
+        chunks = build_business_chunks(group_blocks(blocks))
+        education = [item for item in chunks if item["section"] == "学历经历"]
+        self.assertEqual(len(education), 2)
+        self.assertIn("北京理工大学", education[0]["content"])
+        self.assertIn("上海交通大学", education[1]["content"])
+        self.assertEqual(len([item for item in chunks if item["section"] == "个人优势"]), 1)
+
