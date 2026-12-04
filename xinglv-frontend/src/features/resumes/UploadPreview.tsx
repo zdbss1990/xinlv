@@ -16,7 +16,13 @@ const endpoint = '/api/uploads'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
-  const data = await response.json()
+  const raw = await response.text()
+  let data: { detail?: string }
+  try { data = JSON.parse(raw) as { detail?: string } }
+  catch {
+    const requestId = response.headers.get('X-Request-ID')
+    throw new Error(`服务端返回非 JSON 响应（HTTP ${response.status}，Request ID: ${requestId ?? '未提供'}）。请检查对应后端日志。`)
+  }
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '请求失败')
   return data
 }

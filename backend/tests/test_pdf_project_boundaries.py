@@ -152,3 +152,18 @@ class PdfProjectBoundariesTest(unittest.TestCase):
         self.assertIn("上海交通大学", education[1]["content"])
         self.assertEqual(len([item for item in chunks if item["section"] == "个人优势"]), 1)
 
+    def test_education_entries_are_preserved_as_complete_chunks(self):
+        from rewrite_sections import build_business_chunks, group_blocks
+        blocks = [
+            {"anchor": "page:1:line:1", "page": 1, "bbox": [10, 10, 180, 22], "text": "教育经历"},
+            {"anchor": "page:1:line:2", "page": 1, "bbox": [10, 35, 400, 48],
+             "text": "北京理工大学 本科 计算机科学与技术 2018-2022"},
+            {"anchor": "page:1:line:3", "page": 1, "bbox": [10, 65, 400, 78],
+             "text": "上海交通大学 硕士 软件工程 2022-2025"},
+        ]
+        chunks = build_business_chunks(group_blocks(blocks))
+        education = [item for item in chunks if item["section"] == "学历经历"]
+        self.assertEqual(len(education), 2)
+        self.assertIn("北京理工大学", education[0]["content"])
+        self.assertIn("上海交通大学", education[1]["content"])
+

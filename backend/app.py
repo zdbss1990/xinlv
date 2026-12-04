@@ -18,8 +18,8 @@ from resumes import router as resume_router
 from chat import router as chat_router
 from rewrite import router as rewrite_router, execute as execute_rewrite
 from models import router as models_router
-from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -288,6 +288,41 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
     if action == "resume":
         background.add_task(process, run_id, generation)
     return result
+
+
+@app.middleware("http")
+async def request_observability(request: Request, call_next):
+    trace_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    started = time.monotonic()
+    try:
+        response = await call_next(request)
+    except Exception:
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        LOG.exception(json.dumps({
+            "level": "ERROR",
+            "event": "http.unhandled_exception",
+            "trace_id": trace_id,
+            "method": request.method,
+            "path": request.url.path,
+            "elapsed_ms": elapsed_ms,
+        }, ensure_ascii=False))
+        response = JSONResponse(
+            status_code=500,
+            content={"detail": "INTERNAL_SERVER_ERROR", "trace_id": trace_id},
+        )
+    response.headers["X-Request-ID"] = trace_id
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    level = logging.ERROR if response.status_code >= 500 else logging.WARNING if response.status_code >= 400 else logging.INFO
+    LOG.log(level, json.dumps({
+        "level": logging.getLevelName(level),
+        "event": "http.request",
+        "trace_id": trace_id,
+        "method": request.method,
+        "path": request.url.path,
+        "status_code": response.status_code,
+        "elapsed_ms": elapsed_ms,
+    }, ensure_ascii=False))
+    return response
 
 
 @app.get("/api/uploads/{run_id}/events")

@@ -14,7 +14,13 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key ?? crypto.randomUUID() },
     body: JSON.stringify(payload),
   } : undefined)
-  const data = await response.json()
+  const raw = await response.text()
+  let data: { detail?: string } & Record<string, unknown>
+  try { data = JSON.parse(raw) as { detail?: string } & Record<string, unknown> }
+  catch {
+    const requestId = response.headers.get('X-Request-ID')
+    throw new Error(`服务端返回非 JSON 响应（HTTP ${response.status}，Request ID: ${requestId ?? '未提供'}）。请检查对应后端日志。`)
+  }
   if (!response.ok) {
     const messages: Record<string, string> = {
       INSTRUCTION_REQUIRED: '请选择至少一个快捷项或填写修改要求。',

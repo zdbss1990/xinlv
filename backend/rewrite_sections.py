@@ -6,6 +6,10 @@ from fastapi import HTTPException
 
 from pdf_blocks import DATE_COLUMN
 
+EDUCATION_DATE = re.compile(r"(?:19|20)\\d{2}\\s*[-./年~～至到—–]\\s*(?:(?:19|20)\\d{2}|至今|现在)?")
+EDUCATION_CREDENTIAL = re.compile(r"(?:博士|硕士|本科|专科|大专|学士|研究生|MBA|EMBA|PhD|Master|Bachelor)", re.I)
+EDUCATION_SCHOOL = re.compile(r"(?:大学|学院|学校|University|College|Institute)", re.I)
+
 HEADINGS = re.compile(r"^(个人优势|个人总结|自我评价|个人简介|专业技能|技能|项目经历|项目经验|工作经历|实习经历|教育经历|证书荣誉)\s*[:：]?$")
 PROJECT = re.compile(
     r"^(?:项目[一二三四五六七八九十\d]*\s*[:：]|"
@@ -71,7 +75,7 @@ def group_blocks(blocks):
             "text": text,
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
-            "body_text": "\n".join(lines[1:]).strip() if heading or entry else text,
+            "body_text": "\\n".join(lines[1:]).strip() if heading else text,
         })
 
     slices = []
@@ -86,7 +90,7 @@ def group_blocks(blocks):
                 {"page": page, "bbox": item["bbox"]}
                 for item in items if page is not None and item["bbox"]
             ]
-            body = "\n".join(item["body_text"] for item in items
+            body = "\\n".join(item["body_text"] for item in items if item["body_text"].strip())
                              if not item["is_heading_or_entry"] or item["line_count"] > 1)
             if not body.strip():
                 continue
