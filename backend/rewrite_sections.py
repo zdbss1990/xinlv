@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from pdf_blocks import DATE_COLUMN
 
-EDUCATION_DATE = re.compile(r"(?:19|20)\\d{2}\\s*[-./年~～至到—–]\\s*(?:(?:19|20)\\d{2}|至今|现在)?")
+EDUCATION_DATE = re.compile(r"(?:19|20)\d{2}\s*[-./年~～至到—–]\s*(?:(?:19|20)\d{2}|至今|现在)?")
 EDUCATION_CREDENTIAL = re.compile(r"(?:博士|硕士|本科|专科|大专|学士|研究生|MBA|EMBA|PhD|Master|Bachelor)", re.I)
 EDUCATION_SCHOOL = re.compile(r"(?:大学|学院|学校|University|College|Institute)", re.I)
 
@@ -75,7 +75,7 @@ def group_blocks(blocks):
             "text": text,
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
-            "body_text": "\\n".join(lines[1:]).strip() if heading else text,
+            "body_text": "\n".join(lines[1:]).strip() if heading else text,
         })
 
     slices = []
@@ -90,7 +90,7 @@ def group_blocks(blocks):
                 {"page": page, "bbox": item["bbox"]}
                 for item in items if page is not None and item["bbox"]
             ]
-            body = "\\n".join(item["body_text"] for item in items if item["body_text"].strip())
+            body = "\n".join(item["body_text"] for item in items if item["body_text"].strip())
                              if not item["is_heading_or_entry"] or item["line_count"] > 1)
             if not body.strip():
                 continue
