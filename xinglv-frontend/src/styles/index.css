@@ -511,3 +511,8 @@
   .rewrite-workspace .workspace-body.with-resume-drawer { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
   .rewrite-workspace .with-resume-drawer > .drawer { position: static; width: auto; }
 }
+
+@layer components {
+  .pdf-replacement-line { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; background: white; color: #202938; }
+  .pdf-replacement-line span { display: inline-block; white-space: pre; transform-origin: left top; line-height: 1; }
+}

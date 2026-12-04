@@ -253,6 +253,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     {previewContainer && createPortal(selected ? <div className="resume-preview">
       {!selected.has_pdf && previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
       {error && <p role="alert">{error}</p>}
+      {selected.reason === 'TEXT_UNAVAILABLE_ON_SOME_PAGES' &&
+        <p className="text-xs">部分页面没有可提取的文字，只能预览这些页面。</p>}
       {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         header={previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
         revision={rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined}

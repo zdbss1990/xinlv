@@ -46,6 +46,7 @@ function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, hei
 export type ResumeSection = {
   id: string; logical_id?: string; parent_id?: string | null; slice_id?: string; page?: number
   title: string; kind: string; text: string; confirmed: boolean
+  rewrite_blocked?: boolean
   body_regions?: ResumeSection["regions"]
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
 }
@@ -54,6 +55,27 @@ export type ResumeChunk = {
   chunk_id: string; title: string; content: string; source_pages: number[]
   segments: { segment_id: string; logical_id: string; page?: number; text: string
     regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[] }[]
+}
+
+function ReplacementLine({ text, style }: { text: string; style: CSSProperties }) {
+  const line = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    const box = line.current
+    const span = content.current
+    if (!box || !span) return
+    const fit = () => {
+      span.style.transform = 'scaleX(' + Math.min(1, box.clientWidth / Math.max(1, span.offsetWidth)) + ')'
+    }
+    const observer = new ResizeObserver(fit)
+    observer.observe(box)
+    observer.observe(span)
+    fit()
+    return () => observer.disconnect()
+  }, [text])
+  return <div ref={line} className="pdf-replacement-line" style={style}>
+    <span ref={content}>{text}</span>
+  </div>
 }
 
 function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, revision, zoom, select }: {
@@ -107,6 +129,8 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
   return <section data-pdf-page={page} className="pdf-page-section mb-3" aria-label={`第 ${page} 页`}>
     <div className="pdf-page-marker"><span>第 {page} 页</span></div>
     {error && <p role="alert">本页无法渲染。</p>}
+    {sections.some(section => section.page === page && section.rewrite_blocked) &&
+      <p className="text-xs">本页有表格、旋转或边界不明确的区域，相关区域仅供预览。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
       {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunkId).flatMap(chunk => {
@@ -118,10 +142,9 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
           Math.max(...regions.map(region => region.bbox[2])) + 6,
           Math.max(...regions.map(region => region.bbox[3])) + 5,
         ]
-        const toolbarSection = page === chunk.source_pages[0]
-          ? sections.find(section => section.regions.some(region => region.page === page) && chunk.segments.some(segment =>
+        const toolbarSection = sections.find(section => !section.rewrite_blocked &&
+          section.regions.some(region => region.page === page) && chunk.segments.some(segment =>
             segment.logical_id === section.logical_id || segment.segment_id === (section.slice_id ?? section.id)))
-          : undefined
         return <div key={`chunk:${chunk.chunk_id}:page:${page}`}
           className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)}>
           {toolbarSection && <div className="pdf-chunk-toolbar" role="toolbar" aria-label={`操作：${chunk.title}`}
@@ -144,6 +167,20 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
         if (!original || original.text === section.text) return []
         const regions = (original.body_regions ?? original.regions).filter(region => region.page === page)
         if (!regions.length) return []
+        const before = original.text.split(/\r?\n/)
+        const after = section.text.split(/\r?\n/)
+        const originalLines = before.filter(line => line.trim())
+        const revisedLines = after.filter(line => line.trim())
+        if (revisedLines.length === regions.length && originalLines.length === regions.length && frame.rotation === 0) {
+          return <div key={section.id} aria-label={'已替换：' + section.title} role="region">
+            {regions.map((region, index) => originalLines[index] !== revisedLines[index] &&
+              <ReplacementLine key={index} text={revisedLines[index]} style={{
+                ...blockPosition(region.bbox, frame.width, frame.height, frame.rotation),
+                fontSize: (region.bbox[3] - region.bbox[1]) / frame.width * 86 + 'cqw',
+              }} />)}
+          </div>
+        }
+        if (section.rewrite_blocked) return []
         const bounds: [number, number, number, number] = [
           Math.min(...regions.map(region => region.bbox[0])),
           Math.min(...regions.map(region => region.bbox[1])),
@@ -159,6 +196,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       })}
       {frame && sections.flatMap(section => {
         // One interactive target per page-local Segment, not one target per PDF text line.
+        if (section.rewrite_blocked) return []
         const pageRegions = section.regions.filter(region => region.page === page)
         if (!pageRegions.length) return []
         const boxes = pageRegions.map(region => region.bbox)

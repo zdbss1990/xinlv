@@ -328,6 +328,13 @@ def document(session: str, source: str):
     with db() as conn:
         _, linked, sections, blocks = load_document(conn, session, source)
         original_sections = group_blocks(blocks)
+        indexed = {(s["id"], tuple(s["anchors"])): s for s in original_sections}
+        if linked:
+            indexed = {**{(s["id"], tuple(s["anchors"])): s for s in group_blocks(blocks, legacy=True)}, **indexed}
+            original_sections = [
+                indexed[key] for section in sections
+                if (key := (section["id"], tuple(section.get("anchors", [])))) in indexed
+            ]
         return {"source_id": source, "version": linked["active_version"] if linked else 0,
                 "sections": sections, "original_sections": original_sections,
                 "chunks": build_business_chunks(sections)}
@@ -488,7 +495,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
         if not item:
             raise HTTPException(404, "SUGGESTION_UNAVAILABLE")
         version = linked["active_version"] if linked else 0
-        section = selected_section(sections, row["section_id"])
+        section = selected_section(sections, row["section_id"], require_safe=body.action == "apply")
         if body.expected_version != version:
             raise HTTPException(409, "VERSION_CONFLICT")
         if body.action == "withdraw" and item["state"] in {"pending", "needs_review"}:

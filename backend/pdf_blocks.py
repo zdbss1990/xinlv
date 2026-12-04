@@ -29,6 +29,13 @@ def extract_pdf_blocks(page, page_number):
     semantic grouping to use font hierarchy and precise source locations.
     """
     rows = []
+    # Ruled tables have no reliable continuous text selection order.
+    try:
+        table_boxes = [table.bbox for table in page.find_tables(strategy="lines_strict").tables]
+        layout_uncertain = False
+    except (RuntimeError, ValueError):
+        table_boxes = []
+        layout_uncertain = True
     page_dict = page.get_text("dict", flags=0, sort=True)
     for block_index, block in enumerate(page_dict.get("blocks", [])):
         for line_index, line in enumerate(block.get("lines", [])):
@@ -100,5 +107,12 @@ def extract_pdf_blocks(page, page_number):
             "block_index": row["block_index"],
             "line_index": row["line_index"],
             "read_order": len(result),
+            "page_height": page.cropbox.height,
+            "page_rotation": page.rotation,
+            "table_cell": layout_uncertain or any(
+                left <= (row["bbox"][0] + row["bbox"][2]) / 2 <= right
+                and top <= (row["bbox"][1] + row["bbox"][3]) / 2 <= bottom
+                for left, top, right, bottom in table_boxes
+            ),
         })
     return result

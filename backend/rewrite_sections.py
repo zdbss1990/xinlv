@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from collections import Counter
 
 from fastapi import HTTPException
 
@@ -39,7 +40,83 @@ def digest(text):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def group_blocks(blocks):
+def layout_tracks(blocks):
+    """Separate well-supported columns while leaving ambiguous layout read-only."""
+    pages = {}
+    for block in blocks:
+        pages.setdefault(block.get("page"), []).append(block)
+    repeated = Counter(
+        text for rows in pages.values()
+        for text in {b["text"] for b in rows if b.get("bbox") and b["bbox"][1] >= 500}
+    )
+    tracks = {}
+    first_page = min((page for page in pages if page is not None), default=None)
+    for page, rows in pages.items():
+        coordinates = [b for b in rows if b.get("bbox")]
+        if page is None or not coordinates:
+            tracks.setdefault("single", []).extend(rows)
+            continue
+        footer_y = [
+            b["bbox"][1] for b in coordinates
+            if b["bbox"][1] > .9 * b.get("page_height", 842)
+            and (repeated[b["text"]] > 1 or b["text"].strip() == str(page))
+        ]
+        content = [
+            b for b in coordinates
+            if not any(abs(b["bbox"][1] - y) <= 5 for y in footer_y)
+            and not (page != first_page
+                     and b is coordinates[0] and b["bbox"][1] < 80
+                     and (b.get("font_size") or 0) >= 16
+                     and re.search(r"[｜|].*(?:经历|续)", b["text"]))
+        ]
+        best = None
+        starts = sorted({round(b["bbox"][0]) for b in content})
+        for start in starts:
+            if start - starts[0] < 70:
+                continue
+            left = [b for b in content if b["bbox"][2] <= start - 9]
+            right = [b for b in content if b["bbox"][0] >= start - 2]
+            if min(len(left), len(right)) < 3:
+                continue
+            low = max(min(b["bbox"][1] for b in left), min(b["bbox"][1] for b in right))
+            high = min(max(b["bbox"][3] for b in left), max(b["bbox"][3] for b in right))
+            if high - low < 32:
+                continue
+            def in_band(block):
+                return block["bbox"][1] < high and block["bbox"][3] > low
+            score = min(sum(map(in_band, left)), sum(map(in_band, right)))
+            if score >= 3 and (best is None or score > best[0]):
+                best = score, start, left, right, [b for b in content if in_band(b) and b not in left and b not in right]
+        if best:
+            _, _, left, right, crossing = best
+            if crossing:
+                tracks[("unsafe", page)] = [{**b, "blocked_layout": True} for b in content]
+                continue
+            top = max(min(b["bbox"][1] for b in left), min(b["bbox"][1] for b in right))
+            occupied = set()
+            for label, lane in (("left", left), ("right", right)):
+                lane = [b for b in lane if b["bbox"][3] >= top]
+                occupied.update(b["anchor"] for b in lane)
+                tracks.setdefault(label, []).extend(
+                    {**b, "split_before": index == 0, "column": label} for index, b in enumerate(lane)
+                )
+            fixed = [{**b, "blocked_layout": True} for b in content if b["anchor"] not in occupied]
+            if fixed:
+                tracks = {("fixed", page): fixed, **tracks}
+            continue
+        tracks.setdefault("single", []).extend(content)
+    return tracks
+
+
+def group_blocks(blocks, *, legacy=False):
+    if legacy:
+        return group_track(blocks, legacy=True)
+    tracks = layout_tracks(blocks)
+    sections = [section for track in tracks.values() for section in group_track(track)]
+    return sorted(sections, key=lambda section: section["page"] or 0)
+
+
+def group_track(blocks, *, legacy=False):
     """Return page-scoped visual slices while preserving each logical section id."""
     logical_groups = []
     chapter = ""
@@ -49,21 +126,27 @@ def group_blocks(blocks):
             continue
         lines = text.splitlines()
         first = lines[0].strip()
-        heading = HEADINGS.fullmatch(first)
-        project = not heading and chapter in PROJECT_CHAPTERS and bool(PROJECT.match(first))
-        employment = not heading and chapter in EMPLOYMENT_CHAPTERS and is_employment_title(first)
+        label = re.sub(r"^#{1,6}\s*", "", first) if not legacy else first
+        heading = HEADINGS.fullmatch(label)
+        markdown_heading = not legacy and label != first and not heading
+        if block.get("split_before"):
+            chapter = ""
+        project = not heading and chapter in PROJECT_CHAPTERS and bool(PROJECT.match(first) or not legacy and PROJECT.match(first.replace("｜", " ")))
+        employment = not heading and chapter in EMPLOYMENT_CHAPTERS and (is_employment_title(first) or not legacy and is_employment_title(first.replace("｜", " ")))
         education = not heading and chapter == "教育经历" and is_education_entry(first)
         entry = project or employment or education
         kind = "项目" if project else ("学历经历" if education else chapter)
         if heading:
             chapter = heading[1]
             kind = chapter
-        if heading or entry or not logical_groups:
+        if heading or markdown_heading or entry or not logical_groups or block.get("split_before"):
             logical_groups.append({
                 "logical_id": "section:" + block["anchor"],
-                "title": first.rstrip("：:") if heading or entry else "待确认范围",
+                "title": label.rstrip("：:") if heading or markdown_heading or entry else
+                         {"left": "左栏待确认范围", "right": "右栏待确认范围"}.get(block.get("column"), "待确认范围"),
                 "kind": kind,
-                "has_heading": bool(heading or entry),
+                "column": block.get("column"),
+                "has_heading": bool(heading or markdown_heading or entry),
                 "confirmed": bool(entry or heading and chapter not in PROJECT_CHAPTERS | EMPLOYMENT_CHAPTERS),
                 "items": [],
             })
@@ -75,7 +158,8 @@ def group_blocks(blocks):
             "text": text,
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
-            "body_text": "\n".join(lines[1:]).strip() if heading or project or employment else text,
+            "blocked": bool(block.get("blocked_layout") or block.get("table_cell") or block.get("page_rotation")),
+            "body_text": "\n".join(lines[1:]).strip() if heading or markdown_heading or project or employment else text,
         })
 
     slices = []
@@ -109,12 +193,14 @@ def group_blocks(blocks):
                 "page": page,
                 "title": title,
                 "kind": logical["kind"],
+                **({"column": logical["column"]} if logical["column"] else {}),
                 "has_heading": logical["has_heading"],
                 "confirmed": logical["confirmed"],
                 "anchors": anchors,
                 "regions": regions,
                 "body_regions": body_regions,
                 "text": body,
+                **({"rewrite_blocked": True} if any(item["blocked"] for item in items) else {}),
             })
     return slices
 
@@ -153,6 +239,8 @@ def build_business_chunks(slices):
         company = _employment_company(section.get("title", "")) if section_kind in EMPLOYMENT_CHAPTERS else None
         if company:
             key = f"employer:{company.casefold()}"
+            if section.get("column"):
+                key += ":" + section["column"]
             employer_keys[logical_id] = key
         else:
             key = logical_id
@@ -217,7 +305,13 @@ def load_document(conn, session, source):
         raise HTTPException(410, "RESUME_DELETED")
     if linked and linked["sections"] is None:
         raise HTTPException(409, "MANUALLY_EDITED_VERSION")
-    sections = json.loads(linked["sections"]) if linked else group_blocks(blocks)
+    canonical = group_blocks(blocks)
+    sections = json.loads(linked["sections"]) if linked else canonical
+    if linked:
+        allowed = {(s["id"], tuple(s["anchors"])) for s in canonical if not s.get("rewrite_blocked")}
+        for section in sections:
+            if (section["id"], tuple(section.get("anchors", []))) not in allowed:
+                section["rewrite_blocked"] = True
     # Legacy persisted versions may contain multiple pages in one section. Fail closed
     # for rewrite rather than exposing a multi-page region as a single visual target.
     for section in sections:
@@ -227,7 +321,7 @@ def load_document(conn, session, source):
     return row["filename"], linked, sections, blocks
 
 
-def selected_section(sections, section_id):
+def selected_section(sections, section_id, *, require_safe=True):
     section = next((item for item in sections if item["id"] == section_id), None)
     if not section:
         raise HTTPException(404, "SECTION_UNAVAILABLE")
@@ -236,4 +330,6 @@ def selected_section(sections, section_id):
         raise HTTPException(409, "CROSS_PAGE_SECTION")
     if section.get("page") is not None and pages and pages != {section["page"]}:
         raise HTTPException(409, "SLICE_PAGE_MISMATCH")
+    if require_safe and section.get("rewrite_blocked"):
+        raise HTTPException(409, "AMBIGUOUS_LAYOUT")
     return section
