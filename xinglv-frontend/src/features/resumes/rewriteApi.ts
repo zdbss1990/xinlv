@@ -15,8 +15,8 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
     body: JSON.stringify(payload),
   } : undefined)
   const raw = await response.text()
-  let data: { detail?: string } & Record<string, unknown>
-  try { data = JSON.parse(raw) as { detail?: string } & Record<string, unknown> }
+  let data: { detail?: unknown } & Record<string, unknown>
+  try { data = JSON.parse(raw) as { detail?: unknown } & Record<string, unknown> }
   catch {
     const requestId = response.headers.get('X-Request-ID')
     throw new Error(`服务端返回非 JSON 响应（HTTP ${response.status}，Request ID: ${requestId ?? '未提供'}）。请检查对应后端日志。`)
@@ -30,7 +30,8 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
       SOURCE_UNAVAILABLE: '简历来源已失效。',
       MANUALLY_EDITED_VERSION: '简历已在完整编辑器修改，原版模块无法直接对应。',
     }
-    throw new Error(messages[data.detail] ?? '简历改写操作失败，请刷新后重试。')
+    const detail = typeof data.detail === 'string' ? data.detail : undefined
+    throw new Error((detail ? messages[detail] : undefined) ?? '简历改写操作失败，请刷新后重试。')
   }
-  return data
+  return data as T
 }
