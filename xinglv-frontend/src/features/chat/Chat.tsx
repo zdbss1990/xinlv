@@ -222,6 +222,17 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
   </div>
 }
 
+function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['messages'][number]['review_findings']> }) {
+  if (!findings.length) return <p className="rewrite-review-error">此历史建议的拦截明细未记录，请继续优化后重新核对。</p>
+  return <ul className="rewrite-review-error">
+    {findings.map(finding => <li key={finding.code}>
+      {finding.code === 'UNSUPPORTED_LINE_QUANTITIES'
+        ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
+        : (finding.code === 'MODEL_CONCERNS' ? '模型报告疑虑：' : '规则发现原文未包含的术语、职责词或数字：') + finding.values.join('；')}
+    </li>)}
+  </ul>
+}
+
 function RewriteReply({ message, settle, continueRewrite }: {
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
@@ -241,6 +252,19 @@ function RewriteReply({ message, settle, continueRewrite }: {
   }
   const state = message.suggestion_state
   const review = state === 'needs_review'
+  const findings = message.review_findings ?? []
+  const unchanged = state === 'unchanged' || (state === 'pending' || review) &&
+    message.before_text !== undefined &&
+    message.before_text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n') ===
+      message.text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n')
+  if (unchanged) return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议">
+    <div className="rewrite-review-status">
+      <strong role="status">正文未变化</strong>
+      <Button onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
+    </div>
+    <p>建议与原文一致，简历版本未更新。</p>
+    {findings.length > 0 && <RewriteReviewFindings findings={findings} />}
+  </section>
   if (state === 'applied' || state === 'undone' || state === 'withdrawn') {
     const version = state === 'applied' ? message.applied_version : state === 'undone' ? message.undone_version : undefined
     return <section className="rewrite-reply-card rewrite-review-card">
@@ -257,7 +281,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.before_text ?? ''} revised={message.text} />
-    {review && <p className="rewrite-review-error">建议包含原文无法核验的内容，暂不能替换。</p>}
+    {review && <RewriteReviewFindings findings={findings} />}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>

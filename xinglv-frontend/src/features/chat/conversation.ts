@@ -26,6 +26,10 @@ export type Message = {
   before_text?: string
   suggestion_id?: string
   suggestion_state?: string
+  review_findings?: (
+    { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS'; values: string[] } |
+    { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }
+  )[]
   rewrite_run?: string
   rewrite_status?: string
   rewrite_generation?: number

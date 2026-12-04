@@ -93,7 +93,8 @@ class RewriteTest(unittest.TestCase):
             print(json.dumps({"trace_id": trace, "nodes": [node[0] for node in nodes], "new_version": 2}))
 
     def test_wait_restart_replay_and_race(self):
-        with patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+        candidate = Candidate(text="40% React", evidence=["React 40%"], concerns=[])
+        with patch("rewrite.rewrite_candidate", return_value=("MODEL_REPLIED", candidate)) as model:
             with TestClient(app.app) as client:
                 self.upload(client)
                 run = self.create(client, text="请结合 JD 修改")
@@ -150,6 +151,32 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["status"], "failed")
             with sqlite3.connect(app.DATABASE) as conn:
                 self.assertIsNone(conn.execute("SELECT 1 FROM rewrite_suggestions WHERE id=?", (run,)).fetchone())
+
+    def test_review_findings_and_no_change_are_persisted_without_writing(self):
+        cases = [
+            ("React 40%", ["模型提示核对"], "unchanged", "NO_TEXT_CHANGE", ["MODEL_CONCERNS"]),
+            ("40% React", ["模型提示核对"], "needs_review", "UNVERIFIED_FACTS", ["MODEL_CONCERNS"]),
+            ("Vue 70%", [], "needs_review", "UNVERIFIED_FACTS", ["UNSUPPORTED_TERMS", "UNSUPPORTED_LINE_QUANTITIES"]),
+        ]
+        with TestClient(app.app) as client:
+            self.upload(client)
+            for text, concerns, state, reason, codes in cases:
+                with self.subTest(reason=reason, codes=codes), patch("rewrite.rewrite_candidate", return_value=(
+                    "MODEL_REPLIED", Candidate(text=text, evidence=["React 40%"], concerns=concerns)
+                )), self.assertLogs("uvicorn.error") as audit_log:
+                    run = self.create(client)
+                    self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["reason"], reason)
+                    message = next(item for item in client.get("/api/chat/session/messages").json() if item["suggestion_id"] == run)
+                    self.assertEqual(message["suggestion_state"], state)
+                    self.assertEqual([finding["code"] for finding in message["review_findings"]], codes)
+                    log = next(line for line in audit_log.output if '"node": "validate_candidate"' in line)
+                    self.assertIn(reason, log)
+                    for code in codes:
+                        self.assertIn(code, log)
+                    self.assertNotIn("模型提示核对", log)
+                    self.assertNotIn("Vue", log)
+                    self.assertEqual(self.action(client, run, "apply", 0).status_code, 409)
+            self.assertEqual(client.get(self.doc).json()["version"], 0)
 
     def test_candidate_text_streamer_decodes_split_json_escapes(self):
         received = []

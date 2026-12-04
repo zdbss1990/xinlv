@@ -43,6 +43,7 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
       UNKNOWN_SHORTCUT: '快捷项已失效，请重新选择。',
       VERSION_CONFLICT: '简历版本已变化，请重新选择模块并生成建议。',
       SUGGESTION_STATE_CHANGED: '建议状态已变化，请刷新后重试。',
+      NO_TEXT_CHANGE: '建议与原文一致，简历版本未更新。',
       AMBIGUOUS_LAYOUT: '该区域的版面边界无法安全确认，当前仅支持预览。',
       SOURCE_UNAVAILABLE: '简历来源已失效。',
       MANUALLY_EDITED_VERSION: '简历已在完整编辑器修改，原版模块无法直接对应。',

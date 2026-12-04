@@ -230,17 +230,33 @@ def rewrite_candidate(original, instruction, jd, publish, is_active):
     return "MODEL_REPLIED", candidate
 
 
-def needs_review(original, candidate):
-    # Numbers, identifiers and stronger responsibility claims require source support.
-    tokens = re.compile(r"[A-Za-z][A-Za-z0-9.+#/-]*|\d+(?:\.\d+)?%?|主导|独立负责|牵头|全权|管理团队|负责|带领|主管|全盘|架构设计")
-    source_tokens = {value.casefold() for value in tokens.findall(original)}
-    if candidate.concerns or any(value.casefold() not in source_tokens for value in tokens.findall(candidate.text)):
-        return True
-    quantities = re.compile(r"\d+(?:\.\d+)?%?")
-    for source, proposed in zip(original.strip().splitlines(), candidate.text.strip().splitlines()):
-        if set(quantities.findall(proposed)) - set(quantities.findall(source)):
-            return True
-    return False
+FACT_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9.+#/-]*|\d+(?:\.\d+)?%?|主导|独立负责|牵头|全权|管理团队|负责|带领|主管|全盘|架构设计")
+QUANTITY = re.compile(r"\d+(?:\.\d+)?%?")
+
+
+def unchanged_text(original, proposed):
+    # Match the comparison view, which trims the exterior of each line.
+    return [line.strip() for line in original.strip().splitlines()] == [
+        line.strip() for line in proposed.strip().splitlines()
+    ]
+
+
+def review_findings(original, candidate):
+    source_tokens = {value.casefold() for value in FACT_TOKEN.findall(original)}
+    terms = sorted({value for value in FACT_TOKEN.findall(candidate.text) if value.casefold() not in source_tokens})
+    quantities = []
+    for number, (source, proposed) in enumerate(zip(original.strip().splitlines(), candidate.text.strip().splitlines()), 1):
+        new_values = sorted(set(QUANTITY.findall(proposed)) - set(QUANTITY.findall(source)))
+        if new_values:
+            quantities.append({"line": number, "values": new_values})
+    findings = []
+    if candidate.concerns:
+        findings.append({"code": "MODEL_CONCERNS", "values": candidate.concerns})
+    if terms:
+        findings.append({"code": "UNSUPPORTED_TERMS", "values": terms})
+    if quantities:
+        findings.append({"code": "UNSUPPORTED_LINE_QUANTITIES", "lines": quantities})
+    return findings
 
 
 def execute(run):
@@ -311,15 +327,20 @@ def execute(run):
         if reason != "MODEL_REPLIED":
             fail(conn, row, reason, result)
             return
-        review = needs_review(original, result)
-        audit(conn, row, "validate_candidate", "needs_review" if review else "verified", time.monotonic())
+        findings = review_findings(original, result)
+        unchanged = unchanged_text(original, result.text)
+        state = "unchanged" if unchanged else "needs_review" if findings else "pending"
+        status = "needs_review" if state == "needs_review" else "succeeded"
+        reason = {"unchanged": "NO_TEXT_CHANGE", "needs_review": "UNVERIFIED_FACTS", "pending": "SUGGESTION_READY"}[state]
+        # Terminal output and evidence are session-scoped. Logs contain codes only.
+        audit(conn, row, "validate_candidate", "verified" if state == "pending" else state, time.monotonic(),
+              decision=reason, checks=[finding["code"] for finding in findings])
         message_id = uuid.uuid4().hex
         conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (message_id, row["session_id"], run, "assistant", result.text))
         conn.execute("INSERT INTO rewrite_suggestions VALUES(?,?,?,?,?,NULL)",
-                     (run, message_id, original, result.text, "needs_review" if review else "pending"))
+                     (run, message_id, original, result.text, state))
         audit(conn, row, "publish_suggestion", "succeeded", time.monotonic(), suggestion_id=run)
-        checkpoint(conn, row, "needs_review" if review else "succeeded", "publish_suggestion",
-                   "UNVERIFIED_FACTS" if review else "SUGGESTION_READY", evidence=result.evidence)
+        checkpoint(conn, row, status, "publish_suggestion", reason, evidence=result.evidence, review_findings=findings)
 
 
 @router.get("/{session}/sources/{source}")
@@ -505,6 +526,8 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
                 raise HTTPException(409, "VERSION_CONFLICT")
             if item["before_text"] != section["text"]:
                 raise HTTPException(409, "VERSION_CONFLICT")
+            if unchanged_text(section["text"], item["proposed"]):
+                raise HTTPException(409, "NO_TEXT_CHANGE")
             proof = conn.execute(
                 "SELECT payload FROM events WHERE run_id=? AND json_extract(payload,'$.reason')='SUGGESTION_READY' ORDER BY id DESC LIMIT 1",
                 (run,),
@@ -512,7 +535,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             evidence = json.loads(proof["payload"]).get("evidence") if proof else None
             if evidence is not None and (not same_structure(section["text"], item["proposed"])
                     or any(not quote.strip() or quote not in section["text"] for quote in evidence)
-                    or needs_review(section["text"], Candidate(text=item["proposed"], evidence=evidence, concerns=[]))):
+                    or review_findings(section["text"], Candidate(text=item["proposed"], evidence=evidence, concerns=[]))):
                 raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
             section["text"] = item["proposed"]
             state = "applied"
