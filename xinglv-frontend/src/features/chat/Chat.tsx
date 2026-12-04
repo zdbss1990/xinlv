@@ -173,10 +173,17 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
-          {message.suggestion_id && <div className="flex items-center gap-2">
+          {message.suggestion_id && <div className="rewrite-suggestion-actions">
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
-              <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}{message.suggestion_state === 'applied' && message.applied_version != null && ` · v${message.applied_version}`}</small>}
-            <Button tone="quiet" onClick={() => compare(message.suggestion_id!)}>对比并替换</Button>
+              <span className={`rewrite-suggestion-state state-${message.suggestion_state}`}>
+                {({ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' } as Record<string, string>)[message.suggestion_state ?? '']}
+                {message.suggestion_state === 'applied' && message.applied_version != null && ` · v${message.applied_version}`}
+              </span>}
+            <button type="button" className="rewrite-suggestion-link" onClick={() => compare(message.suggestion_id!)}>
+              {message.suggestion_state === 'applied' ? '查看改写记录'
+                : message.suggestion_state === 'withdrawn' || message.suggestion_state === 'undone' ? '查看历史记录'
+                  : '查看对比'}
+            </button>
           </div>}
           {message.role === 'assistant' && message.text && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
