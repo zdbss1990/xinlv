@@ -64,7 +64,7 @@ class RewriteTest(unittest.TestCase):
         stream = CandidateTextStreamer(received.append)
         stream.feed('{"text":"第一段\\n第')
         stream.feed('二段 \\"重点\\"","evidence":["原文"]}')
-        self.assertEqual("".join(received), '第一段\\n第二段 "重点"')
+        self.assertEqual("".join(received), '第一段\n第二段 "重点"')
 
     def test_apply_undo_conflict_and_original(self):
         revised = ("MODEL_REPLIED", Candidate(text="40% React",
