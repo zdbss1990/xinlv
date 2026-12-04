@@ -68,3 +68,57 @@ DOCX 预览使用本机 LibreOffice 的 `soffice`。启动前可设置 `XINGLV_S
 普通问答和简历改写共用 FastAPI 的 OpenAI 兼容 `POST /chat/completions` 调用。复制 `backend/.env.example` 为本机的 `backend/.env`，填写服务商提供的 `XINGLV_MODEL_BASE_URL`、`XINGLV_MODEL_NAME` 和 `XINGLV_MODEL_API_KEY`。Base URL 需包含服务商要求的版本路径，保留到 API 根路径即可。启动脚本仅把文件中的配置传给 Python，父进程已有的环境变量优先。`backend/.env` 由 Git 忽略。从终端直接启动 Uvicorn 时，先在该终端设置等价的环境变量。
 
 在工作台导入简历后，可从文件菜单引用整份，也可以在预览中引用模块。新文件处理成功后会替换输入区的文件卡并清除旧简历引用，手写消息会保留。发送后，消息正文上方会保留对应的文件卡和已发送的 TAG，刷新后仍可查看。手动编辑的正式版本与当前检索索引写入 SQLite。
+
+## PDF 语义切片改造状态与日常同步（重要）
+
+### 当前真实实现状态（以代码为准）
+
+本分支正在进行 PDF「页面解析 → 语义识别 → 业务单元 → 内部定位 → 引用与局部编辑」改造。请区分以下两种结构：
+
+- `sections`：页面级视觉切片，保留单页的 `page`、`anchors`、`regions/bbox`，供 PDF 预览、高亮和现有局部改写接口使用。
+- `chunks`：后端由页面切片聚合出的父级业务单元，包含 `chunk_id`、`title`、`content`、`source_pages` 和页面级 `segments`。
+
+当前 `GET /api/rewrite/{session}/sources/{source}` 同时返回 `sections` 与 `chunks`。**目前前端 PDF 预览和选择仍主要消费 `sections`，局部改写接口也仍以 `section_id` 为目标；这表示父级 Chunk 数据已经开始提供，但前端的整体 Chunk 选择、Chunk/Segment 双层引用和跨页业务单元编辑尚未全部接通。不要把当前阶段描述为完整语义切片重构已经完成。**
+
+当前跨页关联依赖页面块的阅读顺序、章节状态和标题规则；无法仅凭这套规则保证所有复杂模板都正确。双栏、扫描 OCR、同一公司多岗位、跨页项目等仍需使用 benchmark 样本做真实验收。低置信场景应标记待确认，不应强行合并。
+
+### 数据库与原始简历安全规则
+
+- **不要为了让新切片逻辑生效而删除 SQLite 数据库。**
+- 本轮父级 Chunk 聚合是从已有页面切片计算返回的派生数据，没有新增数据库表，也没有新增 SQL 迁移文件；旧简历和历史版本不需要清空。
+- FastAPI 启动时会自动按 `backend/app.py` 中的迁移流程应用仓库已有的 `001.sql` 至 `007.sql`。只有未来确实新增数据库结构时，才增加新的顺序迁移并在启动流程注册。
+- Pull 后必须重启 FastAPI，运行中的 Python 进程不会自动加载新代码。仓库根目录的 `npm run dev` 会同时启动前端和 FastAPI；先用 Ctrl+C 停止旧进程，再重新运行。
+- PDF 原件不得被解析、切片或编辑操作覆盖。编辑后的简历版本应独立保存。
+
+### 每次开始开发 / Pull 后的标准检查
+
+Windows PowerShell 从仓库根目录执行（不要复制提示符 `PS F:\\bosshelp\\xinlv>`）：
+
+```powershell
+cd F:\\bosshelp\\xinlv
+git branch --show-current
+git status --short
+git pull origin workspace-integration
+git log -1 --oneline
+.\\.venv\\Scripts\\python.exe -m py_compile backend\\rewrite.py
+.\\.venv\\Scripts\\python.exe -m py_compile backend\\rewrite_sections.py
+```
+
+预期分支为 `workspace-integration`。如果 `git status --short` 显示本地修改，先不要盲目 Pull、Reset 或覆盖；先检查并保存本地修改。编译命令无输出表示语法编译通过。
+
+启动前端和后端：
+
+```powershell
+npm run dev
+```
+
+启动成功后访问 `http://127.0.0.1:5173`。退出时按 Ctrl+C。**不要每次启动前删除 `xinglv.sqlite3`，也不要重新创建 `.venv`。**
+
+### 如何确认代码是否真的提交 / Pull
+
+- GitHub 分支页面：<https://github.com/zdbss1990/xinlv/tree/workspace-integration>
+- 本地最新提交：`git log -1 --oneline`
+- 本地是否有未提交修改：`git status --short`
+- 本地与远端是否同步：`git fetch origin` 后执行 `git status -sb`。若显示 `behind`，需要 Pull；若显示 `ahead`，本地有尚未推送的提交；若显示 ` M` 或 `??`，存在未提交修改。
+
+每次代码交付必须在本节或对应变更记录中明确写出：Commit SHA、修改文件、是否已推送、实际执行过的测试、尚未验证的项目。**“方案已写”“代码已修改”“已提交”“已推送”“测试通过”是不同状态，不得混写。**

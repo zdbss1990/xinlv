@@ -220,7 +220,8 @@ def document(session: str, source: str):
     from app import db
     with db() as conn:
         _, linked, sections, _ = load_document(conn, session, source)
-        return {"source_id": source, "version": linked["active_version"] if linked else 0,\n                "sections": sections, "chunks": build_business_chunks(sections)}
+        return {"source_id": source, "version": linked["active_version"] if linked else 0,
+                "sections": sections, "chunks": build_business_chunks(sections)}
 
 
 @router.post("/{session}/runs", status_code=202)
