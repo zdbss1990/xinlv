@@ -38,6 +38,50 @@ npm run dev
 
 打开 `http://127.0.0.1:5173` → 工作台输入框「导入简历」 → 上传 PDF → 查看处理状态 → 在右侧抽屉查看原版页面 → 刷新。上传文件卡显示字节上传进度。点击 PDF 上的可识别段落，可在弹框中引用到输入框；引用标签可以移除，也可以从文件菜单引用整份。PDF 在抽屉内按可用宽度连续显示。改写和版本状态可在主对话的建议卡查看。新工作台从空白对话开始。Chrome 扩展按 [安装步骤](Xinglv-Chrome-Extension/INSTALL.md) 选择独立目录。
 
+## 强制质量门禁（每次提交前必须执行）
+
+前端统一检查命令：
+
+```powershell
+npm --prefix xinglv-frontend ci
+npm --prefix xinglv-frontend run check
+```
+
+`check` 会依次执行生产构建（其中包含 TypeScript `tsc --noEmit`）和前端自动化测试。任何一步失败，都必须先修复，不能把失败状态标记为完成。
+
+仓库已配置 `.github/workflows/quality-gates.yml`。每次 Push、Pull Request 或手动触发时，GitHub Actions 会并行执行：
+
+- 前端：Node.js 22、`npm ci`、`npm run check`。
+- 后端：Python 3.12、安装 `backend/requirements.txt`、`compileall`、`unittest discover`。
+
+### 分支保护（仓库管理员一次性设置）
+
+在 GitHub 仓库 Settings → Branches → Add branch protection rule，为 `workspace-integration` 设置：
+
+1. Require a pull request before merging。
+2. Require status checks to pass before merging。
+3. 选择 `Frontend typecheck, build and tests` 和 `Backend compile and unit tests` 两项检查。
+4. 不允许管理员绕过检查（如仓库策略允许）。
+
+启用后，日常开发先推送功能分支，再发起到 `workspace-integration` 的 Pull Request；检查全部通过后才能合并。若仍直接向该分支 Push，GitHub Actions 只能报告失败，不能阻止已经发生的 Push。
+
+### 本地提交约定
+
+每次准备提交前，从仓库根目录执行：
+
+```powershell
+npm --prefix xinglv-frontend run check
+```
+
+后端有改动时还必须执行：
+
+```powershell
+.\\.venv\\Scripts\\python.exe -m compileall -q backend
+.\\.venv\\Scripts\\python.exe -m unittest discover -s backend\\tests -v
+```
+
+**交付汇报必须分开写明：代码修改、静态检查、自动化测试、GitHub Actions、真实浏览器验收。未执行的检查必须标记为“未验证”，不得写成通过。**
+
 ## 复测命令
 
 ```bash
