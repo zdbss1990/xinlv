@@ -163,6 +163,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         setRewriteDocument(undefined)
         setRevision(value => value + 1)
       }
+      // Leave the PDF in its normal reading state after any suggestion decision.
+      setPrompt(undefined)
+      selectReference(undefined)
       closeComparison()
       await refresh()
     } catch (cause) { setError(String(cause)) }
@@ -272,7 +275,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>}
     {previewContainer && createPortal(selected ? <div className="resume-preview">
       <h3 className="break-all">{selected.name}</h3>
-      {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+      {selected.has_pdf ? <PdfPage key={`${selected.id}:${revision}`} id={selected.id}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
         originalSections={rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
         chunks={rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
