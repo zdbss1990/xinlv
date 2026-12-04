@@ -107,7 +107,7 @@ function RewritePrompt({ message, command }: {
   }
   if (!message.jd_requested) return <MessageRow role="assistant">
     <span role="status">正在生成改写建议…</span>
-    <Button tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消改写</Button>
+    <Button className="rewrite-cancel-button" tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消改写</Button>
     {error && <p role="alert">{error}</p>}
   </MessageRow>
 
