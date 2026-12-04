@@ -222,3 +222,27 @@ class RewriteTest(unittest.TestCase):
             self.assertNotIn("精简表述", model.call_args.args[1])
             self.assertEqual(model.call_args.args[2], "React engineer")
             model.assert_called_once()
+
+    def test_education_resume_document_endpoint_does_not_500(self):
+        with TestClient(app.app) as client:
+            with fitz.open() as pdf:
+                page = pdf.new_page()
+                page.insert_text((40, 50), "教育经历")
+                page.insert_text((40, 80), "北京理工大学 本科 计算机科学与技术 2018-2022")
+                page.insert_text((40, 110), "上海交通大学 硕士 软件工程 2022-2025")
+                original = pdf.tobytes()
+            uploaded = client.post(
+                "/api/uploads?session_id=education-regression",
+                files={"file": ("education.pdf", original)},
+                headers=key(),
+            )
+            self.assertEqual(uploaded.status_code, 200, uploaded.text)
+            source_id = uploaded.json()["id"]
+            response = client.get(f"/api/rewrite/education-regression/sources/{source_id}")
+            self.assertEqual(response.status_code, 200, response.text)
+            chunks = response.json()["chunks"]
+            education = [chunk for chunk in chunks if chunk["section"] == "学历经历"]
+            self.assertEqual(len(education), 2)
+            self.assertIn("北京理工大学", education[0]["content"])
+            self.assertIn("上海交通大学", education[1]["content"])
+
