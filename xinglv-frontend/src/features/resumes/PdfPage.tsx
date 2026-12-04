@@ -98,7 +98,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
           Math.max(...regions.map(region => region.bbox[3])) + 5,
         ]
         const toolbarSection = page === chunk.source_pages[0]
-          ? sections.find(section => section.page === page && chunk.segments.some(segment =>
+          ? sections.find(section => section.regions.some(region => region.page === page) && chunk.segments.some(segment =>
             segment.logical_id === section.logical_id || segment.segment_id === (section.slice_id ?? section.id)))
           : undefined
         return <div key={`chunk:${chunk.chunk_id}:page:${page}`}
@@ -111,7 +111,9 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
             }}>编辑</button>
             <button type="button" onClick={() => select(toolbarSection, '', true, [])}>引用</button>
             <button type="button" onClick={() => select(toolbarSection, '请改写这段内容，突出技术价值和业务成果。', true, [])}>改写</button>
-            <span aria-hidden="true">···</span>
+            <button type="button" aria-label="复制原文" title="复制原文" onClick={() => {
+              if (navigator.clipboard) void navigator.clipboard.writeText(toolbarSection.text)
+            }}>···</button>
           </div>}
         </div>
       })}
@@ -151,6 +153,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
         const chunk = chunks.find(item => item.segments.some(segment => segment.logical_id === section.logical_id
           || segment.segment_id === (section.slice_id ?? section.id)))
         const segmentId = section.slice_id ?? section.id
+        const isSelectedChunk = Boolean(chunk && selectedChunkId === chunk.chunk_id)
         return <Popover key={hitboxId} trigger="click" open={openSection === hitboxId}
           onOpenChange={open => {
             if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
@@ -182,8 +185,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
             <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
               onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
-          const isSelectedChunk = Boolean(chunk && selectedChunkId === chunk.chunk_id)
-          return <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
+          <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
             aria-pressed={active === section.id || isSelectedChunk}
             data-selected={isSelectedChunk}
             data-hovered={!isSelectedChunk && hoveredSegmentId === segmentId}
