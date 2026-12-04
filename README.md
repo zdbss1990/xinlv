@@ -135,6 +135,12 @@ npm run dev
 - AI 回复按段落、标题、编号列表、项目列表和引用块分组显示。已识别的「优化建议 / 改写示例 / 原文引用」等标题会以独立内容区呈现。**当前仍是对模型文本的轻量结构化展示，不代表后端已经改为严格 JSON 输出协议。**
 - 对比面板显示建议状态，并保留「确认替换 / 继续调整 / 撤回建议」等原有状态约束；待核对内容不能直接应用。
 
+### 代码交付记录
+
+- UI 实现代码已推送至 `workspace-integration`，本轮最后一个功能代码提交：`7cb2187fa69a4c08d736e547468a195fd8be5e9e`。
+- 修改文件：`xinglv-frontend/src/features/resumes/PdfPage.tsx`、`xinglv-frontend/src/features/chat/Chat.tsx`、`xinglv-frontend/src/features/resumes/UploadPreview.tsx`、`xinglv-frontend/src/styles/index.css`。
+- 设计与复测说明写入本 README。远端仓库当前没有配置 GitHub Actions 工作流；本轮尚未执行本地 TypeScript 构建和浏览器交互测试，因此不能标记为测试通过。
+
 ### 本轮复测状态
 
 代码已提交后，仍需在本机执行以下检查，并在真实 PDF 上验证跨页 Chunk、浮动工具栏定位、Hover/Selected 互斥和应用/撤销闭环：
