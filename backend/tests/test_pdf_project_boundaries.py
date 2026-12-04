@@ -96,3 +96,40 @@ class PdfProjectBoundariesTest(unittest.TestCase):
             all(region["page"] == segment["page"] for region in segment["regions"])
             for segment in first["segments"]
         ))
+
+    def test_same_employer_multiple_roles_are_one_company_chunk(self):
+        from rewrite_sections import build_business_chunks
+        slices = [
+            {
+                "id": "section:page:1:line:2", "logical_id": "section:page:1:line:2",
+                "slice_id": "role:one:page:1", "kind": "工作经历",
+                "title": "澄海数智科技｜研发经理 2018.03—2020.06",
+                "page": 1, "text": "负责三个研发小组", "anchors": ["page:1:line:3"],
+                "regions": [{"page": 1, "bbox": [10, 30, 200, 42]}], "confirmed": True
+            },
+            {
+                "id": "section:page:2:line:2", "logical_id": "section:page:2:line:2",
+                "slice_id": "role:two:page:2", "kind": "工作经历",
+                "title": "澄海数智科技｜高级研发经理 2020.07—2022.12",
+                "page": 2, "text": "负责四个研发小组", "anchors": ["page:2:line:3"],
+                "regions": [{"page": 2, "bbox": [10, 30, 200, 42]}], "confirmed": True
+            },
+            {
+                "id": "section:page:2:line:4", "logical_id": "section:page:2:line:4",
+                "slice_id": "role:three:page:2", "kind": "工作经历",
+                "title": "另一家企业｜技术总监 2023.01—至今",
+                "page": 2, "text": "负责平台研发", "anchors": ["page:2:line:5"],
+                "regions": [{"page": 2, "bbox": [10, 80, 200, 92]}], "confirmed": True
+            }
+        ]
+        chunks = build_business_chunks(slices)
+        self.assertEqual(len(chunks), 2)
+        employer = next(item for item in chunks if item["title"] == "澄海数智科技")
+        self.assertEqual(employer["source_pages"], [1, 2])
+        self.assertEqual(len(employer["segments"]), 2)
+        self.assertIn("负责三个研发小组", employer["content"])
+        self.assertIn("负责四个研发小组", employer["content"])
+        self.assertTrue(all(
+            all(region["page"] == segment["page"] for region in segment["regions"])
+            for segment in employer["segments"]
+        ))

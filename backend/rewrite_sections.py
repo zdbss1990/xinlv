@@ -104,28 +104,58 @@ def group_blocks(blocks):
 
 
 
-def build_business_chunks(slices):
-    """Aggregate page-local visual slices into complete semantic business chunks.
+def _employment_company(title):
+    """Extract an employer only when the heading has an explicit company/role separator.
 
-    A chunk is the parent business unit (e.g. one employer or one project).
-    Its segments remain page-local so PDF highlighting never spans pages.
+    Conservative parsing avoids merging unrelated employers based on fuzzy word overlap.
+    Supported separators are common in Chinese and bilingual resumes.
+    """
+    value = re.sub(r"（第 \\d+ 页）$", "", (title or "")).strip()
+    match = re.match(r"^(.{2,80}?)[\\s]*(?:[｜|丨]|\\s+[—–-]\\s+|\\s+·\\s+)", value)
+    if not match:
+        return None
+    company = match.group(1).strip(" ：:，,")
+    return company if len(company) >= 2 else None
+
+
+def build_business_chunks(slices):
+    """Build parent business chunks with page-local child segments.
+
+    Project slices are grouped by their logical section identity. Employment role
+    entries with an explicit employer/role separator are additionally grouped by
+    the exact employer name, so multiple positions at one company remain one
+    company-level chunk. No fuzzy company matching is attempted.
     """
     grouped = {}
     order = []
+    employer_keys = {}
+
     for section in slices:
-        chunk_id = section.get("logical_id") or section["id"]
-        if chunk_id not in grouped:
-            grouped[chunk_id] = {
-                "chunk_id": chunk_id,
-                "section": section.get("kind", ""),
-                "title": re.sub(r"（第 \d+ 页）$", "", section.get("title", "")),
+        logical_id = section.get("logical_id") or section["id"]
+        section_kind = section.get("kind", "")
+        company = _employment_company(section.get("title", "")) if section_kind in EMPLOYMENT_CHAPTERS else None
+        if company:
+            key = f"employer:{company.casefold()}"
+            employer_keys[logical_id] = key
+        else:
+            key = logical_id
+
+        if key not in grouped:
+            grouped[key] = {
+                "chunk_id": key,
+                "section": section_kind,
+                "title": company or re.sub(r"（第 \\d+ 页）$", "", section.get("title", "")),
                 "content_parts": [],
                 "source_pages": [],
                 "segments": [],
                 "confirmed": True,
+                "logical_ids": [],
             }
-            order.append(chunk_id)
-        chunk = grouped[chunk_id]
+            order.append(key)
+
+        chunk = grouped[key]
+        if logical_id not in chunk["logical_ids"]:
+            chunk["logical_ids"].append(logical_id)
         text = section.get("text", "").strip()
         if text:
             chunk["content_parts"].append(text)
@@ -134,6 +164,7 @@ def build_business_chunks(slices):
             chunk["source_pages"].append(page)
         chunk["segments"].append({
             "segment_id": section.get("slice_id") or section["id"],
+            "logical_id": logical_id,
             "type": "page_slice",
             "page": page,
             "text": text,
@@ -141,11 +172,13 @@ def build_business_chunks(slices):
             "regions": list(section.get("regions", [])),
         })
         chunk["confirmed"] = chunk["confirmed"] and bool(section.get("confirmed"))
+
     result = []
-    for chunk_id in order:
-        chunk = grouped[chunk_id]
+    for key in order:
+        chunk = grouped[key]
         chunk["source_pages"].sort()
-        chunk["content"] = "\n".join(chunk.pop("content_parts"))
+        chunk["content"] = "\\n".join(chunk.pop("content_parts"))
+        chunk.pop("logical_ids")
         result.append(chunk)
     return result
 
