@@ -107,8 +107,8 @@
     padding: 3px 7px; border-radius: 4px; color: #3158c9; font-size: 11px;
   }
   .pdf-chunk-toolbar button:hover { background: #edf2ff; }
-  .assistant-reply-error { padding: 12px 14px; border: 1px solid #f0c9c5; border-radius: 10px; background: #fff8f7; color: #873b34; }
-  .assistant-reply-error-title { display: block; margin-bottom: 4px; color: #a33d34; font-size: 12px; font-weight: 650; }
+  .assistant-reply.assistant-reply-error { font-size: 12px; line-height: 1.6; gap: 4px; padding: 12px 14px; border: 1px solid #f0c9c5; border-radius: 10px; background: #fff8f7; color: #873b34; }
+  .assistant-reply-error-title { display: block; color: #a33d34; font-size: 13px; font-weight: 650; }
   .assistant-reply { display: grid; gap: 10px; color: var(--color-ink); line-height: 1.75; min-width: 0; }
   .assistant-resume-heading { display: grid; gap: 5px; padding: 12px 14px 10px; border: 1px solid #dce5fb; border-radius: 11px 11px 0 0; background: #f7f9ff; }
   .assistant-resume-heading h3 { margin: 0; color: #202b45; font-size: 15px; line-height: 1.45; font-weight: 700; overflow-wrap: anywhere; }

@@ -8,6 +8,29 @@ import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from './rewr
 
 GlobalWorkerOptions.workerSrc = worker
 
+const cMaps = import.meta.glob<string>('/node_modules/pdfjs-dist/cmaps/*.bcmap', { eager: true, query: '?url', import: 'default' })
+const standardFonts = import.meta.glob<string>('/node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}', { eager: true, query: '?url', import: 'default' })
+
+async function loadPdfAsset(url: string | undefined) {
+  if (!url) throw new Error('PDF font asset is unavailable.')
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('PDF font asset could not be loaded.')
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+class PdfCMapReader {
+  async fetch({ name }: { name: string }) {
+    const cMapData = await loadPdfAsset(cMaps['/node_modules/pdfjs-dist/cmaps/' + name + '.bcmap'])
+    return { cMapData, isCompressed: true }
+  }
+}
+
+class PdfStandardFontReader {
+  fetch({ filename }: { filename: string }) {
+    return loadPdfAsset(standardFonts['/node_modules/pdfjs-dist/standard_fonts/' + filename])
+  }
+}
+
 export type ResumeBlock = { anchor: string; text: string; page?: number; bbox?: [number, number, number, number] }
 
 function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, height: number, rotation: number): CSSProperties {
@@ -233,7 +256,12 @@ export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: 
   useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id, props.revision])
   useEffect(() => {
     let mounted = true
-    const task = getDocument(`/api/uploads/${id}/pdf`)
+    const task = getDocument({
+      url: '/api/uploads/' + id + '/pdf',
+      CMapReaderFactory: PdfCMapReader,
+      StandardFontDataFactory: PdfStandardFontReader,
+      useWorkerFetch: false,
+    })
     void task.promise.then(document => { if (mounted) setPdf(document) })
       .catch(() => { if (mounted) setError(true) })
     return () => { mounted = false; void task.destroy() }

@@ -215,15 +215,18 @@ def rewrite_candidate(original, instruction, jd, publish, is_active):
     try:
         asyncio.run(generate())
         candidate = Candidate.model_validate_json(stream.raw)
-        if (not stream.closed or candidate.text != stream.text or not same_structure(original, candidate.text)
-                or any(not quote.strip() or quote not in original for quote in candidate.evidence)):
-            raise ValueError("invalid structure or evidence")
+        if not stream.closed or candidate.text != stream.text:
+            return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。建议正文未完整输出，请重试。"
+        if not same_structure(original, candidate.text):
+            return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。建议改变了原文的行、标题或列表结构，请缩小选区后重试。"
+        if any(not quote.strip() or quote not in original for quote in candidate.evidence):
+            return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。建议引用的证据无法在原文中逐字定位，请重试。"
     except asyncio.CancelledError:
         return "CANCELLED", "已取消改写。"
     except ModelGatewayError as exc:
         return exc.code, exc.safe_message
     except (ValidationError, ValueError):
-        return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。"
+        return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。模型返回的格式不完整或不符合要求，请重试。"
     return "MODEL_REPLIED", candidate
 
 
