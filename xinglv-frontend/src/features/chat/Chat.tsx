@@ -18,10 +18,20 @@ function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: 
 const replyHeadings = new Set(['优化建议', '改写示例', '原文引用', '优化后（建议）', '优化后', '关键成果', '修改说明'])
 
 function AssistantReply({ text }: { text: string }) {
-  const blocks = text.trim().split(/\n{2,}/).filter(Boolean)
+  const rawBlocks = text.trim().split(/\n{2,}/).filter(Boolean)
+  const blocks: string[][] = []
+  for (let index = 0; index < rawBlocks.length; index += 1) {
+    const lines = rawBlocks[index].split('\n')
+    const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
+    if (replyHeadings.has(heading) && lines.length === 1 && rawBlocks[index + 1]) {
+      blocks.push([lines[0], ...rawBlocks[index + 1].split('\n')])
+      index += 1
+    } else {
+      blocks.push(lines)
+    }
+  }
   return <div className="assistant-reply">
-    {blocks.map((block, index) => {
-      const lines = block.split('\n')
+    {blocks.map((lines, index) => {
       const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
       const hasHeading = replyHeadings.has(heading)
       const body = (hasHeading ? lines.slice(1) : lines).join('\n').trim()
