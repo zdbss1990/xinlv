@@ -1,0 +1,79 @@
+name: Live DeepSeek Acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xinglv-live-model-acceptance
+  cancel-in-progress: false
+
+jobs:
+  live-model:
+    name: Real DeepSeek rewrite, evidence and apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
+      XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
+      XINGLV_MODEL_NAME: ${{ secrets.XINGLV_MODEL_NAME || vars.XINGLV_MODEL_NAME || 'deepseek-chat' }}
+      XINGLV_MODEL_TIMEOUT_SECONDS: "45"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Verify secret presence without revealing values
+        shell: bash
+        run: |
+          if [[ -z "${XINGLV_MODEL_API_KEY}" ]]; then
+            echo "LIVE_MODEL_ACCEPTANCE=BLOCKED" >> "$GITHUB_STEP_SUMMARY"
+            echo "Missing GitHub Actions secret: XINGLV_MODEL_API_KEY" >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+          if [[ -z "${XINGLV_MODEL_NAME}" ]]; then
+            echo "LIVE_MODEL_ACCEPTANCE=BLOCKED" >> "$GITHUB_STEP_SUMMARY"
+            echo "Model name is not configured." >> "$GITHUB_STEP_SUMMARY"
+            exit 2
+          fi
+          echo "API key present: yes (value hidden)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Provider: DeepSeek-compatible endpoint" >> "$GITHUB_STEP_SUMMARY"
+          echo "Model: ${XINGLV_MODEL_NAME}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Base URL host: ${XINGLV_MODEL_BASE_URL%%/*}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run live model end-to-end acceptance
+        id: acceptance
+        run: python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
+
+      - name: Publish safe test summary
+        if: always()
+        shell: bash
+        run: |
+          echo "## Live DeepSeek acceptance" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f live-model-acceptance.log ]]; then
+            grep -E '^(test_|LIVE_MODEL_ACCEPTANCE=|Ran [0-9]+ tests?|OK$|FAILED)' live-model-acceptance.log >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+          echo "Credentials and raw resume/model content are not included in this summary." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-model-acceptance-log
+          path: backend/live-model-acceptance.log
+          if-no-files-found: ignore
+          retention-days: 7
