@@ -83,8 +83,8 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       setConfirmed(true)
     }
   }, [initialPrompt, page, sections])
-  return <section className="mb-3" aria-label={`第 ${page} 页`}>
-    <small>第 {page} 页</small>
+  return <section className="pdf-page-section mb-3" aria-label={`第 ${page} 页`}>
+    <div className="pdf-page-marker"><span>第 {page} 页</span></div>
     {error && <p role="alert">本页无法渲染。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
@@ -97,8 +97,23 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
           Math.max(...regions.map(region => region.bbox[2])) + 6,
           Math.max(...regions.map(region => region.bbox[3])) + 5,
         ]
-        return <div key={`chunk:${chunk.chunk_id}:page:${page}`} aria-hidden="true"
-          className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)} />
+        const toolbarSection = page === chunk.source_pages[0]
+          ? sections.find(section => section.page === page && chunk.segments.some(segment =>
+            segment.logical_id === section.logical_id || segment.segment_id === (section.slice_id ?? section.id)))
+          : undefined
+        return <div key={`chunk:${chunk.chunk_id}:page:${page}`}
+          className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)}>
+          {toolbarSection && <div className="pdf-chunk-toolbar" role="toolbar" aria-label={`操作：${chunk.title}`}
+            onClick={event => event.stopPropagation()}>
+            <button type="button" onClick={() => {
+              const id = `${toolbarSection.id}:page:${page}`
+              setInstruction(''); setShortcutIds([]); setConfirmed(toolbarSection.confirmed); setOpenSection(id)
+            }}>编辑</button>
+            <button type="button" onClick={() => select(toolbarSection, '', true, [])}>引用</button>
+            <button type="button" onClick={() => select(toolbarSection, '请改写这段内容，突出技术价值和业务成果。', true, [])}>改写</button>
+            <span aria-hidden="true">···</span>
+          </div>}
+        </div>
       })}
 
       {frame && sections.flatMap(section => {
@@ -167,10 +182,13 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
             <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
               onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
-          <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
-            aria-pressed={active === section.id || Boolean(chunk && selectedChunkId === chunk.chunk_id)}
-            data-hovered={hoveredSegmentId === segmentId}
-            onMouseEnter={() => onHover(segmentId)} onMouseLeave={() => onHover(undefined)}
+          const isSelectedChunk = Boolean(chunk && selectedChunkId === chunk.chunk_id)
+          return <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
+            aria-pressed={active === section.id || isSelectedChunk}
+            data-selected={isSelectedChunk}
+            data-hovered={!isSelectedChunk && hoveredSegmentId === segmentId}
+            onMouseEnter={() => { if (!isSelectedChunk) onHover(segmentId) }}
+            onMouseLeave={() => onHover(undefined)}
             onClick={() => { if (chunk) onSelectChunk(chunk.chunk_id) }}
             className="pdf-block-hitbox" style={position} />
         </Popover>
