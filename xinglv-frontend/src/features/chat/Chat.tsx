@@ -30,7 +30,9 @@ function AssistantReply({ text }: { text: string }) {
       blocks.push(lines)
     }
   }
-  return <div className="assistant-reply">
+  const validationFailure = text.trim().includes('模型返回的结构或原文引用无法验证')
+  return <div className={`assistant-reply${validationFailure ? ' assistant-reply-error' : ''}`} role={validationFailure ? 'alert' : undefined}>
+    {validationFailure && <strong className="assistant-reply-error-title">本次回复未通过服务端校验</strong>}
     {blocks.map((lines, index) => {
       const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
       const hasHeading = replyHeadings.has(heading)
