@@ -8,7 +8,16 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-configured = os.environ.get("XINGLV_DB", "xinglv.sqlite3")
+configured = os.environ.get("XINGLV_DB")
+if not configured:
+    env_file = ROOT / "backend" / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("XINGLV_DB="):
+                configured = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+configured = configured or "xinglv.sqlite3"
 db_path = Path(configured)
 if not db_path.is_absolute():
     db_path = ROOT / db_path
