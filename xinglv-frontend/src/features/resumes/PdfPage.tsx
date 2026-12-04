@@ -31,8 +31,8 @@ export type ResumeChunk = {
     regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[] }[]
 }
 
-function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, initialPrompt, select }: {
-  pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
+function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, initialPrompt, select }: {
+  pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; originalSections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
   hoveredSegmentId?: string; selectedChunkId?: string
   onHover: (id?: string) => void; onSelectChunk: (chunkId: string) => void
   initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
@@ -101,6 +101,24 @@ function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selected
           className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)} />
       })}
 
+      {frame && sections.flatMap(section => {
+        const original = originalSections.find(item => item.id === section.id)
+        if (!original || original.text === section.text) return []
+        const regions = section.regions.filter(region => region.page === page)
+        if (!regions.length) return []
+        const bounds: [number, number, number, number] = [
+          Math.min(...regions.map(region => region.bbox[0])),
+          Math.min(...regions.map(region => region.bbox[1])),
+          Math.max(...regions.map(region => region.bbox[2])),
+          Math.max(...regions.map(region => region.bbox[3])),
+        ]
+        return <div key={`replacement:${section.id}:${page}`}
+          className="pdf-section-replacement"
+          style={blockPosition(bounds, frame.width, frame.height, frame.rotation)}
+          role="region" aria-label={`已替换：${section.title}`} title={section.text}>
+          {section.text}
+        </div>
+      })}
       {frame && sections.flatMap(section => {
         // One interactive target per page-local Segment, not one target per PDF text line.
         const pageRegions = section.regions.filter(region => region.page === page)

@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from rewrite_sections import build_business_chunks, digest, load_document, selected_section
+from rewrite_sections import build_business_chunks, digest, group_blocks, load_document, selected_section
 from resumes import write_version
 
 router = APIRouter(prefix="/api/rewrite")
@@ -219,9 +219,11 @@ def execute(run):
 def document(session: str, source: str):
     from app import db
     with db() as conn:
-        _, linked, sections, _ = load_document(conn, session, source)
+        _, linked, sections, blocks = load_document(conn, session, source)
+        original_sections = group_blocks(blocks)
         return {"source_id": source, "version": linked["active_version"] if linked else 0,
-                "sections": sections, "chunks": build_business_chunks(sections)}
+                "sections": sections, "original_sections": original_sections,
+                "chunks": build_business_chunks(sections)}
 
 
 @router.post("/{session}/runs", status_code=202)

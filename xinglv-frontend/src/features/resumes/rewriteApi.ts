@@ -1,7 +1,7 @@
 import type { ShortcutId } from './rewriteShortcuts'
 import type { ResumeChunk, ResumeSection } from './PdfPage'
 
-export type RewriteDocument = { source_id: string; version: number; sections: ResumeSection[]; chunks: ResumeChunk[] }
+export type RewriteDocument = { source_id: string; version: number; sections: ResumeSection[]; original_sections: ResumeSection[]; chunks: ResumeChunk[] }
 export type RewriteSuggestion = {
   id: string; source_id: string; section_id: string; before_text: string; proposed: string
   instruction: string; shortcut_ids: ShortcutId[]; base_version: number; version: number; state: string

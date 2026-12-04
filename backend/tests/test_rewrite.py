@@ -56,7 +56,7 @@ class RewriteTest(unittest.TestCase):
 
     @staticmethod
     def candidate():
-        return "MODEL_REPLIED", Candidate(text="React 40%", evidence=["React 40%"], concerns=[])
+        return "MODEL_REPLIED", Candidate(text="React specialist with 40% faster delivery", evidence=["React 40%"], concerns=[])
 
     def test_apply_undo_conflict_and_original(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
@@ -69,10 +69,17 @@ class RewriteTest(unittest.TestCase):
             command = key()
             applied = self.action(client, run, "apply", 0, command)
             self.assertEqual(applied.json()["version"], 1, applied.text)
+            updated_document = client.get(self.doc).json()
+            updated_section = next(item for item in updated_document["sections"] if item["id"] == self.request["section_id"])
+            original_section = next(item for item in updated_document["original_sections"] if item["id"] == self.request["section_id"])
+            self.assertEqual(updated_section["text"], "React specialist with 40% faster delivery")
+            self.assertEqual(original_section["text"], "React 40%")
             self.assertEqual(self.action(client, run, "apply", 0, command).json(), applied.json())
             self.assertEqual(self.action(client, older, "apply", 1).status_code, 409)
             self.assertEqual(self.action(client, run, "undo", 1).json()["version"], 2)
-            self.assertEqual(next(item for item in client.get(self.doc).json()["sections"] if item["id"] == self.request["section_id"])["text"], suggestion["before_text"])
+            undone_document = client.get(self.doc).json()
+            self.assertEqual(next(item for item in undone_document["sections"] if item["id"] == self.request["section_id"])["text"], suggestion["before_text"])
+            self.assertEqual(next(item for item in undone_document["original_sections"] if item["id"] == self.request["section_id"])["text"], suggestion["before_text"])
             self.assertEqual(client.get(f"/api/uploads/{self.source}/pdf").content, self.original)
             self.assertEqual(model.call_count, 2)
             with sqlite3.connect(app.DATABASE) as conn:

@@ -446,3 +446,22 @@
   .resume-comparison-actions { justify-content: stretch; }
   .resume-comparison-actions > button { flex: 1 1 auto; }
 }
+
+/* Display the active rewrite version over the immutable source PDF page. */
+@layer components {
+  .pdf-section-replacement {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    overflow: auto;
+    padding: 2px 3px;
+    border: 1px solid rgb(49 88 201 / 28%);
+    border-radius: 2px;
+    background: #fff;
+    color: #202938;
+    font-size: 10px;
+    line-height: 1.35;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
