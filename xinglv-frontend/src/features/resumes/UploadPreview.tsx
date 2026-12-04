@@ -288,7 +288,14 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {comparison?.source_id === selected.id && <section role="dialog" aria-modal="false" aria-label="对比改写建议"
         className="resume-comparison">
         <header className="resume-comparison-header">
-          <div><h3>对比改写建议</h3><p>核对原文与建议内容，确认后才会写入简历</p></div>
+          <div className="resume-comparison-title">
+            <h3>对比改写建议</h3>
+            <span className={`resume-comparison-state state-${comparison.state}`}>
+              {comparison.state === 'pending' ? '待确认' : comparison.state === 'needs_review' ? '待核对'
+                : comparison.state === 'applied' ? '已应用' : comparison.state === 'withdrawn' ? '已撤回' : comparison.state}
+            </span>
+            <p>核对原文与建议内容，确认后才会写入简历</p>
+          </div>
           <IconButton label="关闭对比" onClick={closeComparison}>×</IconButton>
         </header>
         <div className="resume-comparison-grid">
