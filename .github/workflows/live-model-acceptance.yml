@@ -7,6 +7,11 @@ on:
     paths:
       - '.github/workflows/live-model-acceptance.yml'
       - 'backend/tests/model_acceptance.py'
+      - 'backend/model_gateway.py'
+      - 'backend/chat.py'
+      - 'backend/rewrite.py'
+      - 'backend/tests/test_model_gateway.py'
+      - 'backend/tests/test_rewrite.py'
 
 permissions:
   contents: read

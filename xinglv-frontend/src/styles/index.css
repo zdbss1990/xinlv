@@ -168,8 +168,6 @@
   .progress { @apply mb-3; }
   .progress summary { @apply text-muted; font-size: 12px; }
   .progress-copy { @apply mt-2 border-l border-line pl-3 text-muted; white-space: pre-wrap; line-height: 21px; }
-  .rewrite-streaming { display: grid; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid #e3e9f4; border-radius: 12px; background: #fff; }
-  .rewrite-streaming-heading { display: flex; align-items: center; gap: 9px; color: var(--color-brand); font-size: 12px; font-weight: 650; }
   .caret { @apply ml-[2px] inline-block h-3 w-px bg-brand align-middle; animation: blink .9s steps(1) infinite; }
   .dots { @apply ml-2 inline-flex items-center gap-1; }
   .dots i { @apply h-1 w-1 rounded-full bg-brand; animation: pulse 1.2s infinite; }
