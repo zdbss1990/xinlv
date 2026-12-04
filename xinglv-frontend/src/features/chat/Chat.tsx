@@ -58,7 +58,7 @@ export function AssistantReply({ text }: { text: string }) {
     && !replyHeadings.has(title.replace(/[：:]$/,'')))
   const bodyLines=hasResumeHeader?lines.filter((_,index)=>index!==first&&index!==metadataIndex):lines
   const blocks=parseReplyBlocks(bodyLines)
-  return <div className={\`assistant-reply\${validationFailure?' assistant-reply-error':''}\`} role={validationFailure?'alert':undefined}>
+  return <div className={`assistant-reply${validationFailure?' assistant-reply-error':''}`} role={validationFailure?'alert':undefined}>
     {validationFailure&&<strong className="assistant-reply-error-title">本次回复未通过服务端校验</strong>}
     {hasResumeHeader&&<header className="assistant-resume-heading"><h3>{title}</h3><p>{metadata}</p></header>}
     {blocks.map((block,index)=><section className={block.heading?'assistant-reply-section':'assistant-reply-block'} key={index}>
