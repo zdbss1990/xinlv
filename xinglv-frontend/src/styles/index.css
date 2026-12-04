@@ -75,7 +75,9 @@
     transition: background-color 100ms ease, border-color 100ms ease;
   }
   /* Hover is segment-scoped: solid, subtle outline; selected chunk is drawn separately. */
-  .pdf-block-hitbox:hover::before, .pdf-block-hitbox:focus-visible::before, .pdf-block-hitbox[data-hovered=true]::before {
+  .pdf-block-hitbox:not([data-selected=true]):hover::before,
+  .pdf-block-hitbox:not([data-selected=true]):focus-visible::before,
+  .pdf-block-hitbox:not([data-selected=true])[data-hovered=true]::before {
     border: 1px solid rgb(51 88 201 / 55%);
     background: rgb(51 88 201 / 12%);
     box-shadow: 0 0 0 1px rgb(51 88 201 / 5%);
@@ -89,6 +91,43 @@
     background: rgb(51 88 201 / 8%);
     box-shadow: 0 0 0 1px rgb(51 88 201 / 5%);
   }
+  .pdf-page-marker {
+    display: flex; align-items: center; gap: 10px;
+    margin: 9px 0 7px; color: #718096; font-size: 11px;
+  }
+  .pdf-page-marker::before, .pdf-page-marker::after { content: ''; height: 1px; flex: 1; background: #e4e9f2; }
+  .pdf-chunk-toolbar {
+    position: absolute; top: 4px; right: 4px; z-index: 5;
+    display: flex; align-items: center; gap: 3px; padding: 3px;
+    border: 1px solid #dbe4f5; border-radius: 7px; background: white;
+    box-shadow: 0 3px 12px rgb(25 45 90 / 14%); pointer-events: auto;
+    white-space: nowrap;
+  }
+  .pdf-chunk-toolbar button, .pdf-chunk-toolbar span {
+    padding: 3px 7px; border-radius: 4px; color: #3158c9; font-size: 11px;
+  }
+  .pdf-chunk-toolbar button:hover { background: #edf2ff; }
+  .assistant-reply { display: grid; gap: 10px; color: var(--color-ink); line-height: 1.75; }
+  .assistant-reply-block p, .assistant-reply-section p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .assistant-reply-section {
+    padding: 10px 12px; border: 1px solid #e3e9f4; border-radius: 9px; background: #fbfcff;
+  }
+  .assistant-reply-section h4 { margin: 0 0 7px; color: #3158c9; font-size: 13px; font-weight: 650; }
+  .assistant-reply ol, .assistant-reply ul { margin: 0; padding-left: 22px; }
+  .assistant-reply li { margin: 4px 0; padding-left: 2px; }
+  .assistant-reply blockquote {
+    margin: 0; padding: 9px 12px; border-left: 3px solid #9bb2f2;
+    border-radius: 0 7px 7px 0; background: #f2f5fc; color: #5c6b82; white-space: pre-wrap;
+  }
+  .resume-comparison-title { display: grid; grid-template-columns: auto max-content; align-items: center; gap: 4px 10px; }
+  .resume-comparison-title p { grid-column: 1 / -1; }
+  .resume-comparison-state {
+    padding: 3px 8px; border-radius: 999px; background: #edf2ff; color: #3158c9;
+    font-size: 11px; font-weight: 600;
+  }
+  .resume-comparison-state.state-needs_review { background: #fff5df; color: #96620b; }
+  .resume-comparison-state.state-applied { background: #e8f6ed; color: #187345; }
+  .resume-comparison-state.state-withdrawn { background: #f1f3f6; color: #697586; }
   .resume-preview { @apply my-3 rounded-md border border-line p-3; }
   .resume-preview-state { @apply mx-auto my-4 flex max-w-xs flex-col items-center gap-3 rounded-md border border-line p-4 text-center text-sm text-muted; }
   .resume-preview h3, .resume-preview h4 { @apply mb-1 font-semibold; }
