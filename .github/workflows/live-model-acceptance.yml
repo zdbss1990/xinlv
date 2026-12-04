@@ -2,6 +2,11 @@ name: Live DeepSeek Acceptance
 
 on:
   workflow_dispatch:
+  push:
+    branches: [workspace-integration]
+    paths:
+      - '.github/workflows/live-model-acceptance.yml'
+      - 'backend/tests/model_acceptance.py'
 
 permissions:
   contents: read
@@ -53,11 +58,13 @@ jobs:
           echo "API key present: yes (value hidden)" >> "$GITHUB_STEP_SUMMARY"
           echo "Provider: DeepSeek-compatible endpoint" >> "$GITHUB_STEP_SUMMARY"
           echo "Model: ${XINGLV_MODEL_NAME}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Base URL host: ${XINGLV_MODEL_BASE_URL%%/*}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Base URL: configured (value not logged)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run live model end-to-end acceptance
         id: acceptance
-        run: |\n          set -o pipefail\n          python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
+        run: |
+          set -o pipefail
+          python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
 
       - name: Publish safe test summary
         if: always()
