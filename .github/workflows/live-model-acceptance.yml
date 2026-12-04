@@ -57,7 +57,7 @@ jobs:
 
       - name: Run live model end-to-end acceptance
         id: acceptance
-        run: python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
+        run: |\n          set -o pipefail\n          python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
 
       - name: Publish safe test summary
         if: always()
