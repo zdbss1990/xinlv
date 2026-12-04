@@ -15,46 +15,61 @@ function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: 
   </article>
 }
 
-const replyHeadings = new Set(['优化建议', '改写示例', '原文引用', '优化后（建议）', '优化后', '关键成果', '修改说明'])
-
-function AssistantReply({ text }: { text: string }) {
-  const rawBlocks = text.trim().split(/\n{2,}/).filter(Boolean)
-  const blocks: string[][] = []
-  for (let index = 0; index < rawBlocks.length; index += 1) {
-    const lines = rawBlocks[index].split('\n')
-    const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
-    if (replyHeadings.has(heading) && lines.length === 1 && rawBlocks[index + 1]) {
-      blocks.push([lines[0], ...rawBlocks[index + 1].split('\n')])
-      index += 1
-    } else {
-      blocks.push(lines)
-    }
+const replyHeadings = new Set([
+  '优化建议', '改写示例', '原文引用', '优化后（建议）', '优化后', '关键成果', '修改说明',
+  '工作内容', '工作职责', '工作业绩', '项目描述', '项目职责', '项目成果', '技术栈',
+  '教育背景', '个人优势', '主要职责', '主要成果',
+])
+type ReplyBlock = { heading?: string; body: string; list?: 'ordered' | 'unordered'; items?: string[]; quote?: boolean }
+function cleanReplyLine(line: string) {
+  return line.trim().replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').trim()
+}
+function parseReplyBlocks(lines: string[]): ReplyBlock[] {
+  const groups: string[][] = []; let current: string[] = []
+  for (const line of lines) {
+    if (!line.trim()) { if (current.length) groups.push(current); current = [] }
+    else current.push(line.trim())
   }
-  const validationFailure = text.trim().includes('模型返回的结构或原文引用无法验证')
-  return <div className={`assistant-reply${validationFailure ? ' assistant-reply-error' : ''}`} role={validationFailure ? 'alert' : undefined}>
-    {validationFailure && <strong className="assistant-reply-error-title">本次回复未通过服务端校验</strong>}
-    {blocks.map((lines, index) => {
-      const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
-      const hasHeading = replyHeadings.has(heading)
-      const body = (hasHeading ? lines.slice(1) : lines).join('\n').trim()
-      const items = body.split('\n').map(line => line.trim()).filter(Boolean)
-      const ordered = items.length > 0 && items.every(line => /^\d+[.、)]\s+/.test(line))
-      const unordered = items.length > 0 && items.every(line => /^[-*•]\s+/.test(line))
-      const quote = body.split('\n').every(line => /^>\s?/.test(line))
-      return <section className={hasHeading ? 'assistant-reply-section' : 'assistant-reply-block'} key={index}>
-        {hasHeading && <h4>{heading}</h4>}
-        {body && (ordered
-          ? <ol>{items.map((line, item) => <li key={item}>{line.replace(/^\d+[.、)]\s+/, '')}</li>)}</ol>
-          : unordered
-            ? <ul>{items.map((line, item) => <li key={item}>{line.replace(/^[-*•]\s+/, '')}</li>)}</ul>
-            : quote
-              ? <blockquote>{items.map(line => line.replace(/^>\s?/, '')).join('\n')}</blockquote>
-              : <p>{body}</p>)}
-      </section>
-    })}
+  if (current.length) groups.push(current)
+  const blocks: ReplyBlock[] = []
+  for (let index=0; index<groups.length; index+=1) {
+    const group=groups[index], heading=cleanReplyLine(group[0]).replace(/[：:]$/,'')
+    const hasHeading=replyHeadings.has(heading), contentLines=hasHeading?group.slice(1):group
+    if(hasHeading && contentLines.length===0 && groups[index+1]) { contentLines.push(...groups[index+1]); index+=1 }
+    const items=contentLines.map(line=>line.trim()).filter(Boolean)
+    const ordered=items.length>0 && items.every(line=>/^(?:\d+[.、)]|[一二三四五六七八九十]+[、.])\s*/.test(line))
+    const unordered=items.length>0 && items.every(line=>/^[-*•]\s+/.test(line))
+    const quote=items.length>0 && items.every(line=>/^>\s?/.test(line))
+    blocks.push({heading:hasHeading?heading:undefined,body:contentLines.join('\n'),
+      list:ordered?'ordered':unordered?'unordered':undefined,
+      items:ordered?items.map(line=>line.replace(/^(?:\d+[.、)]|[一二三四五六七八九十]+[、.])\s*/,'')):
+        unordered?items.map(line=>line.replace(/^[-*•]\s+/,'')):undefined,quote})
+  }
+  return blocks
+}
+function AssistantReply({ text }: { text: string }) {
+  const normalized=text.replace(/\r\n?/g,'\n').trim(), validationFailure=normalized.includes('模型返回的结构或原文引用无法验证')
+  const lines=normalized.split('\n'), first=lines.findIndex(line=>line.trim())
+  const title=first>=0?cleanReplyLine(lines[first]):''
+  const second=first>=0?lines.slice(first+1).findIndex(line=>line.trim()):-1
+  const metadataIndex=second>=0?first+1+second:-1, metadata=metadataIndex>=0?cleanReplyLine(lines[metadataIndex]):''
+  const hasResumeHeader=Boolean(title&&metadata&&title.length<=100&&metadata.length<=90
+    && (/(?:19|20)\d{2}[.年/-]/.test(metadata)||/(?:前端|后端|开发|工程师|经理|主管|负责人|产品|设计|教师|顾问)/.test(metadata))
+    && !replyHeadings.has(title.replace(/[：:]$/,'')))
+  const bodyLines=hasResumeHeader?lines.filter((_,index)=>index!==first&&index!==metadataIndex):lines
+  const blocks=parseReplyBlocks(bodyLines)
+  return <div className={\`assistant-reply\${validationFailure?' assistant-reply-error':''}\`} role={validationFailure?'alert':undefined}>
+    {validationFailure&&<strong className="assistant-reply-error-title">本次回复未通过服务端校验</strong>}
+    {hasResumeHeader&&<header className="assistant-resume-heading"><h3>{title}</h3><p>{metadata}</p></header>}
+    {blocks.map((block,index)=><section className={block.heading?'assistant-reply-section':'assistant-reply-block'} key={index}>
+      {block.heading&&<h4>{block.heading}</h4>}
+      {block.items&&block.list==='ordered'?<ol>{block.items.map((item,itemIndex)=><li key={itemIndex}>{item}</li>)}</ol>
+        :block.items&&block.list==='unordered'?<ul>{block.items.map((item,itemIndex)=><li key={itemIndex}>{item}</li>)}</ul>
+        :block.quote?<blockquote>{block.body.split('\n').map(line=>line.replace(/^>\s?/, '')).join('\n')}</blockquote>
+        :block.body&&<p>{block.body}</p>}
+    </section>)}
   </div>
 }
-
 function RunProgress({ run }: { run: Run }) {
   const [expanded, setExpanded] = useState(true)
   const progress = run.progress.slice(0, run.cursor)
