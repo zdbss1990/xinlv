@@ -5,6 +5,7 @@ import { Ellipsis, FileText } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
 import { rewriteRequest, type RewriteDocument, type RewriteSuggestion } from './rewriteApi'
 import { PdfPage, type ResumeBlock, type ResumeSection } from './PdfPage'
+import { AssistantReply } from '../chat/Chat'
 
 import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
@@ -302,10 +303,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         </header>
         <div className="resume-comparison-grid">
           <article className="resume-comparison-pane resume-comparison-original">
-            <strong>原文</strong><p className="whitespace-pre-wrap">{comparison.before_text}</p>
+            <strong>原文</strong><AssistantReply text={comparison.before_text} />
           </article>
           <article className="resume-comparison-pane resume-comparison-proposed">
-            <strong>改写建议</strong><p className="whitespace-pre-wrap">{comparison.proposed}</p>
+            <strong>改写建议</strong><AssistantReply text={comparison.proposed} />
           </article>
         </div>
         {comparison.state === 'needs_review' && <p className="resume-comparison-warning">建议含待核对内容，完成核对前不能应用。</p>}
