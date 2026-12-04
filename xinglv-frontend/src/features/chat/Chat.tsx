@@ -15,6 +15,34 @@ function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: 
   </article>
 }
 
+const replyHeadings = new Set(['优化建议', '改写示例', '原文引用', '优化后（建议）', '优化后', '关键成果', '修改说明'])
+
+function AssistantReply({ text }: { text: string }) {
+  const blocks = text.trim().split(/\n{2,}/).filter(Boolean)
+  return <div className="assistant-reply">
+    {blocks.map((block, index) => {
+      const lines = block.split('\n')
+      const heading = lines[0].replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').replace(/[：:]$/, '').trim()
+      const hasHeading = replyHeadings.has(heading)
+      const body = (hasHeading ? lines.slice(1) : lines).join('\n').trim()
+      const items = body.split('\n').map(line => line.trim()).filter(Boolean)
+      const ordered = items.length > 0 && items.every(line => /^\d+[.、)]\s+/.test(line))
+      const unordered = items.length > 0 && items.every(line => /^[-*•]\s+/.test(line))
+      const quote = body.split('\n').every(line => /^>\s?/.test(line))
+      return <section className={hasHeading ? 'assistant-reply-section' : 'assistant-reply-block'} key={index}>
+        {hasHeading && <h4>{heading}</h4>}
+        {body && (ordered
+          ? <ol>{items.map((line, item) => <li key={item}>{line.replace(/^\d+[.、)]\s+/, '')}</li>)}</ol>
+          : unordered
+            ? <ul>{items.map((line, item) => <li key={item}>{line.replace(/^[-*•]\s+/, '')}</li>)}</ul>
+            : quote
+              ? <blockquote>{items.map(line => line.replace(/^>\s?/, '')).join('\n')}</blockquote>
+              : <p>{body}</p>)}
+      </section>
+    })}
+  </div>
+}
+
 function RunProgress({ run }: { run: Run }) {
   const [expanded, setExpanded] = useState(true)
   const progress = run.progress.slice(0, run.cursor)
@@ -24,7 +52,7 @@ function RunProgress({ run }: { run: Run }) {
       <summary>{run.status === 'paused' ? '已暂停' : `正在${run.skill === '自由对话' ? '整理回复' : run.skill}`}{run.status === 'running' && <span className="dots" aria-hidden="true"><i /><i /><i /></span>}</summary>
       <div className="progress-copy" data-testid="progress-copy">{progress}{run.status === 'running' && !answer && <span className="caret" aria-hidden="true" />}</div>
     </details>
-    {answer && <p className="reply">{answer}{run.status === 'running' && <span className="caret" aria-hidden="true" />}</p>}
+    {answer && <><AssistantReply text={answer} />{run.status === 'running' && <span className="caret" aria-hidden="true" />}</>}
   </MessageRow>
 }
 
@@ -114,7 +142,9 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
               {message.shortcut_ids?.map(id => <Chip key={id}>{rewriteShortcuts.find(item => item.id === id)?.label ?? id}</Chip>)}
             </div>}
           </div>}
-          {message.text && <p className={message.role === 'user' ? 'bubble' : 'reply'}>{message.text}</p>}
+          {message.text && (message.role === 'user'
+            ? <p className="bubble">{message.text}</p>
+            : <AssistantReply text={message.text} />)}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
           {message.suggestion_id && <div className="flex items-center gap-2">
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
