@@ -88,9 +88,18 @@ function Sheet({ pdf, page, sections, chunks, active, hoveredSegmentId, selected
     {error && <p role="alert">本页无法渲染。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
-      {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunkId).flatMap(chunk => chunk.segments.flatMap(segment => segment.regions
-        .filter(region => region.page === page).map((region, index) => <div key={`chunk:${chunk.chunk_id}:${segment.segment_id}:${index}`}
-          aria-hidden="true" className="pdf-chunk-selection" style={blockPosition(region.bbox, frame.width, frame.height, frame.rotation)} />)))}
+      {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunkId).flatMap(chunk => {
+        const regions = chunk.segments.flatMap(segment => segment.regions.filter(region => region.page === page))
+        if (!regions.length) return []
+        const bounds: [number, number, number, number] = [
+          Math.min(...regions.map(region => region.bbox[0])),
+          Math.min(...regions.map(region => region.bbox[1])),
+          Math.max(...regions.map(region => region.bbox[2])),
+          Math.max(...regions.map(region => region.bbox[3])),
+        ]
+        return <div key={`chunk:${chunk.chunk_id}:page:${page}`} aria-hidden="true"
+          className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)} />
+      })}
       {frame && sections.flatMap(section => section.regions
         .filter(region => region.page === page)
         .map((region, regionIndex) => {
