@@ -91,7 +91,6 @@ def group_blocks(blocks):
                 for item in items if page is not None and item["bbox"]
             ]
             body = "\n".join(item["body_text"] for item in items if item["body_text"].strip())
-                             if not item["is_heading_or_entry"] or item["line_count"] > 1)
             if not body.strip():
                 continue
             is_multipage = len(pages) > 1 and page is not None
