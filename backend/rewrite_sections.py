@@ -110,8 +110,8 @@ def _employment_company(title):
     Conservative parsing avoids merging unrelated employers based on fuzzy word overlap.
     Supported separators are common in Chinese and bilingual resumes.
     """
-    value = re.sub(r"（第 \\d+ 页）$", "", (title or "")).strip()
-    match = re.match(r"^(.{2,80}?)[\\s]*(?:[｜|丨]|\\s+[—–-]\\s+|\\s+·\\s+)", value)
+    value = re.sub(r"（第 \d+ 页）$", "", (title or "")).strip()
+    match = re.match(r"^(.{2,80}?)[\s]*(?:[｜|丨]|\s+[—–-]\s+|\s+·\s+)", value)
     if not match:
         return None
     company = match.group(1).strip(" ：:，,")
@@ -144,7 +144,7 @@ def build_business_chunks(slices):
             grouped[key] = {
                 "chunk_id": key,
                 "section": section_kind,
-                "title": company or re.sub(r"（第 \\d+ 页）$", "", section.get("title", "")),
+                "title": company or re.sub(r"（第 \d+ 页）$", "", section.get("title", "")),
                 "content_parts": [],
                 "source_pages": [],
                 "segments": [],
@@ -177,7 +177,7 @@ def build_business_chunks(slices):
     for key in order:
         chunk = grouped[key]
         chunk["source_pages"].sort()
-        chunk["content"] = "\\n".join(chunk.pop("content_parts"))
+        chunk["content"] = "\n".join(chunk.pop("content_parts"))
         chunk.pop("logical_ids")
         result.append(chunk)
     return result
