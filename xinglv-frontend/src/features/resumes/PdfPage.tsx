@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } f
 import { Input, Popover, Tag } from 'antd'
 import { getDocument, GlobalWorkerOptions, type RenderTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
-import { Button } from '../../components/ui'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { Button, IconButton } from '../../components/ui'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
 GlobalWorkerOptions.workerSrc = worker
@@ -22,6 +23,7 @@ function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, hei
 export type ResumeSection = {
   id: string; logical_id?: string; parent_id?: string | null; slice_id?: string; page?: number
   title: string; kind: string; text: string; confirmed: boolean
+  body_regions?: ResumeSection["regions"]
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
 }
 
@@ -31,10 +33,11 @@ export type ResumeChunk = {
     regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[] }[]
 }
 
-function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, initialPrompt, select }: {
+function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, revision, initialPrompt, select }: {
   pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; originalSections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
   hoveredSegmentId?: string; selectedChunkId?: string
   onHover: (id?: string) => void; onSelectChunk: (chunkId: string) => void
+  revision?: number
   initialPrompt?: { section: string; text: string; shortcutIds: ShortcutId[] }
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
 }) {
@@ -46,6 +49,11 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
   const [openSection, setOpenSection] = useState<string>()
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState(false)
+  useEffect(() => {
+    setOpenSection(undefined)
+    setInstruction('')
+    setShortcutIds([])
+  }, [revision])
   useEffect(() => {
     const element = canvas.current
     if (!element || visible) return
@@ -77,13 +85,13 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
     const section = sections.find(item => item.id === initialPrompt?.section)
     if (section?.page === page && initialPrompt) {
       canvas.current?.scrollIntoView({ block: 'nearest' })
-      setOpenSection(`${section.id}:region:0`)
+      setOpenSection(`${section.id}:page:${page}`)
       setInstruction(initialPrompt.text)
       setShortcutIds(initialPrompt.shortcutIds)
       setConfirmed(true)
     }
   }, [initialPrompt, page, sections])
-  return <section className="pdf-page-section mb-3" aria-label={`第 ${page} 页`}>
+  return <section data-pdf-page={page} className="pdf-page-section mb-3" aria-label={`第 ${page} 页`}>
     <div className="pdf-page-marker"><span>第 {page} 页</span></div>
     {error && <p role="alert">本页无法渲染。</p>}
     <div className="relative overflow-hidden">
@@ -121,7 +129,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       {frame && sections.flatMap(section => {
         const original = originalSections.find(item => item.id === section.id)
         if (!original || original.text === section.text) return []
-        const regions = section.regions.filter(region => region.page === page)
+        const regions = (original.body_regions ?? original.regions).filter(region => region.page === page)
         if (!regions.length) return []
         const bounds: [number, number, number, number] = [
           Math.min(...regions.map(region => region.bbox[0])),
@@ -203,8 +211,27 @@ export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeCh
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string>()
   const [selectedChunkId, setSelectedChunkId] = useState<string>()
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
+  const [currentPage, setCurrentPage] = useState(1)
+  const sheets = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!pdf || !sheets.current) return
+    const pages = [...sheets.current.querySelectorAll<HTMLElement>('[data-pdf-page]')]
+    const visible = new Map<Element, number>()
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) visible.set(entry.target, entry.intersectionRatio)
+      const current = pages.reduce<HTMLElement | undefined>((best, page) =>
+        (visible.get(page) ?? 0) > (best ? visible.get(best) ?? 0 : 0) ? page : best, undefined)
+      if (current) setCurrentPage(Number(current.dataset.pdfPage))
+    }, { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] })
+    pages.forEach(page => observer.observe(page))
+    return () => observer.disconnect()
+  }, [pdf])
+  const goToPage = (page: number) => {
+    setCurrentPage(page)
+    sheets.current?.querySelector('[data-pdf-page="' + page + '"]')?.scrollIntoView({ block: 'start' })
+  }
   const [error, setError] = useState(false)
-  useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id])
+  useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id, props.revision])
   useEffect(() => {
     let mounted = true
     const task = getDocument(`/api/uploads/${id}/pdf`)
@@ -214,9 +241,13 @@ export function PdfPage({ id, chunks, ...props }: { id: string; chunks: ResumeCh
   }, [id])
   if (error) return <p role="alert">PDF 渲染失败，请重新打开预览。</p>
   return <div>{pdf && <>
-    <p className="text-xs">共 {pdf.numPages} 页</p>
-    {Array.from({ length: pdf.numPages }, (_, index) =>
+    <nav className="pdf-page-controls" aria-label="简历翻页">
+      <IconButton label="上一页" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}><ChevronLeft size={16} /></IconButton>
+      <span aria-live="polite">{currentPage} / {pdf.numPages}</span>
+      <IconButton label="下一页" disabled={currentPage >= pdf.numPages} onClick={() => goToPage(currentPage + 1)}><ChevronRight size={16} /></IconButton>
+    </nav>
+    <div ref={sheets}>{Array.from({ length: pdf.numPages }, (_, index) =>
       <Sheet key={index} pdf={pdf} page={index + 1} chunks={chunks} hoveredSegmentId={hoveredSegmentId}
-        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}
+        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}</div>
   </>}</div>
 }

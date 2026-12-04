@@ -7,7 +7,7 @@ import { defaultSlots, initialSessions, restoreSessions, type Message, type Sess
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
-import { rewriteRequest, type RewriteRun, type RewriteSuggestion } from '../features/resumes/rewriteApi'
+import { rewriteRequest, subscribeRewrite, type RewriteDocument, type RewriteRun, type RewriteSuggestion } from '../features/resumes/rewriteApi'
 import { UploadPreview, type ResumeReference } from "../features/resumes/UploadPreview"
 import { Resumes, exampleResumes, type Resume } from '../features/resumes/Resumes'
 import { Applications, Discover } from '../features/jobs/JobPages'
@@ -131,39 +131,79 @@ export function App() {
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
   }, [session.id, setSessions])
 
-  const pendingRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
+  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; text: string; reconnecting?: boolean }>>({})
+  const liveRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
     ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))
-    .map(message => `${message.rewrite_run}:${message.rewrite_status}:${message.rewrite_generation}`).join(',')
+    .map(message => message.rewrite_run).join(',')
   useEffect(() => {
-    if (!pendingRewrites) return
-    const subscriptions = pendingRewrites.split(',').map(item => {
-      const [run, previousStatus, generation] = item.split(':')
-      const source = new EventSource(`/api/rewrite/${session.id}/runs/${run}/events`)
-      source.onmessage = event => {
-        const result = JSON.parse(event.data) as RewriteRun & { event_type?: string; delta?: string }
-        if (result.event_type === 'token_delta' && result.delta) {
-          setSessions(current => current.map(item => item.id !== session.id ? item : {
-            ...item,
-            messages: item.messages.map(message => message.rewrite_run !== run ? message : {
-              ...message, rewrite_stream_text: (message.rewrite_stream_text ?? '') + result.delta,
-            }),
+    setRewriteStreams({})
+    if (!liveRewrites) return
+    let active = true
+    const stops = liveRewrites.split(',').map(run => {
+      let generation = 0
+      let lastStatus: string | undefined
+      let terminal = false
+      const refresh = () => void refreshMessages().then(() => {
+        if (terminal && active) stop()
+      }).catch(error => { if (active) setChatError(String(error)) })
+      const stop = subscribeRewrite(session.id, run, result => {
+        if (result.generation < generation) return
+        if (result.generation > generation) {
+          generation = result.generation
+          lastStatus = undefined
+          setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, text: '' } }))
+        }
+        if (result.delta !== undefined) {
+          const delta = result.delta
+          setRewriteStreams(current => ({
+            ...current, [run]: { generation: result.generation, text: (current[run]?.text ?? '') + delta },
           }))
           return
         }
-        if (result.generation < Number(generation) || result.status === previousStatus) return
-        if (!['queued', 'running', 'waiting_input'].includes(result.status)) source.close()
-        if (result.status !== 'queued') void refreshMessages().catch(error => setChatError(String(error)))
-      }
-      return source
+        if (lastStatus === result.status) return
+        lastStatus = result.status
+        terminal = !['queued', 'running', 'waiting_input'].includes(result.status)
+        if (result.status !== 'queued') refresh()
+      }, connected => {
+        if (terminal && connected) refresh()
+        setRewriteStreams(current => ({
+          ...current, [run]: { generation, text: current[run]?.text ?? '', reconnecting: !connected },
+        }))
+      })
+      return stop
     })
-    return () => subscriptions.forEach(source => source.close())
-  }, [pendingRewrites, session.id, refreshMessages])
+    return () => { active = false; stops.forEach(stop => stop()) }
+  }, [liveRewrites, session.id, refreshMessages])
+
+  const refreshAfterSuggestion = async () => {
+    await Promise.all([refreshMessages(), fetch('/api/resumes').then(async response => {
+      if (!response.ok) throw new Error('无法刷新正式简历库')
+      setSavedResumes(await response.json() as Resume[])
+    })])
+  }
 
   const compareSuggestion = async (id: string) => {
     setChatError('')
     try {
       setComparison(await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`))
       openResumeDrawer()
+    } catch (error) { setChatError(String(error)) }
+  }
+
+  const continueSuggestion = async (id: string) => {
+    setChatError('')
+    try {
+      const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`)
+      const source = await rewriteRequest<RewriteDocument>(`${session.id}/sources/${item.source_id}`)
+      const section = source.sections.find(value => value.id === item.section_id)
+      if (!section) throw new Error('简历模块已变化，请重新选择。')
+      setComparison(undefined)
+      setRequestedPreview({ id: item.source_id })
+      selectResumeReference({ id: item.source_id, name: section.title, blocks: [], section: {
+        id: section.id, title: section.title, version: source.version, confirmed: true,
+        parent: id, shortcutIds: item.shortcut_ids,
+      } })
+      setResumeInstruction({ text: item.instruction })
     } catch (error) { setChatError(String(error)) }
   }
 
@@ -292,14 +332,14 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} rewriteCommand={commandRewrite} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} compare={id => void compareSuggestion(id)} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} continueRewrite={id => void continueSuggestion(id)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
               addInstruction={text => setResumeInstruction({ text })} comparison={comparison}
-              closeComparison={() => setComparison(undefined)} refresh={refreshMessages}
+              closeComparison={() => setComparison(undefined)} refresh={refreshAfterSuggestion}
               requestedPreview={requestedPreview}
               editDraft={(name, body) => {
                 navigate('resumes')

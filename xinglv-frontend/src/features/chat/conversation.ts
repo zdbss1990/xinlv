@@ -21,14 +21,15 @@ export type Message = {
   section_title?: string
   applied_version?: number
   source_version?: number
+  before_text?: string
   suggestion_id?: string
   suggestion_state?: string
   rewrite_run?: string
   rewrite_status?: string
   rewrite_generation?: number
+  rewrite_mode?: "auto" | "targeted" | "general"
   jd_requested?: number
   jd_action?: 'supply_jd' | 'continue_general' | 'cancel'
-  rewrite_stream_text?: string
 }
 export type RunStatus = 'running' | 'paused'
 export type Run = {

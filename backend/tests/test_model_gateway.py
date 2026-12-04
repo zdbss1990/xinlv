@@ -1,3 +1,5 @@
+import asyncio
+import json
 import os
 import unittest
 from unittest.mock import patch
@@ -53,28 +55,6 @@ class ModelGatewayTests(unittest.TestCase):
             result = model_gateway.test_tool_calling()
         self.assertTrue(result["success"])
 
-    def test_stream_chat_completion_sends_stream_and_yields_real_deltas(self):
-        class FakeStream:
-            status_code = 200
-            def __enter__(self): return self
-            def __exit__(self, *_): return False
-            def iter_lines(self):
-                yield 'data: {"choices":[{"delta":{"content":"第一"}}]}'
-                yield 'data: {"choices":[{"delta":{"content":"段内容"}}]}'
-                yield 'data: [DONE]'
-        def fake_stream(method, url, *, json, headers, timeout):
-            self.assertEqual(method, "POST")
-            self.assertTrue(json["stream"])
-            self.assertEqual(url, "https://api.deepseek.com/chat/completions")
-            return FakeStream()
-        with patch.dict(os.environ, {
-            "XINGLV_MODEL_BASE_URL": "https://api.deepseek.com",
-            "XINGLV_MODEL_NAME": "deepseek-chat",
-            "XINGLV_MODEL_API_KEY": "test-secret",
-        }), patch.object(model_gateway.httpx, "stream", side_effect=fake_stream):
-            self.assertEqual(list(model_gateway.stream_chat_completion([{"role": "user", "content": "hello"}])),
-                             ["第一", "段内容"])
-
     def test_auth_error_is_safe(self):
         def fake_post(url, *, json, headers, timeout):
             return httpx.Response(401, json={"error": {"message": "sensitive upstream text"}})
@@ -87,6 +67,60 @@ class ModelGatewayTests(unittest.TestCase):
                 model_gateway.chat_completion([{"role": "user", "content": "hello"}])
         self.assertEqual(error.exception.code, "MODEL_AUTH_FAILED")
         self.assertNotIn("sensitive", str(error.exception))
+
+
+class ModelStreamingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_request_and_deltas_before_completion(self):
+        received = asyncio.Event()
+        release = asyncio.Event()
+
+        class Stream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b': heartbeat\r\n\r\ndata: {"choices":[{"delta":{"content":"first"}}]}\r\n\r\n'
+                await release.wait()
+                yield b'data: {"choices":[{"delta":{"content":" second"}}]}\n\n'
+                yield b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+
+        def upstream(request):
+            self.assertEqual(request.url.path, "/chat/completions")
+            self.assertTrue(json.loads(request.content)["stream"])
+            return httpx.Response(200, stream=Stream())
+
+        parts = []
+
+        def delta(text):
+            parts.append(text)
+            received.set()
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        with patch.dict(os.environ, {"XINGLV_MODEL_API_KEY": "test-secret"}), \
+                patch.object(model_gateway.httpx, "AsyncClient", return_value=client):
+            task = asyncio.create_task(model_gateway.stream_chat_completion([], delta))
+            try:
+                await asyncio.wait_for(received.wait(), timeout=2)
+                self.assertFalse(task.done())
+                self.assertEqual(parts, ["first"])
+            finally:
+                release.set()
+                await task
+        self.assertEqual(parts, ["first", " second"])
+
+    async def test_stream_failures(self):
+        def timed_out(request):
+            raise httpx.ReadTimeout("timeout")
+
+        cases = [
+            (lambda _: httpx.Response(401), "MODEL_AUTH_FAILED"),
+            (lambda _: httpx.Response(200, content=b'data: {"choices":[]}\n\n'), "MODEL_STREAM_INCOMPLETE"),
+            (timed_out, "MODEL_TIMEOUT"),
+        ]
+        for upstream, code in cases:
+            client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+            with self.subTest(code=code), patch.dict(os.environ, {"XINGLV_MODEL_API_KEY": "test-secret"}), \
+                    patch.object(model_gateway.httpx, "AsyncClient", return_value=client):
+                with self.assertRaises(model_gateway.ModelGatewayError) as error:
+                    await model_gateway.stream_chat_completion([], lambda _: None)
+                self.assertEqual(error.exception.code, code)
 
 
 if __name__ == "__main__":

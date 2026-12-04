@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Dropdown, Progress, Tag, Tooltip } from 'antd'
 import { Ellipsis, FileText } from 'lucide-react'
@@ -73,6 +73,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const [listing, setListing] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [prompt, setPrompt] = useState<{ section: string; text: string; parent: string; shortcutIds: ShortcutId[] }>()
   const [commandBusy, setCommandBusy] = useState(false)
+  const suggestionCommand = useRef<{ fingerprint: string; key: string; busy: boolean }>()
   const [draft, setDraft] = useState<Draft>()
   const [open, setOpen] = useState(() => sessionStorage.getItem(`preview:${sessionId}`) ?? '')
   const [error, setError] = useState('')
@@ -152,15 +153,18 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (comparison) show(comparison.source_id)
   }, [comparison?.id])
   const settleSuggestion = async (action: 'apply' | 'undo' | 'withdraw') => {
-    if (!comparison || commandBusy) return
+    if (!comparison || suggestionCommand.current?.busy) return
     if (action === 'undo' && !window.confirm('撤销该改动并保存新版本？')) return
+    const fingerprint = [comparison.id, action, comparison.version].join(':')
+    const key = suggestionCommand.current?.fingerprint === fingerprint ? suggestionCommand.current.key : crypto.randomUUID()
+    const command = { fingerprint, key, busy: true }
+    suggestionCommand.current = command
     setCommandBusy(true)
     setError('')
     try {
       await rewriteRequest<{ version: number }>(`${sessionId}/suggestions/${comparison.id}/commands`,
-        { action, expected_version: comparison.version })
+        { action, expected_version: comparison.version }, key)
       if (action !== 'withdraw') {
-        setRewriteDocument(undefined)
         setRevision(value => value + 1)
       }
       // Leave the PDF in its normal reading state after any suggestion decision.
@@ -169,7 +173,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       closeComparison()
       await refresh()
     } catch (cause) { setError(String(cause)) }
-    finally { setCommandBusy(false) }
+    finally { command.busy = false; setCommandBusy(false) }
   }
   const send = async (file: File) => {
     setError('')
@@ -275,7 +279,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>}
     {previewContainer && createPortal(selected ? <div className="resume-preview">
       <h3 className="break-all">{selected.name}</h3>
-      {selected.has_pdf ? <PdfPage key={`${selected.id}:${revision}`} id={selected.id}
+      {error && <p role="alert">{error}</p>}
+      {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id} revision={revision}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
         originalSections={rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
         chunks={rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
@@ -290,34 +295,36 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           } })
           if (instruction) addInstruction(instruction)
           setPrompt(undefined)
-        }} /> : draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
+        }} /> : rewriteDocument?.source_id === selected.id ? rewriteDocument.sections.map(section =>
+          <section key={section.id}><h4>{section.title}</h4><AssistantReply text={section.text} /></section>)
+          : draft?.source_id === selected.id && <AssistantReply text={draft.blocks.map(block => block.text).join('\n')} />}
       {comparison?.source_id === selected.id && <section role="dialog" aria-modal="false" aria-label="对比改写建议"
         className="resume-comparison">
         <header className="resume-comparison-header">
           <div className="resume-comparison-title">
-            <h3>对比改写建议</h3>
+            <h3>{comparison.state === 'applied' ? '撤销改写' : '对比改写建议'}</h3>
             <span className={`resume-comparison-state state-${comparison.state}`}>
               {comparison.state === 'pending' ? '待确认' : comparison.state === 'needs_review' ? '待核对'
                 : comparison.state === 'applied' ? '已应用' : comparison.state === 'withdrawn' ? '已撤回' : comparison.state}
             </span>
-            <p>核对原文与建议内容，确认后才会写入简历</p>
+            {comparison.state === 'pending' && <p>核对原文与建议内容，确认后才会写入简历</p>}
           </div>
           <IconButton label="关闭对比" onClick={closeComparison}>×</IconButton>
         </header>
-        <div className="resume-comparison-grid">
+        {comparison.state !== 'applied' && <div className="resume-comparison-grid">
           <article className="resume-comparison-pane resume-comparison-original">
             <strong>原文</strong><AssistantReply text={comparison.before_text} />
           </article>
           <article className="resume-comparison-pane resume-comparison-proposed">
             <strong>改写建议</strong><AssistantReply text={comparison.proposed} />
           </article>
-        </div>
+        </div>}
         {comparison.state === 'needs_review' && <p className="resume-comparison-warning">建议含待核对内容，完成核对前不能应用。</p>}
         <footer className="resume-comparison-actions">
-          <Button onClick={() => {
+          {comparison.state !== 'applied' && <Button onClick={() => {
             setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id, shortcutIds: comparison.shortcut_ids })
             closeComparison()
-          }}>继续调整</Button>
+          }}>继续优化</Button>}
           {comparison.state === 'pending' && <Button tone="primary" disabled={commandBusy}
             onClick={() => void settleSuggestion('apply')}>确认替换</Button>}
           {['pending', 'needs_review'].includes(comparison.state) && <Button disabled={commandBusy}

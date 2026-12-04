@@ -8,6 +8,20 @@ export type RewriteSuggestion = {
 }
 export type RewriteRun = { run_id: string; status: string; generation: number; reason: string }
 
+export function subscribeRewrite(
+  session: string, run: string,
+  receive: (event: RewriteRun & { delta?: string; jd_requested?: boolean }) => void,
+  connection: (connected: boolean) => void,
+) {
+  const source = new EventSource('/api/rewrite/' + encodeURIComponent(session) + '/runs/' + encodeURIComponent(run) + '/events')
+  // EventSource reconnects with Last-Event-ID and the server replays persisted events.
+  source.onopen = () => connection(true)
+  source.onerror = () => connection(false)
+  source.onmessage = event => receive(JSON.parse(event.data))
+  return () => source.close()
+}
+
+
 export async function rewriteRequest<T>(path: string, payload?: object, key?: string): Promise<T> {
   const response = await fetch(`/api/rewrite/${path}`, payload ? {
     method: 'POST',

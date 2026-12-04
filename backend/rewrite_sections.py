@@ -90,6 +90,10 @@ def group_blocks(blocks):
                 {"page": page, "bbox": item["bbox"]}
                 for item in items if page is not None and item["bbox"]
             ]
+            body_regions = [
+                {"page": item["page"], "bbox": item["bbox"]}
+                for item in items if item["body_text"].strip() and item["page"] is not None and item["bbox"]
+            ]
             body = "\n".join(item["body_text"] for item in items if item["body_text"].strip())
             if not body.strip():
                 continue
@@ -109,6 +113,7 @@ def group_blocks(blocks):
                 "confirmed": logical["confirmed"],
                 "anchors": anchors,
                 "regions": regions,
+                "body_regions": body_regions,
                 "text": body,
             })
     return slices

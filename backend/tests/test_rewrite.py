@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import sqlite3
@@ -12,7 +13,7 @@ import fitz
 from fastapi.testclient import TestClient
 
 import app
-from rewrite import Candidate
+from rewrite import Candidate, CandidateTextStreamer, same_structure
 
 
 def key(value=None):
@@ -57,14 +58,6 @@ class RewriteTest(unittest.TestCase):
     @staticmethod
     def candidate():
         return "MODEL_REPLIED", Candidate(text="React 40%", evidence=["React 40%"], concerns=[])
-
-    def test_candidate_text_streamer_decodes_json_string_deltas_only(self):
-        from rewrite import CandidateTextStreamer
-        received = []
-        stream = CandidateTextStreamer(received.append)
-        stream.feed('{"text":"第一段\\n第')
-        stream.feed('二段 \\"重点\\"","evidence":["原文"]}')
-        self.assertEqual("".join(received), '第一段\\n第二段 "重点"')
 
     def test_apply_undo_conflict_and_original(self):
         revised = ("MODEL_REPLIED", Candidate(text="40% React",
@@ -157,6 +150,112 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["status"], "failed")
             with sqlite3.connect(app.DATABASE) as conn:
                 self.assertIsNone(conn.execute("SELECT 1 FROM rewrite_suggestions WHERE id=?", (run,)).fetchone())
+
+    def test_candidate_text_streamer_decodes_split_json_escapes(self):
+        received = []
+        stream = CandidateTextStreamer(received.append)
+        stream.feed('{"text":"第一段\\n第')
+        stream.feed('二段 \\"重点\\" \\ud83d')
+        self.assertEqual("".join(received), '第一段\n第二段 "重点" ')
+        stream.feed('\\ude00","evidence":["原文"]}')
+        self.assertEqual("".join(received), '第一段\n第二段 "重点" 😀')
+        self.assertTrue(stream.closed)
+
+    def test_structure_keeps_metadata_and_original_list_markers(self):
+        original = "工作内容：\n1. 维护页面\n2. 开发组件\n• 跟进排期"
+        self.assertTrue(same_structure(original, "工作内容：\n1. 页面维护\n2. 组件开发\n• 跟进项目排期"))
+        self.assertFalse(same_structure(original, "主要成果：\n1. 页面维护\n2. 组件开发\n• 跟进排期"))
+        self.assertFalse(same_structure(original, "工作内容：\n- 维护页面\n- 开发组件\n• 跟进排期"))
+        self.assertFalse(same_structure(original, "工作内容：\n1. 维护页面\n• 跟进排期"))
+
+    def test_publish_increment_before_model_finishes_and_replay(self):
+        published, finish = threading.Event(), threading.Event()
+
+        async def stream_model_reply(_prompt, _original, emit):
+            emit('{"text":"40%')
+            published.set()
+            await asyncio.to_thread(finish.wait, 5)
+            emit(' React","evidence":["React 40%"],"concerns":[]}')
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", stream_model_reply):
+            self.upload(client)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                worker = pool.submit(self.create, client)
+                try:
+                    self.assertTrue(published.wait(5))
+                    with sqlite3.connect(app.DATABASE) as conn:
+                        event_id, run, raw = conn.execute(
+                            "SELECT id,run_id,payload FROM events WHERE json_extract(payload,'$.reason')='MODEL_TOKEN'"
+                        ).fetchone()
+                    self.assertEqual(json.loads(raw)["delta"], "40%")
+                    path = f"/api/rewrite/session/runs/{run}"
+                    self.assertEqual(client.get(path).json()["status"], "running")
+                    self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").status_code, 404)
+                finally:
+                    finish.set()
+                self.assertEqual(worker.result(), run)
+            replay = client.get(path + "/events", headers={"Last-Event-ID": str(event_id)})
+            self.assertNotIn('"delta": "40%"', replay.text)
+            self.assertIn('"delta": " React"', replay.text)
+            self.assertIn("SUGGESTION_READY", replay.text)
+            self.assertEqual(self.action(client, run, "apply", 0).status_code, 200)
+            self.assertEqual(self.action(client, run, "undo", 1).status_code, 200)
+
+    def test_cancel_releases_model_after_jd_is_supplied(self):
+        started, released = threading.Event(), threading.Event()
+
+        async def stream_model_reply(_prompt, _original, emit):
+            emit('{"text":"React')
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                released.set()
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", stream_model_reply):
+            self.upload(client)
+            run = self.create(client, shortcut_ids=["tailor_to_job"])
+            path = f"/api/rewrite/session/runs/{run}"
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                supply = pool.submit(client.post, path + "/commands", headers=key(), json={
+                    "action": "supply_jd", "generation": 1, "jd": "React engineer",
+                })
+                self.assertTrue(started.wait(5))
+                cancelled = client.post(path + "/commands", headers=key(), json={"action": "cancel", "generation": 2})
+                self.assertEqual(cancelled.status_code, 200)
+                self.assertTrue(released.wait(3))
+                self.assertEqual(supply.result().status_code, 200)
+            self.assertEqual(client.get(path).json()["status"], "cancelled")
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").status_code, 404)
+
+    def test_switch_running_targeted_rewrite_to_general(self):
+        targeted, released = threading.Event(), threading.Event()
+
+        async def stream_model_reply(prompt, _original, emit):
+            if "React engineer" in prompt:
+                targeted.set()
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    released.set()
+            else:
+                emit('{"text":"40% React","evidence":["React 40%"],"concerns":[]}')
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", stream_model_reply):
+            self.upload(client)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                first = pool.submit(self.create, client, jd="React engineer", shortcut_ids=["tailor_to_job"])
+                self.assertTrue(targeted.wait(5))
+                with sqlite3.connect(app.DATABASE) as conn:
+                    run = conn.execute("SELECT run_id FROM rewrite_runs").fetchone()[0]
+                path = f"/api/rewrite/session/runs/{run}"
+                response = client.post(path + "/commands", headers=key(), json={"action": "continue_general", "generation": 1})
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(released.wait(3))
+                self.assertEqual(first.result(), run)
+            state = client.get(path).json()
+            self.assertEqual((state["effective_mode"], state["generation"], state["status"]), ("general", 2, "succeeded"))
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["proposed"], "40% React")
 
     def test_groups_personal_advantages_and_projects(self):
         from rewrite_sections import group_blocks

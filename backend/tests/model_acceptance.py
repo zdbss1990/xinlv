@@ -4,9 +4,9 @@ Runs against the configured OpenAI-compatible endpoint. Never prints credentials
 or raw prompts/model output. Uses a synthetic resume fixture and a temporary DB.
 """
 import hashlib
+import json
 import os
 import tempfile
-import time
 import unittest
 import uuid
 from unittest.mock import patch
@@ -93,6 +93,15 @@ class LiveModelAcceptance(unittest.TestCase):
                 self.assertTrue(suggestion.get("proposed", "").strip())
                 self.assertEqual(suggestion.get("state"), "pending")
 
+                events_url = f"/api/rewrite/live-model-acceptance/runs/{run_id}/events"
+                events_response = client.get(events_url)
+                self.assertEqual(events_response.status_code, 200)
+                events = [json.loads(line[6:]) for line in events_response.text.splitlines() if line.startswith("data: ")]
+                deltas = [event["delta"] for event in events if event.get("event_type") == "token_delta"]
+                self.assertGreater(len(deltas), 1, "LIVE_STREAM_DID_NOT_DELIVER_MULTIPLE_DELTAS")
+                self.assertTrue("".join(deltas) == suggestion["proposed"], "LIVE_STREAM_TEXT_DID_NOT_MATCH_SUGGESTION")
+                self.assertEqual(events[-1]["reason"], "SUGGESTION_READY")
+
                 applied = client.post(
                     f"/api/rewrite/live-model-acceptance/suggestions/{run_id}/commands",
                     headers={"Idempotency-Key": str(uuid.uuid4())},
@@ -100,6 +109,22 @@ class LiveModelAcceptance(unittest.TestCase):
                 )
                 self.assertEqual(applied.status_code, 200, applied.text)
                 self.assertEqual(applied.json().get("version"), 1)
+
+                updated_document = client.get(f"/api/rewrite/live-model-acceptance/sources/{source_id}").json()
+                self.assertEqual(updated_document["version"], 1)
+                updated_section = next(item for item in updated_document["sections"] if item["id"] == section["id"])
+                self.assertTrue(updated_section["text"] == suggestion["proposed"], "VERSION_DID_NOT_CONTAIN_SUGGESTION")
+
+                undone = client.post(
+                    f"/api/rewrite/live-model-acceptance/suggestions/{run_id}/commands",
+                    headers={"Idempotency-Key": str(uuid.uuid4())},
+                    json={"action": "undo", "expected_version": 1},
+                )
+                self.assertEqual(undone.status_code, 200, undone.text)
+                restored = client.get(f"/api/rewrite/live-model-acceptance/sources/{source_id}").json()
+                self.assertEqual(restored["version"], 2)
+                restored_section = next(item for item in restored["sections"] if item["id"] == section["id"])
+                self.assertTrue(restored_section["text"] == section["text"], "UNDO_DID_NOT_RESTORE_SOURCE")
 
                 original_response = client.get(f"/api/uploads/{source_id}/pdf")
                 self.assertEqual(original_response.status_code, 200, original_response.text)
@@ -111,7 +136,7 @@ class LiveModelAcceptance(unittest.TestCase):
                     f"provider=deepseek model={self.model_name} "
                     f"base_url_host={self.base_url.split('/')[2] if '://' in self.base_url else 'configured'} "
                     f"trace_id={state.get('trace_id')} run_id={run_id} "
-                    f"original_pdf_sha256={original_hash}"
+                    f"stream_deltas={len(deltas)} applied_version=1 undone_version=2 original_pdf_sha256={original_hash}"
                 )
 
 

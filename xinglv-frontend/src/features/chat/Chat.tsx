@@ -20,73 +20,89 @@ const replyHeadings = new Set([
   '工作内容', '工作职责', '工作业绩', '项目描述', '项目职责', '项目成果', '技术栈',
   '教育背景', '个人优势', '主要职责', '主要成果',
 ])
-type ReplyBlock = { heading?: string; body: string; list?: 'ordered' | 'unordered'; items?: string[]; quote?: boolean }
+type ReplyBlock = { heading?: string; body: string; list?: 'ordered' | 'unordered'; items?: { text: string; number?: number }[]; quote?: boolean }
 function cleanReplyLine(line: string) {
   return line.trim().replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').trim()
 }
+const orderedMarker = /^((?:\d+[.、)）．]|[一二三四五六七八九十]+[、.]))\s*/
+const unorderedMarker = /^(?:[-*]\s+|[•●▪·◦]\s*)/
+
 function parseReplyBlocks(lines: string[]): ReplyBlock[] {
-  const groups: string[][] = []; let current: string[] = []
-  for (const line of lines) {
-    if (!line.trim()) { if (current.length) groups.push(current); current = [] }
-    else current.push(line.trim())
-  }
-  if (current.length) groups.push(current)
   const blocks: ReplyBlock[] = []
-  for (let index=0; index<groups.length; index+=1) {
-    const group=groups[index], heading=cleanReplyLine(group[0]).replace(/[：:]$/,'')
-    const hasHeading=replyHeadings.has(heading), contentLines=hasHeading?group.slice(1):group
-    if(hasHeading && contentLines.length===0 && groups[index+1]) { contentLines.push(...groups[index+1]); index+=1 }
-    const items=contentLines.map(line=>line.trim()).filter(Boolean)
-    const ordered=items.length>0 && items.every(line=>/^(?:\d+[.、)]|[一二三四五六七八九十]+[、.])\s*/.test(line))
-    const unordered=items.length>0 && items.every(line=>/^[-*•]\s+/.test(line))
-    const quote=items.length>0 && items.every(line=>/^>\s?/.test(line))
-    blocks.push({heading:hasHeading?heading:undefined,body:contentLines.join('\n'),
-      list:ordered?'ordered':unordered?'unordered':undefined,
-      items:ordered?items.map(line=>line.replace(/^(?:\d+[.、)]|[一二三四五六七八九十]+[、.])\s*/,'')):
-        unordered?items.map(line=>line.replace(/^[-*•]\s+/,'')):undefined,quote})
+  let current: ReplyBlock | undefined
+  for (const raw of lines) {
+    const line = raw.trim()
+    if (!line) {
+      if (current?.body || current?.items?.length) current = undefined
+      continue
+    }
+    const heading = cleanReplyLine(line).replace(/[：:]$/, '')
+    if (replyHeadings.has(heading) || /^#{1,6}\s/.test(line)) {
+      current = { heading, body: '' }
+      blocks.push(current)
+      continue
+    }
+    const marker = orderedMarker.exec(line) ?? unorderedMarker.exec(line)
+    const list = marker ? marker[1] ? 'ordered' : 'unordered' : undefined
+    const quote = /^>/.test(line)
+    if (current && (current.body || current.items?.length) && (current.list !== list || Boolean(current.quote) !== quote)) {
+      current = undefined
+    }
+    if (!current) {
+      current = { body: '', list, quote }
+      blocks.push(current)
+    }
+    current.list = list
+    current.quote = quote
+    if (marker) {
+      const item = line.slice(marker[0].length)
+      if (item) {
+        const number = list === 'ordered' ? /^\d+/.exec(marker[0])?.[0] : undefined
+        current.items ??= []
+        current.items.push({ text: item, number: number ? Number(number) : undefined })
+      }
+    } else {
+      current.body += (current.body ? '\n' : '') + line
+    }
   }
   return blocks
 }
-export function AssistantReply({ text }: { text: string }) {
+export function AssistantReply({ text, streaming }: { text: string; streaming?: boolean }) {
   const normalized=text.replace(/\r\n?/g,'\n').trim(), validationFailure=normalized.includes('模型返回的结构或原文引用无法验证')
-  const lines=normalized.split('\n'), first=lines.findIndex(line=>line.trim())
+  const lines=normalized.split('\n')
+  if (streaming && !text.endsWith('\n') && /^(?:\d+|[一二三四五六七八九十]+|[-*])$/.test(lines.at(-1)?.trim() ?? '')) lines.pop()
+  const first=lines.findIndex(line=>line.trim())
   const title=first>=0?cleanReplyLine(lines[first]):''
   const second=first>=0?lines.slice(first+1).findIndex(line=>line.trim()):-1
   const metadataIndex=second>=0?first+1+second:-1, metadata=metadataIndex>=0?cleanReplyLine(lines[metadataIndex]):''
   const hasResumeHeader=Boolean(title&&metadata&&title.length<=100&&metadata.length<=90
-    && (/(?:19|20)\d{2}[.年/-]/.test(metadata)||/(?:前端|后端|开发|工程师|经理|主管|负责人|产品|设计|教师|顾问)/.test(metadata))
+    && ![title, metadata].some(line => orderedMarker.test(line) || unorderedMarker.test(line))
+    && (/^(?:岗位|职位|工作时间|任职时间)\s*[:：]/.test(metadata) ||
+      /(?:19|20)\d{2}[.年/-]/.test(metadata) || /(?:工程师|经理|主管|负责人|教师|顾问)$/.test(metadata))
     && !replyHeadings.has(title.replace(/[：:]$/,'')))
   const bodyLines=hasResumeHeader?lines.filter((_,index)=>index!==first&&index!==metadataIndex):lines
   const blocks=parseReplyBlocks(bodyLines)
+  const caret = <span className="caret" aria-hidden="true" />
   return <div className={`assistant-reply${validationFailure?' assistant-reply-error':''}`} role={validationFailure?'alert':undefined}>
     {validationFailure&&<strong className="assistant-reply-error-title">本次回复未通过服务端校验</strong>}
     {hasResumeHeader&&<header className="assistant-resume-heading"><h3>{title}</h3><p>{metadata}</p></header>}
-    {blocks.map((block,index)=><section className={block.heading?'assistant-reply-section':'assistant-reply-block'} key={index}>
+    {streaming && !blocks.length && caret}
+    {blocks.map((block,index)=>{
+      const atEnd = streaming && index === blocks.length - 1
+      return <section className={block.heading?'assistant-reply-section':'assistant-reply-block'} key={index}>
       {block.heading&&<h4>{block.heading}</h4>}
-      {block.items&&block.list==='ordered'?<ol>{block.items.map((item,itemIndex)=><li key={itemIndex}>{item}</li>)}</ol>
-        :block.items&&block.list==='unordered'?<ul>{block.items.map((item,itemIndex)=><li key={itemIndex}>{item}</li>)}</ul>
+      {block.items&&block.list==='ordered'?<ol>{block.items.map((item,itemIndex)=><li key={itemIndex} value={item.number}>{item.text}{atEnd && itemIndex === block.items!.length - 1 && caret}</li>)}</ol>
+        :block.items&&block.list==='unordered'?<ul>{block.items.map((item,itemIndex)=><li key={itemIndex}>{item.text}{atEnd && itemIndex === block.items!.length - 1 && caret}</li>)}</ul>
         :block.quote?<blockquote>{block.body.split('\n').map(line=>line.replace(/^>\s?/, '')).join('\n')}</blockquote>
-        :block.body&&<p>{block.body}</p>}
-    </section>)}
+        :block.body ? <p>{block.body}{atEnd && caret}</p> : atEnd && caret}
+    </section>})}
   </div>
 }
-function RunProgress({ run }: { run: Run }) {
-  const [expanded, setExpanded] = useState(true)
-  const progress = run.progress.slice(0, run.cursor)
-  const answer = run.response.slice(0, Math.max(0, run.cursor - run.progress.length))
-  return <MessageRow role="assistant">
-    <details className="progress" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>{run.status === 'paused' ? '已暂停' : `正在${run.skill === '自由对话' ? '整理回复' : run.skill}`}{run.status === 'running' && <span className="dots" aria-hidden="true"><i /><i /><i /></span>}</summary>
-      <div className="progress-copy" data-testid="progress-copy">{progress}{run.status === 'running' && !answer && <span className="caret" aria-hidden="true" />}</div>
-    </details>
-    {answer && <><AssistantReply text={answer} />{run.status === 'running' && <span className="caret" aria-hidden="true" />}</>}
-  </MessageRow>
-}
-
 type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel'
 
-function RewritePrompt({ message, command }: {
+function RewritePrompt({ message, command, stream }: {
   message: Session['messages'][number]
+  stream?: { generation: number; text: string; reconnecting?: boolean }
   command: (run: string, generation: number, action: RewriteAction, jd?: string) => Promise<void>
 }) {
   const [jd, setJd] = useState('')
@@ -95,7 +111,8 @@ function RewritePrompt({ message, command }: {
   const status = message.rewrite_status
   const pending = status === 'queued' || status === 'running'
   if (!message.rewrite_run) return null
-  if (status !== 'waiting_input' && !pending) return null
+  if (status === 'cancelled') return <MessageRow role="assistant"><span role="status">已取消改写</span></MessageRow>
+  if (!pending && status !== 'waiting_input') return null
   const run = message.rewrite_run
   const generation = message.rewrite_generation ?? 1
   const invoke = async (action: RewriteAction) => {
@@ -107,43 +124,93 @@ function RewritePrompt({ message, command }: {
     finally { setBusy(false) }
   }
   if (pending) return <MessageRow role="assistant">
-    <section className="rewrite-streaming" aria-label="AI 正在生成改写建议">
-      <div className="rewrite-streaming-heading"><span role="status">正在生成改写建议</span><span className="dots" aria-hidden="true"><i /><i /><i /></span></div>
-      {message.rewrite_stream_text
-        ? <><AssistantReply text={message.rewrite_stream_text} /><span className="caret" aria-hidden="true" /></>
-        : <p className="muted">正在连接模型并整理简历内容…</p>}
-      <Button className="rewrite-cancel-button" tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消生成</Button>
-      {error && <p role="alert">{error}</p>}
+    <section className="rewrite-reply-card" aria-busy="true">
+      <strong role="status">正在生成改写建议</strong>
+      <RewriteSectionTitle title={message.section_title} />
+      {stream?.reconnecting && <p role="status">连接中断，正在重连…</p>}
+      {stream?.generation === generation ? <AssistantReply text={stream.text} streaming /> :
+        <span className="caret" aria-hidden="true" />}
     </section>
+    <div className="rewrite-suggestion-actions">
+      {message.rewrite_mode === 'targeted' && <Button tone="quiet" disabled={busy}
+        onClick={() => void invoke('continue_general')}>改为通用优化</Button>}
+      <Button className="rewrite-cancel-button" tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消改写</Button>
+    </div>
+    {error && <p role="alert">{error}</p>}
   </MessageRow>
 
-  if (status !== 'waiting_input') return null
-  const resolved = message.jd_action === 'continue_general' ? '已改为通用优化' : '已补充'
   return <MessageRow role="assistant">
     <section className="w-[min(440px,100%)] rounded-xl border border-line bg-white p-3 text-xs"
       aria-label="补充岗位描述">
       <div className="mb-2 flex items-center gap-2">
         <strong>补充岗位描述</strong>
-        {status === 'waiting_input' ? <Tag color="gold">等待补充</Tag>
-          : <Tag>{status === 'cancelled' ? '已取消' : status === 'failed' ? '未完成' : pending ? `${resolved} · 处理中` : resolved}</Tag>}
+        <Tag color="gold">等待补充</Tag>
       </div>
-      {status === 'waiting_input' && <>
-        <p className="mb-2 text-muted">补充岗位描述后，我可以按岗位要求调整这段。</p>
-        <Input.TextArea aria-label="岗位 JD" placeholder="粘贴岗位职责与任职要求…" rows={3}
-          maxLength={6000} value={jd} disabled={busy} onChange={event => setJd(event.target.value)} />
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button tone="primary" disabled={busy || !jd.trim()} onClick={() => void invoke('supply_jd')}>补充并继续</Button>
-          <Button disabled={busy} onClick={() => void invoke('continue_general')}>改为通用优化</Button>
-          <Button tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消</Button>
-        </div>
-      </>}
+      <p className="mb-2 text-muted">补充岗位描述后，我可以按岗位要求调整这段。</p>
+      <Input.TextArea aria-label="岗位 JD" placeholder="粘贴岗位职责与任职要求…" rows={3}
+        maxLength={6000} value={jd} disabled={busy} onChange={event => setJd(event.target.value)} />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button tone="primary" disabled={busy || !jd.trim()} onClick={() => void invoke('supply_jd')}>补充并继续</Button>
+        <Button disabled={busy} onClick={() => void invoke('continue_general')}>改为通用优化</Button>
+        <Button tone="quiet" disabled={busy} onClick={() => void invoke('cancel')}>取消</Button>
+      </div>
       {error && <p role="alert">{error}</p>}
     </section>
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, compare, openFile, rewriteCommand }: {
+function RewriteSectionTitle({ title }: { title?: string }) {
+  if (!title || title === '待确认范围') return null
+  const name = title.replace(/（第 \d+ 页）$/, '')
+  const date = /\s+((?:19|20)\d{2}[.年/-].*)$/.exec(name)
+  const heading = date ? name.slice(0, date.index) : name
+  const [company, ...role] = heading.split(/\s*[｜|丨]\s*|\s+[—–·-]\s+/)
+  return <header className="assistant-resume-heading">
+    <h3>{company}</h3>
+    {role.length > 0 && <p>{role.join(' · ')}</p>}
+    {date && <p>{date[1]}</p>}
+  </header>
+}
+
+function RewriteReply({ message, compare, continueRewrite }: {
+  message: Session['messages'][number]
+  compare: (id: string) => void
+  continueRewrite: (id: string) => void
+}) {
+  const id = message.suggestion_id!
+  if (message.suggestion_state === 'applied') return <div className="rewrite-reply-card rewrite-applied-card">
+    <strong className="rewrite-suggestion-state">已应用{message.applied_version != null && ' · v' + message.applied_version}</strong>
+    <Button tone="quiet" onClick={() => compare(id)}>撤销修改</Button>
+  </div>
+  if (message.suggestion_state === 'undone' || message.suggestion_state === 'withdrawn') {
+    return <span className="rewrite-suggestion-state">{message.suggestion_state === 'undone' ? '已撤销' : '已撤回'}</span>
+  }
+  return <section className="rewrite-reply-card" aria-label="改写建议">
+    <header className="rewrite-suggestion-actions">
+      <strong>AI 改写建议</strong><Tag color="blue">{message.suggestion_state === 'needs_review' ? '待核对' : '待确认'}</Tag>
+    </header>
+    <RewriteSectionTitle title={message.section_title} />
+    <div className="resume-comparison-grid">
+      <article className="resume-comparison-pane resume-comparison-original">
+        <strong>原文</strong><AssistantReply text={message.before_text ?? ''} />
+      </article>
+      <article className="resume-comparison-pane resume-comparison-proposed">
+        <strong>AI 改写建议</strong><AssistantReply text={message.text} />
+      </article>
+    </div>
+    <div className="rewrite-suggestion-actions">
+      <Button tone="primary" onClick={() => compare(id)}>
+        {message.suggestion_state === 'needs_review' ? '查看对比' : '对比并替换'}
+      </Button>
+      <Button onClick={() => continueRewrite(id)}>继续优化</Button>
+    </div>
+  </section>
+}
+
+export function Conversation({ session, openJob, compare, openFile, rewriteCommand, rewriteStreams, continueRewrite }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; compare: (id: string) => void
+  rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
+  continueRewrite: (id: string) => void
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {
   const viewport = useRef<HTMLDivElement>(null)
@@ -151,7 +218,7 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
   const [showLatest, setShowLatest] = useState(false)
   useEffect(() => {
     if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
-  }, [session.messages, session.run?.cursor])
+  }, [session.messages, rewriteStreams])
   return <section className="conversation" aria-label="对话">
     <div className="conversation-scroll" ref={viewport} onScroll={() => {
       const el = viewport.current
@@ -176,23 +243,12 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
               {message.shortcut_ids?.map(id => <Chip key={id}>{rewriteShortcuts.find(item => item.id === id)?.label ?? id}</Chip>)}
             </div>}
           </div>}
-          {message.text && (message.role === 'user'
+          {!message.suggestion_id && message.text && (message.role === 'user'
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
-          {message.suggestion_id && <div className="rewrite-suggestion-actions">
-            {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
-              <span className={`rewrite-suggestion-state state-${message.suggestion_state}`}>
-                {({ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' } as Record<string, string>)[message.suggestion_state ?? '']}
-                {message.suggestion_state === 'applied' && message.applied_version != null && ` · v${message.applied_version}`}
-              </span>}
-            <button type="button" className="rewrite-suggestion-link" onClick={() => compare(message.suggestion_id!)}>
-              {message.suggestion_state === 'applied' ? '查看改写记录'
-                : message.suggestion_state === 'withdrawn' || message.suggestion_state === 'undone' ? '查看历史记录'
-                  : '查看对比'}
-            </button>
-          </div>}
-          {message.role === 'assistant' && message.text && <div className="message-actions">
+          {message.suggestion_id && <RewriteReply message={message} compare={compare} continueRewrite={continueRewrite} />}
+          {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
               onClick: ({ key }) => { if (key === 'copy' && navigator.clipboard) void navigator.clipboard.writeText(message.text) },
             }}>
@@ -201,9 +257,8 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
           </div>}
           {message.partial && <small className="muted">回复未完成</small>}
         </MessageRow>
-          {message.role === 'user' && <RewritePrompt message={message} command={rewriteCommand} />}
+          {message.role === 'user' && <RewritePrompt message={message} command={rewriteCommand} stream={rewriteStreams[message.rewrite_run ?? ""]} />}
         </Fragment>)}
-        {session.run && <RunProgress key={session.run.id} run={session.run} />}
       </div>
     </div>
     {showLatest && <Button className="jump-latest" onClick={() => {
