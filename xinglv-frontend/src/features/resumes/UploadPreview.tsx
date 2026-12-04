@@ -246,10 +246,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>
     </div>
     {error && <p role="alert">{error}</p>}
-    {reference && <div className="resume-file-strip" aria-label="本轮简历引用">
+    {reference && <div className="resume-file-strip composer-reference-strip" aria-label="本轮简历引用">
       {reference.section ? <>
         <Tag color="blue" closable onClose={event => { event.preventDefault(); selectReference(undefined) }}>
-          <span className="inline-block max-w-[min(26ch,40vw)] truncate align-bottom" title={reference.section.title}>
+          <span className="composer-tag-label" title={reference.section.title}>
             {shortSectionTitle}
           </span>
         </Tag>
@@ -258,13 +258,13 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           if (reference.section) selectReference({ ...reference, section: {
             ...reference.section, shortcutIds: reference.section.shortcutIds.filter(item => item !== id),
           } })
-        }}>{rewriteShortcuts.find(item => item.id === id)?.label}</Tag>)}
+        }}><span className="composer-tag-label">{rewriteShortcuts.find(item => item.id === id)?.label}</span></Tag>)}
       </> : reference.blocks.length ? reference.blocks.map(block =>
         <Tag key={block.anchor} closable title={block.text} onClose={event => {
           event.preventDefault()
           const blocks = reference.blocks.filter(item => item.anchor !== block.anchor)
           selectReference(blocks.length ? { ...reference, blocks } : undefined)
-        }}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 24)}`}</Tag>)
+        }}><span className="composer-tag-label" title={block.text}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 120)}`}</span></Tag>)
         : <Tag closable title={reference.name} onClose={event => { event.preventDefault(); selectReference(undefined) }}>
           {`整份简历 · ${reference.name.slice(0, 24)}`}
         </Tag>}
