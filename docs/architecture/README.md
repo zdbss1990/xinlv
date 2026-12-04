@@ -113,6 +113,31 @@
 
 ---
 
+
+### 08. 简历改写可靠性改造路线图与 TODO
+
+**文件：** [Xinglv-Resume-Rewrite-Implementation-Roadmap-v1.0.md](./Xinglv-Resume-Rewrite-Implementation-Roadmap-v1.0.md)
+
+**回答：简历改写业务应该按什么顺序落地？**
+
+定义原始资源、Chunk / Segment、上下文、模型候选、Evidence、Suggestion、Apply 和版本同步的业务不变量；按 Phase 0–7 分阶段列出实施 TODO、退出条件和交付报告。明确禁止以默认值、吞异常、静默降级或扩大选择范围掩盖业务缺陷。
+
+### 09. 简历改写测试与业务验收规范
+
+**文件：** [Xinglv-Resume-Rewrite-Test-and-Acceptance-Plan-v1.0.md](./Xinglv-Resume-Rewrite-Test-and-Acceptance-Plan-v1.0.md)
+
+**回答：每个阶段如何证明真实业务正确？**
+
+定义 T0–T5 测试层级、固定 PDF Fixture、模型网关与 Candidate 契约测试、Chunk / Segment 测试、Evidence 与事实验证、Apply / Undo、SSE / Runtime 和端到端场景。区分 Mock 测试、真实模型测试与人工业务验收。
+
+### 10. 简历改写工程实施提示词包
+
+**文件：** [Xinglv-Resume-Rewrite-Implementation-Prompts-v1.0.md](./Xinglv-Resume-Rewrite-Implementation-Prompts-v1.0.md)
+
+**回答：如何要求代码 Agent 按业务规则实际修改代码？**
+
+提供总控提示词、Phase 0–7 阶段提示词和单 Bug 根因修复提示词。强制先复现、定位根因、修正业务逻辑、增加回归测试，再提供 Commit 和测试证据。
+
 ## 四、架构一致性约定
 
 以下规则是所有文档和后续代码实现的共同约束：
