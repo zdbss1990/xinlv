@@ -93,8 +93,11 @@ class RewriteTest(unittest.TestCase):
             print(json.dumps({"trace_id": trace, "nodes": [node[0] for node in nodes], "new_version": 2}))
 
     def test_wait_restart_replay_and_race(self):
-        candidate = Candidate(text="40% React", evidence=["React 40%"], concerns=[])
-        with patch("rewrite.rewrite_candidate", return_value=("MODEL_REPLIED", candidate)) as model:
+        def revise_current(original, *_):
+            revised = "40% React" if original == "React 40%" else "React 40%"
+            return "MODEL_REPLIED", Candidate(text=revised, evidence=[original], concerns=[])
+
+        with patch("rewrite.rewrite_candidate", side_effect=revise_current) as model:
             with TestClient(app.app) as client:
                 self.upload(client)
                 run = self.create(client, text="请结合 JD 修改")
