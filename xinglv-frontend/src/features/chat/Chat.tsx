@@ -47,7 +47,7 @@ function parseReplyBlocks(lines: string[]): ReplyBlock[] {
   }
   return blocks
 }
-function AssistantReply({ text }: { text: string }) {
+export function AssistantReply({ text }: { text: string }) {
   const normalized=text.replace(/\r\n?/g,'\n').trim(), validationFailure=normalized.includes('模型返回的结构或原文引用无法验证')
   const lines=normalized.split('\n'), first=lines.findIndex(line=>line.trim())
   const title=first>=0?cleanReplyLine(lines[first]):''
