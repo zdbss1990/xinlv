@@ -1,21 +1,57 @@
 import re
 
 
-DATE_COLUMN = re.compile(r"^(?:19|20)\d{2}(?:\s*[-./年]\s*\d{1,2}月?)?(?:\s*(?:[-–—~～到]|至(?!今)|(?=至今))\s*(?:(?:19|20)\d{2}(?:\s*[-./年]\s*\d{1,2}月?)?|至今|现在|Present))?$", re.I)
+DATE_COLUMN = re.compile(r"^(?:19|20)\\d{2}(?:\\s*[-./年]\\s*\\d{1,2}月?)?(?:\\s*(?:[-–—~～到]|至(?!今)|(?=至今))\\s*(?:(?:19|20)\\d{2}(?:\\s*[-./年]\\s*\\d{1,2}月?)?|至今|现在|Present))?$", re.I)
+
+
+def _span_metadata(spans):
+    values = []
+    for span in spans:
+        text = span.get("text", "")
+        if not text.strip():
+            continue
+        values.append({
+            "text": text,
+            "bbox": list(span.get("bbox", ())),
+            "font": span.get("font", ""),
+            "size": span.get("size"),
+            "flags": span.get("flags", 0),
+            "color": span.get("color"),
+        })
+    return values
 
 
 def extract_pdf_blocks(page, page_number):
-    """Keep line boundaries and join a right-aligned date to its title row."""
+    """Extract page-local lines with source provenance without modifying the PDF.
+
+    The legacy text/bbox/page/anchor/bold fields remain unchanged for existing
+    consumers. Additional span and layout metadata is additive and allows later
+    semantic grouping to use font hierarchy and precise source locations.
+    """
     rows = []
-    for block in page.get_text("dict", flags=0, sort=True)["blocks"]:
-        for line in block.get("lines", []):
-            text = "".join(span["text"] for span in line["spans"]).strip()
-            if text:
-                rows.append({
-                    "text": text,
-                    "bbox": line["bbox"],
-                    "bold": all(span["flags"] & 16 for span in line["spans"] if span["text"].strip()),
-                })
+    page_dict = page.get_text("dict", flags=0, sort=True)
+    for block_index, block in enumerate(page_dict.get("blocks", [])):
+        for line_index, line in enumerate(block.get("lines", [])):
+            spans = line.get("spans", [])
+            text = "".join(span.get("text", "") for span in spans).strip()
+            if not text:
+                continue
+            nonempty = [span for span in spans if span.get("text", "").strip()]
+            sizes = [span.get("size") for span in nonempty if isinstance(span.get("size"), (int, float))]
+            rows.append({
+                "text": text,
+                "bbox": list(line.get("bbox", ())),
+                "bold": bool(nonempty) and all(span.get("flags", 0) & 16 for span in nonempty),
+                "spans": _span_metadata(spans),
+                "font": nonempty[0].get("font", "") if nonempty else "",
+                "font_size": max(sizes) if sizes else None,
+                "block_index": block_index,
+                "line_index": line_index,
+            })
+
+    # Preserve the existing top-to-bottom / left-to-right ordering for compatibility.
+    # Semantic layout analysis can use the retained x/y geometry and span metadata;
+    # no lossy column merge is performed here.
     rows.sort(key=lambda row: (row["bbox"][1], row["bbox"][0]))
     titles = [row for row in rows if not DATE_COLUMN.fullmatch(row["text"])]
     consumed = set()
@@ -45,8 +81,24 @@ def extract_pdf_blocks(page, page_number):
             left = best["bbox"]
             best["text"] += "  " + row["text"]
             best["bbox"] = [min(left[0], box[0]), min(left[1], box[1]), max(left[2], box[2]), max(left[3], box[3])]
+            best["spans"].extend(row["spans"])
             consumed.add(index)
-    return [
-        {"text": row["text"], "bbox": row["bbox"], "page": page_number, "anchor": f"page:{page_number}:line:{index + 1}"}
-        for index, row in enumerate(rows) if index not in consumed
-    ]
+
+    result = []
+    for index, row in enumerate(rows):
+        if index in consumed:
+            continue
+        result.append({
+            "text": row["text"],
+            "bbox": row["bbox"],
+            "page": page_number,
+            "anchor": f"page:{page_number}:line:{index + 1}",
+            "bold": row["bold"],
+            "font": row["font"],
+            "font_size": row["font_size"],
+            "spans": row["spans"],
+            "block_index": row["block_index"],
+            "line_index": row["line_index"],
+            "read_order": len(result),
+        })
+    return result
