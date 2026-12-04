@@ -107,6 +107,8 @@
     padding: 3px 7px; border-radius: 4px; color: #3158c9; font-size: 11px;
   }
   .pdf-chunk-toolbar button:hover { background: #edf2ff; }
+  .assistant-reply-error { padding: 12px 14px; border: 1px solid #f0c9c5; border-radius: 10px; background: #fff8f7; color: #873b34; }
+  .assistant-reply-error-title { display: block; margin-bottom: 4px; color: #a33d34; font-size: 12px; font-weight: 650; }
   .assistant-reply { display: grid; gap: 10px; color: var(--color-ink); line-height: 1.75; }
   .assistant-reply-block p, .assistant-reply-section p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .assistant-reply-section {
@@ -181,6 +183,13 @@
   .skill-control select { @apply border-0 bg-transparent py-0; min-height: 27px; }
   .chip { @apply inline-flex items-center overflow-hidden rounded-md bg-selected text-brand; font-size: 12px; }
   .chip > * { @apply px-2 py-1; }
+  .composer-chips { min-width: 0; overflow: visible; align-items: center; }
+  .composer-chips .chip { max-width: min(280px, 65vw); min-width: 0; }
+  .composer-chips .chip > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .composer-reference-strip { min-width: 0; flex-wrap: wrap; overflow: visible; align-items: center; row-gap: 6px; }
+  .composer-reference-strip .ant-tag { display: inline-flex; align-items: center; max-width: min(100%, 280px); min-width: 0; margin-inline-end: 0; }
+  .composer-reference-strip .composer-tag-label { display: inline-block; max-width: 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  .composer-reference-strip .ant-tag-close-icon { flex: 0 0 auto; }
   .chip .chip-remove { @apply pl-0 pr-1.5; }
   .muted { @apply text-muted; }
   .empty { @apply rounded-lg border border-line p-5 text-muted; }
