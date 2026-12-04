@@ -102,6 +102,53 @@ def group_blocks(blocks):
     return slices
 
 
+
+
+def build_business_chunks(slices):
+    """Aggregate page-local visual slices into complete semantic business chunks.
+
+    A chunk is the parent business unit (e.g. one employer or one project).
+    Its segments remain page-local so PDF highlighting never spans pages.
+    """
+    grouped = {}
+    order = []
+    for section in slices:
+        chunk_id = section.get("logical_id") or section["id"]
+        if chunk_id not in grouped:
+            grouped[chunk_id] = {
+                "chunk_id": chunk_id,
+                "section": section.get("kind", ""),
+                "title": re.sub(r"（第 \d+ 页）$", "", section.get("title", "")),
+                "content_parts": [],
+                "source_pages": [],
+                "segments": [],
+                "confirmed": True,
+            }
+            order.append(chunk_id)
+        chunk = grouped[chunk_id]
+        text = section.get("text", "").strip()
+        if text:
+            chunk["content_parts"].append(text)
+        page = section.get("page")
+        if page is not None and page not in chunk["source_pages"]:
+            chunk["source_pages"].append(page)
+        chunk["segments"].append({
+            "segment_id": section.get("slice_id") or section["id"],
+            "type": "page_slice",
+            "page": page,
+            "text": text,
+            "anchors": list(section.get("anchors", [])),
+            "regions": list(section.get("regions", [])),
+        })
+        chunk["confirmed"] = chunk["confirmed"] and bool(section.get("confirmed"))
+    result = []
+    for chunk_id in order:
+        chunk = grouped[chunk_id]
+        chunk["source_pages"].sort()
+        chunk["content"] = "\\n".join(chunk.pop("content_parts"))
+        result.append(chunk)
+    return result
+
 def load_document(conn, session, source):
     row = conn.execute("""
       SELECT a.blocks, r.name AS filename, r.status, r.removed
