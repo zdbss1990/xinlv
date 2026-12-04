@@ -8,21 +8,21 @@ if (-not (Test-Path $Python)) {
     if ($PythonCommand) {
         $Python = $PythonCommand.Source
     } else {
-        Write-Error "找不到 Python。请先按 README 创建 .venv 并安装后端依赖。"
+        Write-Error "Python was not found. Create .venv and install backend requirements first."
         exit 1
     }
 }
 
 Write-Host ""
-Write-Host "行履本地数据库安全清理" -ForegroundColor Cyan
-Write-Host "注意：请先在运行 npm run dev 的终端按 Ctrl+C 停止前后端。"
-Write-Host "本操作会备份 SQLite 数据库，然后清空当前数据库。"
-Write-Host "备份中包含上传的 PDF 原件、简历记录和历史版本。"
-Write-Host "清理后应用内的旧记录不会自动显示；备份不会被删除。"
+Write-Host "Xinglv local database reset" -ForegroundColor Cyan
+Write-Host "Stop the services started by npm run dev (press Ctrl+C) before continuing."
+Write-Host "The current SQLite database will be backed up and then removed."
+Write-Host "The backup includes uploaded PDF files, resume records, and version history."
+Write-Host "The backup will be kept under the repository backups folder."
 Write-Host ""
 
 & $Python $ResetScript
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "数据库清理未完成，请检查上方错误信息。"
+    Write-Error "Database reset failed. Review the error messages above."
     exit $LASTEXITCODE
 }
