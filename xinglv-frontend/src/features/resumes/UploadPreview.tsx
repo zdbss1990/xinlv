@@ -17,14 +17,16 @@ const endpoint = '/api/uploads'
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options)
   const raw = await response.text()
-  let data: { detail?: string }
-  try { data = JSON.parse(raw) as { detail?: string } }
+  let data: unknown
+  try { data = JSON.parse(raw) as unknown }
   catch {
     const requestId = response.headers.get('X-Request-ID')
     throw new Error(`服务端返回非 JSON 响应（HTTP ${response.status}，Request ID: ${requestId ?? '未提供'}）。请检查对应后端日志。`)
   }
-  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : '请求失败')
-  return data
+  const detail = data && typeof data === 'object' && 'detail' in data && typeof data.detail === 'string'
+    ? data.detail : undefined
+  if (!response.ok) throw new Error(detail ?? '请求失败')
+  return data as T
 }
 
 function uploadFile(file: File, sessionId: string, progress: (percent: number) => void) {
