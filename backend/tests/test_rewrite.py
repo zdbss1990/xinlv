@@ -236,9 +236,11 @@ class RewriteTest(unittest.TestCase):
         with TestClient(app.app) as client:
             with fitz.open() as pdf:
                 page = pdf.new_page()
-                page.insert_text((40, 50), "教育经历")
-                page.insert_text((40, 80), "北京理工大学 本科 计算机科学与技术 2018-2022")
-                page.insert_text((40, 110), "上海交通大学 硕士 软件工程 2022-2025")
+                # Use a CJK-capable PDF font so the fixture contains real Chinese
+                # text rather than Helvetica's unsupported-glyph placeholders.
+                page.insert_text((40, 50), "教育经历", fontname="china-s")
+                page.insert_text((40, 80), "北京理工大学 本科 计算机科学与技术 2018-2022", fontname="china-s")
+                page.insert_text((40, 110), "上海交通大学 硕士 软件工程 2022-2025", fontname="china-s")
                 original = pdf.tobytes()
             uploaded = client.post(
                 "/api/uploads?session_id=education-regression",

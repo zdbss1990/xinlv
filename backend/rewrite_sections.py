@@ -75,7 +75,7 @@ def group_blocks(blocks):
             "text": text,
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
-            "body_text": "\n".join(lines[1:]).strip() if heading else text,
+            "body_text": "\n".join(lines[1:]).strip() if heading or project or employment else text,
         })
 
     slices = []

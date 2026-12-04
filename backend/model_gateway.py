@@ -43,7 +43,9 @@ class ModelGatewayError(Exception):
 
 
 def settings():
-    base = os.getenv("XINGLV_MODEL_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/")
+    # An unset or blank base URL uses the provider default; a missing API key
+    # is then reported consistently as MODEL_UNCONFIGURED by _post().
+    base = os.getenv("XINGLV_MODEL_BASE_URL", DEFAULT_BASE_URL).strip().rstrip("/") or DEFAULT_BASE_URL
     model = os.getenv("XINGLV_MODEL_NAME", DEFAULT_MODEL).strip()
     key = os.getenv("XINGLV_MODEL_API_KEY", "").strip()
     parsed = urlparse(base)
