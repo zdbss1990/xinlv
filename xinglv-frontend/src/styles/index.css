@@ -109,18 +109,20 @@
   .pdf-chunk-toolbar button:hover { background: #edf2ff; }
   .assistant-reply-error { padding: 12px 14px; border: 1px solid #f0c9c5; border-radius: 10px; background: #fff8f7; color: #873b34; }
   .assistant-reply-error-title { display: block; margin-bottom: 4px; color: #a33d34; font-size: 12px; font-weight: 650; }
-  .assistant-reply { display: grid; gap: 10px; color: var(--color-ink); line-height: 1.75; }
+  .assistant-reply { display: grid; gap: 10px; color: var(--color-ink); line-height: 1.75; min-width: 0; }
+  .assistant-resume-heading { display: grid; gap: 5px; padding: 12px 14px 10px; border: 1px solid #dce5fb; border-radius: 11px 11px 0 0; background: #f7f9ff; }
+  .assistant-resume-heading h3 { margin: 0; color: #202b45; font-size: 15px; line-height: 1.45; font-weight: 700; overflow-wrap: anywhere; }
+  .assistant-resume-heading p { margin: 0; color: #5a6b8d; font-size: 12px; line-height: 1.5; }
+  .assistant-resume-heading + .assistant-reply-section { border-top: 0; border-radius: 0 0 11px 11px; }
   .assistant-reply-block p, .assistant-reply-section p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .assistant-reply-section {
-    padding: 10px 12px; border: 1px solid #e3e9f4; border-radius: 9px; background: #fbfcff;
-  }
-  .assistant-reply-section h4 { margin: 0 0 7px; color: #3158c9; font-size: 13px; font-weight: 650; }
-  .assistant-reply ol, .assistant-reply ul { margin: 0; padding-left: 22px; }
-  .assistant-reply li { margin: 4px 0; padding-left: 2px; }
-  .assistant-reply blockquote {
-    margin: 0; padding: 9px 12px; border-left: 3px solid #9bb2f2;
-    border-radius: 0 7px 7px 0; background: #f2f5fc; color: #5c6b82; white-space: pre-wrap;
-  }
+  .assistant-reply-section { padding: 11px 14px; border: 1px solid #e3e9f4; border-radius: 9px; background: #fff; }
+  .assistant-reply-section h4 { margin: 0 0 8px; color: #202b45; font-size: 13px; font-weight: 700; }
+  .assistant-reply ol, .assistant-reply ul { margin: 0; padding-left: 25px; }
+  .assistant-reply ol { list-style: decimal; }
+  .assistant-reply ul { list-style: disc; }
+  .assistant-reply li { margin: 6px 0; padding-left: 3px; line-height: 1.7; }
+  .assistant-reply li::marker { color: #3158c9; font-weight: 650; }
+  .assistant-reply blockquote { margin: 0; padding: 9px 12px; border-left: 3px solid #9bb2f2; border-radius: 0 7px 7px 0; background: #f2f5fc; color: #5c6b82; white-space: pre-wrap; }
   .resume-comparison-title { display: grid; grid-template-columns: auto max-content; align-items: center; gap: 4px 10px; }
   .resume-comparison-title p { grid-column: 1 / -1; }
   .resume-comparison-state {
