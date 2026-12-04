@@ -56,10 +56,12 @@ class RewriteTest(unittest.TestCase):
 
     @staticmethod
     def candidate():
-        return "MODEL_REPLIED", Candidate(text="React specialist with 40% faster delivery", evidence=["React 40%"], concerns=[])
+        return "MODEL_REPLIED", Candidate(text="React 40%", evidence=["React 40%"], concerns=[])
 
     def test_apply_undo_conflict_and_original(self):
-        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
+        revised = ("MODEL_REPLIED", Candidate(text="React specialist with 40% faster delivery",
+                                                evidence=["React 40%"], concerns=[]))
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=revised) as model:
             self.upload(client)
             run = self.create(client)
             older = self.create(client)
