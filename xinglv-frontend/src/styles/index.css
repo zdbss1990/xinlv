@@ -67,9 +67,12 @@
   .pdf-block-hitbox { @apply absolute rounded-sm; }
   .pdf-block-hitbox::before {
     content: '';
-    @apply pointer-events-none absolute -inset-x-2 rounded-md border border-transparent;
-    top: var(--pdf-pad-top, 0);
-    bottom: var(--pdf-pad-bottom, 0);
+    position: absolute;
+    inset: -3px -4px;
+    pointer-events: none;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    transition: background-color 100ms ease, border-color 100ms ease;
   }
   /* Hover is segment-scoped: solid, subtle outline; selected chunk is drawn separately. */
   .pdf-block-hitbox:hover::before, .pdf-block-hitbox:focus-visible::before, .pdf-block-hitbox[data-hovered=true]::before {
