@@ -196,8 +196,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       if (file) void send(file)
     }} />
     <div className="resume-composer-toolbar">
-    {toolbar}
-    <Button className="shrink-0" tone="quiet" disabled={Boolean(uploading || pendingUpload)} onClick={() => input.current?.click()}>导入简历</Button>
+    <div className="resume-composer-actions">{toolbar}
+    <Button className="shrink-0" tone="quiet" disabled={Boolean(uploading || pendingUpload)} onClick={() => input.current?.click()}>导入简历</Button></div>
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
@@ -284,15 +284,22 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           if (instruction) addInstruction(instruction)
           setPrompt(undefined)
         }} /> : draft?.source_id === selected.id && <pre className="whitespace-pre-wrap">{draft.blocks.map(block => block.text).join('\n')}</pre>}
-      {comparison?.source_id === selected.id && <section role="dialog" aria-label="对比改写建议"
-        className="fixed right-6 top-[28vh] z-50 w-[min(440px,85vw)] rounded-lg border border-line bg-white p-3 text-xs shadow-lg">
-        <h3>对比改写建议</h3>
-        <div className="grid max-h-60 grid-cols-2 gap-2 overflow-auto">
-          <div><strong>原文</strong><p className="whitespace-pre-wrap">{comparison.before_text}</p></div>
-          <div><strong>改写建议</strong><p className="whitespace-pre-wrap">{comparison.proposed}</p></div>
+      {comparison?.source_id === selected.id && <section role="dialog" aria-modal="false" aria-label="对比改写建议"
+        className="resume-comparison">
+        <header className="resume-comparison-header">
+          <div><h3>对比改写建议</h3><p>核对原文与建议内容，确认后才会写入简历</p></div>
+          <IconButton label="关闭对比" onClick={closeComparison}>×</IconButton>
+        </header>
+        <div className="resume-comparison-grid">
+          <article className="resume-comparison-pane resume-comparison-original">
+            <strong>原文</strong><p className="whitespace-pre-wrap">{comparison.before_text}</p>
+          </article>
+          <article className="resume-comparison-pane resume-comparison-proposed">
+            <strong>改写建议</strong><p className="whitespace-pre-wrap">{comparison.proposed}</p>
+          </article>
         </div>
-        {comparison.state === 'needs_review' && <p>建议含待核对内容，不能应用。</p>}
-        <div className="flex flex-wrap gap-1">
+        {comparison.state === 'needs_review' && <p className="resume-comparison-warning">建议含待核对内容，完成核对前不能应用。</p>}
+        <footer className="resume-comparison-actions">
           <Button onClick={() => {
             setPrompt({ section: comparison.section_id, text: comparison.instruction, parent: comparison.id, shortcutIds: comparison.shortcut_ids })
             closeComparison()
@@ -303,8 +310,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
             onClick={() => void settleSuggestion('withdraw')}>撤回建议</Button>}
           {comparison.state === 'applied' && <Button disabled={commandBusy}
             onClick={() => void settleSuggestion('undo')}>撤销修改</Button>}
-          <Button tone="quiet" onClick={closeComparison}>关闭</Button>
-        </div>
+          <Button tone="quiet" onClick={closeComparison}>稍后处理</Button>
+        </footer>
       </section>}
       {!selected.has_pdf && draft?.source_id === selected.id && (draft.blocks.length ?
         <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :

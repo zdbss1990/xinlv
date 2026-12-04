@@ -2,7 +2,7 @@ import { Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useEffect, useRef, useState, Fragment, type ReactNode } from 'react'
-import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
@@ -120,6 +120,13 @@ export function Conversation({ session, openJob, compare, openFile, rewriteComma
             {['applied', 'withdrawn', 'undone', 'needs_review'].includes(message.suggestion_state ?? '') &&
               <small>{{ applied: '已应用', withdrawn: '已撤回', undone: '已撤销', needs_review: '待核对' }[message.suggestion_state ?? '']}{message.suggestion_state === 'applied' && message.applied_version != null && ` · v${message.applied_version}`}</small>}
             <Button tone="quiet" onClick={() => compare(message.suggestion_id!)}>对比并替换</Button>
+          </div>}
+          {message.role === 'assistant' && message.text && <div className="message-actions">
+            <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
+              onClick: ({ key }) => { if (key === 'copy' && navigator.clipboard) void navigator.clipboard.writeText(message.text) },
+            }}>
+              <span><IconButton label="更多回复操作"><Ellipsis size={16} /></IconButton></span>
+            </Dropdown>
           </div>}
           {message.partial && <small className="muted">回复未完成</small>}
         </MessageRow>
