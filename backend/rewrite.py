@@ -392,7 +392,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
         if state in {"applied", "undone"}:
             resume = linked["resume_id"] if linked else str(uuid.uuid4())
-            content = "\n\n".join((item["title"] + "\n" if section.get("has_heading") else "") + item["text"] for item in sections)
+            content = "\n\n".join((section["title"] + "\n" if section.get("has_heading") else "") + item["text"] for item in sections)
             version = write_version(conn, resume, version, name, content, exists=bool(linked))
             if not linked:
                 conn.execute("INSERT INTO rewrite_documents VALUES(?,?)", (row["source_id"], resume))
