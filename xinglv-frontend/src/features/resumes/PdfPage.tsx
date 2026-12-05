@@ -31,9 +31,9 @@ class PdfStandardFontReader {
   }
 }
 
-export function openResumePdf(id: string) {
+export function openResumePdf(id: string, versionUrl?: string) {
   return getDocument({
-    url: '/api/uploads/' + encodeURIComponent(id) + '/pdf',
+    url: versionUrl ?? '/api/uploads/' + encodeURIComponent(id) + '/pdf',
     CMapReaderFactory: PdfCMapReader,
     StandardFontDataFactory: PdfStandardFontReader,
     useWorkerFetch: false,
@@ -56,6 +56,7 @@ export type ResumeSection = {
   id: string; logical_id?: string; parent_id?: string | null; slice_id?: string; page?: number
   title: string; kind: string; text: string; confirmed: boolean
   rewrite_blocked?: boolean
+  native_replacement?: boolean
   body_regions?: ResumeSection["regions"]
   anchors?: string[]
   regions: { page: number; bbox: NonNullable<ResumeBlock['bbox']> }[]
@@ -175,7 +176,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
 
       {frame && sections.flatMap(section => {
         const original = originalSections.find(item => item.id === section.id)
-        if (!original || original.text === section.text) return []
+        if (section.native_replacement || !original || original.text === section.text) return []
         const regions = (original.body_regions ?? original.regions).filter(region => region.page === page)
         if (!regions.length) return []
         const before = original.text.split(/\r?\n/)
@@ -269,7 +270,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
   </section>
 }
 
-export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: ResumeChunk[]; header: ReactNode } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'zoom' | 'hoveredSegmentId' | 'selectedChunk' | 'onHover' | 'onSelectChunk'>) {
+export function PdfPage({ id, chunks, header, versionUrl, ...props }: { id: string; versionUrl?: string; chunks: ResumeChunk[]; header: ReactNode } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'zoom' | 'hoveredSegmentId' | 'selectedChunk' | 'onHover' | 'onSelectChunk'>) {
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string>()
   const [selectedChunk, setSelectedChunk] = useState<{ chunkId: string; sectionId: string }>()
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
@@ -305,11 +306,13 @@ export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: 
   useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunk(undefined) }, [id, props.revision])
   useEffect(() => {
     let mounted = true
-    const task = openResumePdf(id)
+    setError(false)
+    setPdf(undefined)
+    const task = openResumePdf(id, versionUrl)
     void task.promise.then(document => { if (mounted) setPdf(document) })
       .catch(() => { if (mounted) setError(true) })
     return () => { mounted = false; void task.destroy() }
-  }, [id])
+  }, [id, versionUrl])
   if (error) return <p role="alert">PDF 渲染失败，请重新打开预览。</p>
   return <div>
     <div className="pdf-preview-toolbar">{header}{pdf && <nav className="pdf-page-controls" aria-label="简历预览工具栏">

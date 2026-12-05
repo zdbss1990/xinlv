@@ -27,8 +27,9 @@ export type Message = {
   before_text?: string
   suggestion_id?: string
   suggestion_state?: string
+  metric_hints?: string[]
   review_findings?: (
-    { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS'; values: string[] } |
+    { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS' | 'INSUFFICIENT_REWRITE' | 'PDF_LAYOUT_UNSAFE'; values: string[] } |
     { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }
   )[]
   chat_run?: string

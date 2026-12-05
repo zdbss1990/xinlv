@@ -1,12 +1,13 @@
 """Opt-in live DeepSeek acceptance test.
 
-Runs against the configured OpenAI-compatible endpoint. Never prints credentials
-or raw prompts/model output. Uses a synthetic resume fixture and a temporary DB.
+Runs against the configured OpenAI-compatible endpoint. Records only synthetic
+resume candidates and diagnostic IDs. Uses a temporary DB.
 """
 import hashlib
 import json
 import os
 import tempfile
+import time
 import unittest
 import uuid
 from unittest.mock import patch
@@ -28,43 +29,52 @@ class LiveModelAcceptance(unittest.TestCase):
         cls.base_url = os.getenv("XINGLV_MODEL_BASE_URL", "https://api.deepseek.com")
 
     def test_real_tags_on_long_wrapped_project(self):
-        from rewrite import SHORTCUT_TEMPLATES, review_findings, rewrite_candidate, semantic_pdf_text, unchanged_text
-        original = """项目描述：维护团队的数据管理后台，
-支持常规配置、查询与更新操作。
+        original = """# 项目经历
+项目描述：负责团队的数据管理后台，支持常规配置、查询与更新操作。
 项目业绩：
-1. 使用 Vue 搭建前端项目并维护页面配置。
-2. 封装请求模块，处理接口调用和重复请求。
-3. 将监控数据绘制为趋势图，
-方便团队查看指标变化。
-4. 比较配置文件的历史版本。
-5. 实现登录和注册页面。
-6. 支持在弹窗中查看帮助文档。
-7. 封装菜单、表格和分页组件。
-8. 实现节点选择和关联数据展示。
-9. 通过拖拽调整卡片展示顺序。
-10. 支持导出表格数据。
-11. 维护项目并完成版本更新。"""
-        semantic = semantic_pdf_text(original)
-        for tag in ("concise", "highlight_results"):
-            for template, source in ((1, original), (4, semantic)):
-                with self.subTest(tag=tag, template=template):
-                    chunks = []
-                    reason, candidate = rewrite_candidate(
-                        source, SHORTCUT_TEMPLATES[template][tag], None, chunks.append, lambda: True,
-                        template=template,
-                    )
-                    # The corpus is fully synthetic, so representative output can be audited in CI.
+1. 使用 Vue 封装 6 个菜单、表格和分页组件，负责页面交互实现。
+2. 封装请求模块，处理重复请求并维护接口调用。
+3. 将监控数据绘制为趋势图，方便团队查看指标变化。"""
+        combination = ["concise", "highlight_results", "emphasize_contribution", "quantify"]
+        cases = [(tag, [tag]) for tag in (*combination, "rephrase", "tailor_to_job")]
+        cases.extend((f"repeat-{trial}", combination) for trial in range(1, 6))
+        with tempfile.TemporaryDirectory(prefix="xinglv-live-tags-") as temp, patch.object(
+            app, "DATABASE", os.path.join(temp, "acceptance.sqlite")
+        ), TestClient(app.app) as client:
+            session = "live-tags"
+            uploaded = client.post(f"/api/uploads?session_id={session}",
+                                   files={"file": ("synthetic.md", original.encode(), "text/markdown")},
+                                   headers={"Idempotency-Key": str(uuid.uuid4())})
+            self.assertEqual(uploaded.status_code, 200)
+            source = uploaded.json()["id"]
+            section = next(section for section in client.get(f"/api/rewrite/{session}/sources/{source}").json()["sections"]
+                           if "监控数据" in section["text"])
+            for label, tags in cases:
+                with self.subTest(label=label):
+                    payload = {"source_id": source, "section_id": section["id"], "version": 0,
+                               "shortcut_ids": tags, "confirmed": True}
+                    if "tailor_to_job" in tags:
+                        payload["jd"] = "前端工程师，负责 Vue 组件维护、数据图表和接口交互。"
+                    started = time.monotonic()
+                    created = client.post(f"/api/rewrite/{session}/runs", json=payload,
+                                          headers={"Idempotency-Key": str(uuid.uuid4())})
+                    self.assertEqual(created.status_code, 202, created.text)
+                    run = created.json()["run_id"]
+                    url = f"/api/rewrite/{session}/runs/{run}"
+                    state = client.get(url).json()
+                    stream = client.get(url + "/events").text.splitlines()
+                    reply = next((message for message in client.get(f"/api/chat/{session}/messages").json()
+                                  if message["suggestion_id"] == run), {})
                     print("LIVE_TAG_EVIDENCE=" + json.dumps({
-                        "tag": tag, "template": template, "reason": reason,
-                        "input": source, "candidate": "".join(chunks),
-                        "findings": review_findings(source, candidate) if reason == "MODEL_REPLIED" else [],
-                    }, ensure_ascii=False))
-                    if template == 4:
-                        self.assertEqual(reason, "MODEL_REPLIED")
-                        self.assertGreater(len(chunks), 1)
-                        self.assertEqual("".join(chunks), candidate.text)
-                        self.assertFalse(unchanged_text(source, candidate.text))
-                        self.assertEqual(review_findings(source, candidate), [])
+                        "label": label, "tags": tags, "run_id": run,
+                        "elapsed_ms": round((time.monotonic() - started) * 1000),
+                        "first_terminal": state["reason"], "final_terminal": state["reason"],
+                        "event_ids": [int(line[4:]) for line in stream if line.startswith("id: ")],
+                        "input": section["text"], "candidate": reply.get("text"),
+                        "review_findings": reply.get("review_findings"), "metric_hints": reply.get("metric_hints"),
+                    }, ensure_ascii=False), flush=True)
+                    self.assertEqual(state["reason"], "SUGGESTION_READY")
+                    self.assertEqual(reply.get("suggestion_state"), "pending")
 
     def test_real_rewrite_suggestion_apply_and_original_pdf_immutability(self):
         with tempfile.TemporaryDirectory(prefix="xinglv-live-acceptance-") as temp:
@@ -138,7 +148,11 @@ class LiveModelAcceptance(unittest.TestCase):
                 events = [json.loads(line[6:]) for line in events_response.text.splitlines() if line.startswith("data: ")]
                 deltas = [event["delta"] for event in events if event.get("event_type") == "token_delta"]
                 self.assertGreater(len(deltas), 1, "LIVE_STREAM_DID_NOT_DELIVER_MULTIPLE_DELTAS")
-                self.assertTrue("".join(deltas) == suggestion["proposed"], "LIVE_STREAM_TEXT_DID_NOT_MATCH_SUGGESTION")
+                from rewrite import editable_units
+                units = editable_units(section["text"])
+                assembled = suggestion["proposed"].splitlines()
+                self.assertEqual("".join(deltas).strip().splitlines(),
+                                 [assembled[index][len(prefix):].strip() for index, prefix in units.values()])
                 self.assertEqual(events[-1]["reason"], "SUGGESTION_READY")
 
                 applied = client.post(
@@ -153,6 +167,8 @@ class LiveModelAcceptance(unittest.TestCase):
                 self.assertEqual(updated_document["version"], 1)
                 updated_section = next(item for item in updated_document["sections"] if item["id"] == section["id"])
                 self.assertTrue(updated_section["text"] == suggestion["proposed"], "VERSION_DID_NOT_CONTAIN_SUGGESTION")
+                self.assertTrue(updated_section["native_replacement"])
+                self.assertEqual(client.get(f"/api/rewrite/live-model-acceptance/sources/{source_id}/pdf/1").status_code, 200)
 
                 undone = client.post(
                     f"/api/rewrite/live-model-acceptance/suggestions/{run_id}/commands",

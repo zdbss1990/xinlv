@@ -14,6 +14,7 @@ def _span_metadata(spans):
             "text": text,
             "bbox": list(span.get("bbox", ())),
             "font": span.get("font", ""),
+            "origin": list(span.get("origin", ())),
             "size": span.get("size"),
             "flags": span.get("flags", 0),
             "color": span.get("color"),

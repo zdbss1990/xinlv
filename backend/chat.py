@@ -114,7 +114,7 @@ def messages(session_id: str):
                       ) END AS undone_version,
                       CASE WHEN s.state IN ('unchanged', 'needs_review') THEN (
                         SELECT json_extract(e.payload,'$.review_findings') FROM events e
-                        WHERE e.run_id=s.id AND json_extract(e.payload,'$.reason') IN ('NO_TEXT_CHANGE', 'UNVERIFIED_FACTS')
+                        WHERE e.run_id=s.id AND json_extract(e.payload,'$.reason') IN ('NO_TEXT_CHANGE', 'UNVERIFIED_FACTS', 'INSUFFICIENT_REWRITE', 'PDF_LAYOUT_UNSAFE')
                         ORDER BY e.id DESC LIMIT 1
                       ) END AS review_findings,
                       CASE WHEN s.id IS NOT NULL THEN (
@@ -122,6 +122,9 @@ def messages(session_id: str):
                         WHERE e.run_id=s.id AND json_extract(e.payload,'$.comparison_before') IS NOT NULL
                         ORDER BY e.id DESC LIMIT 1
                       ) END AS comparison_before,
+                      (SELECT json_extract(e.payload,'$.metric_hints') FROM events e
+                       WHERE e.run_id=s.id AND json_extract(e.payload,'$.metric_hints') IS NOT NULL
+                       ORDER BY e.id DESC LIMIT 1) AS metric_hints,
                       j.section_title AS section_title,j.base_version AS source_version,
                       CASE WHEN m.role='user' THEN j.shortcut_ids END AS shortcut_ids,
                       CASE WHEN m.role='user' THEN COALESCE(f.source_id, j.source_id) END AS file_id,
@@ -144,7 +147,8 @@ def messages(session_id: str):
                LEFT JOIN runs source ON source.id=COALESCE(f.source_id,j.source_id) AND source.session_id=m.session_id
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
         return [{**dict(row), "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
-                 "review_findings": json.loads(row["review_findings"] or "[]")} for row in rows]
+                 "review_findings": json.loads(row["review_findings"] or "[]"),
+                 "metric_hints": json.loads(row["metric_hints"] or "[]")} for row in rows]
 
 
 @router.post("/{session_id}/messages")

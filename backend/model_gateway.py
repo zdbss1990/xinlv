@@ -187,6 +187,8 @@ async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_ou
         raise ModelGatewayError("MODEL_NETWORK_ERROR", "模型连接中断，请重试。") from exc
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ModelGatewayError("MODEL_RESPONSE_INVALID", "模型流式响应无法解析。") from exc
+    if finish == "length":
+        raise ModelGatewayError("MODEL_OUTPUT_TRUNCATED", "模型输出达到长度限制，请缩小请求范围后重试。")
     raise ModelGatewayError("MODEL_STREAM_INCOMPLETE", "模型输出未完整结束，请缩小请求范围后重试。")
 
 

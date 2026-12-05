@@ -226,8 +226,9 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   if (!findings.length) return <p className="rewrite-review-error">此历史建议的拦截明细未记录，请继续优化后重新核对。</p>
   return <ul className="rewrite-review-error">
     {findings.map(finding => <li key={finding.code}>
-      {finding.code === 'UNSUPPORTED_LINE_QUANTITIES'
-        ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
+      {finding.code === 'INSUFFICIENT_REWRITE' ? '正文改写幅度不足，请继续优化。'
+        : finding.code === 'PDF_LAYOUT_UNSAFE' ? finding.values.join('；')
+        : finding.code === 'UNSUPPORTED_LINE_QUANTITIES' ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
         : (finding.code === 'MODEL_CONCERNS' ? '模型报告疑虑：' : '规则发现原文未包含的术语、职责词或数字：') + finding.values.join('；')}
     </li>)}
   </ul>
@@ -282,6 +283,10 @@ function RewriteReply({ message, settle, continueRewrite }: {
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
     {review && <RewriteReviewFindings findings={findings} />}
+    {Boolean(message.metric_hints?.length) && <div>
+      <strong>可补充的量化依据</strong>
+      <ul>{message.metric_hints?.map(hint => <li key={hint}>{hint}</li>)}</ul>
+    </div>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>

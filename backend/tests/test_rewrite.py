@@ -13,7 +13,7 @@ import fitz
 from fastapi.testclient import TestClient
 
 import app
-from rewrite import Candidate, CandidateTextStreamer, semantic_pdf_text, same_structure, structure_mismatch
+from rewrite import Candidate, CandidateTextStreamer, assemble_candidate, editable_units, semantic_pdf_text, same_structure, structure_mismatch
 
 
 def key(value=None):
@@ -132,8 +132,11 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("1. 使用 AntV G6 绘制节点图，点击节点展示表格数据。", source)
             self.assertIn("完整的写作单位", prompt)
             revised = source.replace("使用 AntV G6 绘制节点图，点击节点展示表格数据。",
-                                     "使用 AntV G6 绘制节点图，支持点击节点查看表格数据。")
-            payload = json.dumps({"text": revised, "evidence": ["点击节点展示表格数据。"], "concerns": []},
+                                     "点击 AntV G6 节点查看表格数据。")
+            units = editable_units(source)
+            payload = json.dumps({"evidence": ["点击节点展示表格数据。"], "unit_ids": list(units),
+                                  "text": "\n".join(revised.splitlines()[index][len(prefix):].strip()
+                                                    for index, prefix in units.values()), "concerns": []},
                                  ensure_ascii=False)
             emit(payload[:40])
             emit(payload[40:])
@@ -153,11 +156,47 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(reply["before_text"], section["text"])
             self.assertEqual(self.action(client, run, "apply", 0).json()["version"], 1)
             after = client.get(doc).json()["sections"]
-            self.assertEqual(after, [{**item, "text": reply["text"]} if item["id"] == section["id"] else item
+            self.assertEqual(after, [{**item, "text": reply["text"], "native_replacement": True} if item["id"] == section["id"] else item
                                      for item in initial])
+            applied = client.get(doc + "/pdf/1")
+            self.assertEqual(applied.status_code, 200)
+            with fitz.open(stream=applied.content, filetype="pdf") as rendered:
+                new_text = rendered[0].get_text()
+                self.assertNotIn("使用 AntV G6 绘制", new_text)
+                self.assertIn("维护项目版本。", new_text)
+                spans = [span for block in rendered[0].get_text("dict")["blocks"]
+                         for line in block.get("lines", []) for span in line["spans"]]
+                replacement = next(span for span in spans if "点击 AntV G6" in span["text"])
+                self.assertAlmostEqual(replacement["origin"][0], 40, places=1)
+                self.assertAlmostEqual(replacement["origin"][1], 45 + 4 * 22, places=1)
+                self.assertAlmostEqual(replacement["size"], 11, places=1)
             self.assertEqual(self.action(client, run, "undo", 1).json()["version"], 2)
             self.assertEqual(client.get(doc).json()["sections"], initial)
+            self.assertEqual(client.get(doc + "/pdf/2").content, original_pdf)
             self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content, original_pdf)
+
+    def test_pdf_oversized_candidate_blocks_confirmation_without_changing_version(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((40, 45), "个人优势", fontname="china-s")
+            page.insert_text((40, 85), "维护前端页面。", fontname="china-s")
+            original_pdf = pdf.tobytes()
+        revised = Candidate(text="维护前端页面，" + "持续维护页面。" * 30,
+                            evidence=["维护前端页面。"], concerns=[])
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate",
+                                                 return_value=("MODEL_REPLIED", revised)):
+            source = client.post("/api/uploads?session_id=session",
+                                 files={"file": ("resume.pdf", original_pdf)}, headers=key()).json()["id"]
+            doc = f"/api/rewrite/session/sources/{source}"
+            section = client.get(doc).json()["sections"][0]
+            self.request = {"source_id": source, "section_id": section["id"], "confirmed": True,
+                            "version": 0, "shortcut_ids": ["rephrase"]}
+            run = self.create(client)
+            reply = next(msg for msg in client.get("/api/chat/session/messages").json() if msg["suggestion_id"] == run)
+            self.assertEqual(reply["suggestion_state"], "needs_review")
+            self.assertEqual(reply["review_findings"][0]["code"], "PDF_LAYOUT_UNSAFE")
+            self.assertEqual(self.action(client, run, "apply", 0).status_code, 409)
+            self.assertEqual(client.get(doc).json()["version"], 0)
 
     def test_wait_restart_replay_and_race(self):
         def revise_current(original, *_):
@@ -248,6 +287,23 @@ class RewriteTest(unittest.TestCase):
                     self.assertEqual(self.action(client, run, "apply", 0).status_code, 409)
             self.assertEqual(client.get(self.doc).json()["version"], 0)
 
+    def test_editable_units_restore_structure_and_reject_duplicate_or_missing_ids(self):
+        original = "项目描述：开发页面。\n\n项目业绩：\n1. 完成配置。"
+        candidate = Candidate(text="实现页面开发。\n完成配置更新。", evidence=["开发页面。"],
+                              concerns=[], unit_ids=["line-1", "line-4"])
+        self.assertEqual(assemble_candidate(original, candidate),
+                         "项目描述：实现页面开发。\n\n项目业绩：\n1. 完成配置更新。")
+        for invalid in (["line-1"], ["line-1", "line-1"], ["line-4", "line-1"]):
+            self.assertIsNone(assemble_candidate(original, candidate.model_copy(update={"unit_ids": invalid})))
+
+    def test_candidate_text_streamer_ignores_nested_text_and_accepts_field_reordering(self):
+        received = []
+        stream = CandidateTextStreamer(received.append)
+        for delta in ['{"meta":{"text":"ignored"},', '"evidence":["原文"],"te', 'xt":"新', '正文"}']:
+            stream.feed(delta)
+        self.assertEqual("".join(received), "新正文")
+        self.assertTrue(stream.closed)
+
     def test_candidate_text_streamer_decodes_split_json_escapes(self):
         received = []
         stream = CandidateTextStreamer(received.append)
@@ -289,7 +345,7 @@ class RewriteTest(unittest.TestCase):
             emit('{"text":"40%')
             published.set()
             await asyncio.to_thread(finish.wait, 5)
-            emit(' React","evidence":["React 40%"],"concerns":[]}')
+            emit(' React","evidence":["React 40%"],"unit_ids":["line-1"],"concerns":[]}')
 
         with TestClient(app.app) as client, patch("chat.stream_model_reply", stream_model_reply):
             self.upload(client)
@@ -353,7 +409,7 @@ class RewriteTest(unittest.TestCase):
                 finally:
                     released.set()
             else:
-                emit('{"text":"40% React","evidence":["React 40%"],"concerns":[]}')
+                emit('{"text":"40% React","evidence":["React 40%"],"unit_ids":["line-1"],"concerns":[]}')
 
         with TestClient(app.app) as client, patch("chat.stream_model_reply", stream_model_reply):
             self.upload(client)
@@ -435,7 +491,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 4)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 5)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
@@ -449,7 +505,7 @@ class RewriteTest(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 200)
             self.assertEqual(client.get(path).json()["status"], "succeeded")
-            self.assertIn("结合已提供的岗位 JD", model.call_args.args[1])
+            self.assertIn("与 JD 对应", model.call_args.args[1])
             self.assertNotIn("精简表述", model.call_args.args[1])
             self.assertEqual(model.call_args.args[2], "React engineer")
             model.assert_called_once()

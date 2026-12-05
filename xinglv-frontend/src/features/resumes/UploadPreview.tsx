@@ -258,6 +258,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {selected.reason === 'TEXT_UNAVAILABLE_ON_SOME_PAGES' &&
         <p className="text-xs">部分页面没有可提取的文字，只能预览这些页面。</p>}
       {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+        versionUrl={rewriteDocument?.source_id === selected.id && rewriteDocument.sections.some(section => section.native_replacement)
+          ? `/api/rewrite/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
+          : undefined}
         header={previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
         revision={rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined}
         sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
