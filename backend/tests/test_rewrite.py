@@ -103,7 +103,7 @@ class RewriteTest(unittest.TestCase):
 
         async def model(prompt, source, emit):
             self.assertIn("1. 使用 AntV G6 绘制节点图，点击节点展示表格数据。", source)
-            self.assertIn("点击节点展示表格数据。", prompt)
+            self.assertIn("完整的写作单位", prompt)
             revised = source.replace("使用 AntV G6 绘制节点图，点击节点展示表格数据。",
                                      "使用 AntV G6 绘制节点图，支持点击节点查看表格数据。")
             payload = json.dumps({"text": revised, "evidence": ["点击节点展示表格数据。"], "concerns": []},

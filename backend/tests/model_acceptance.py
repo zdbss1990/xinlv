@@ -51,7 +51,7 @@ class LiveModelAcceptance(unittest.TestCase):
                     chunks = []
                     reason, candidate = rewrite_candidate(
                         source, SHORTCUT_TEMPLATES[template][tag], None, chunks.append, lambda: True,
-                        template=template, evidence_source=original,
+                        template=template,
                     )
                     # The corpus is fully synthetic, so representative output can be audited in CI.
                     print("LIVE_TAG_EVIDENCE=" + json.dumps({

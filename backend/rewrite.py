@@ -228,11 +228,10 @@ def same_structure(original, proposed):
     return structure_mismatch(original, proposed) is None
 
 
-def rewrite_candidate(original, instruction, jd, publish, is_active, *, evidence_source=None, template=PROMPT_TEMPLATE_VERSION):
+def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION):
     from chat import stream_model_reply
     from model_gateway import ModelGatewayError
 
-    source = original if evidence_source is None else evidence_source
     writing_contract = (
         "PDF 原文中的视觉折行也必须逐行保留，不要将续行并回上一行。"
         if template == 1 else
@@ -248,7 +247,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, evidence
               + writing_contract +
               "不要新增标题、段落或合并条目，不得编造数字、成果、技术、职责或事实。"
               "evidence 必须仍然是原文逐字引用，不得从改写结果生成。只返回 JSON，不要代码围栏。\n"
-              + json.dumps({"instruction": instruction, "jd": jd, **({"verbatim_evidence_source": source} if source != original else {})}, ensure_ascii=False))
+              + json.dumps({"instruction": instruction, "jd": jd}, ensure_ascii=False))
     stream = CandidateTextStreamer(publish)
 
     async def generate():
@@ -272,7 +271,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, evidence
             return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。建议正文未完整输出，请重试。"
         if mismatch := structure_mismatch(original, candidate.text):
             return "OUTPUT_INVALID", f"模型返回的结构或原文引用无法验证。{mismatch[1]}"
-        if any(not quote.strip() or quote not in source for quote in candidate.evidence):
+        if any(not quote.strip() or quote not in original for quote in candidate.evidence):
             return "OUTPUT_INVALID", "模型返回的结构或原文引用无法验证。建议引用的证据无法在原文中逐字定位，请重试。"
     except asyncio.CancelledError:
         return "CANCELLED", "已取消改写。"
@@ -372,7 +371,6 @@ def execute(run):
 
     reason, result = rewrite_candidate(
         model_input, instruction, jd if mode == "targeted" else None, publish, is_active,
-        **({"evidence_source": original} if model_input != original else {}),
         **({"template": 1} if row["prompt_template_version"] == 1 else {}),
     )
     with db() as conn:
@@ -600,7 +598,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             ).fetchone()
             evidence = json.loads(proof["payload"]).get("evidence") if proof else None
             if evidence is not None and (not same_structure(model_input, item["proposed"])
-                    or any(not quote.strip() or quote not in section["text"] for quote in evidence)
+                    or any(not quote.strip() or quote not in model_input for quote in evidence)
                     or review_findings(model_input, Candidate(text=item["proposed"], evidence=evidence, concerns=[]))):
                 raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
             section["text"] = item["proposed"]
