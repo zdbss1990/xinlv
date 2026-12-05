@@ -78,15 +78,19 @@ SHORTCUT_TEMPLATES[5] = {
 SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION] = {
     **SHORTCUT_TEMPLATES[5],
     "highlight_results": (
-        "突出原文已有成果。按交付能力和使用场景组织内容，先写实现后产品能做什么，再写技术。"
+        "突出原文已有成果。每项开头先交代用户能使用的功能，把技术与做法放到后半句。"
+        "每个能力只说一次，禁止‘开发某功能，形成某功能’这种重复。"
+        "示例：‘编写导出程序，支持下载’可组织为‘使用者可将记录下载为文件，导出由后台程序完成’。"
         "仅在原文明确交付时使用‘交付’。没有证据的效率、规模和业务收益不要补写。"
     ),
     "emphasize_contribution": (
-        "以本人有证据的实现动作组织成稿，写清负责模块、技术做法和工作边界。"
-        "使用主动动词，不把平台或团队的全部能力归给个人，也不要逐项机械加‘本人’。"
+        "以本人有证据的实现动作组织成稿，句首优先放技术动作，如接入、封装、实现或维护，再写对应功能。"
+        "示例：‘支持下载记录’可组织为‘编写后台导出程序，实现记录下载’。"
+        "保留工作边界，不把平台或团队的全部能力归给个人，也不要逐项机械加‘本人’。"
     ),
     "detailed": (
-        "以功能、技术做法和实际使用场景组成完整贡献，可以合并相邻的事实。"
+        "把零散的功能、技术做法和实际使用场景组织为完整贡献。先决定每段讲哪项工作，"
+        "再把对应证据连成一句，避免按原句顺序换词。一个主题可引用相邻的两条原文。"
         "保留可验证的技术细节，删去空泛公司介绍、重复背景和无证据的收益。"
     ),
     "rephrase": "重新选择主句和信息顺序。自然重组相关事实，可改变段落和条目数量。只换词不算完成。",
@@ -546,6 +550,12 @@ def free_draft_findings(original, candidate, shortcut_ids):
     ]
     if len(substantive) < min(2, len(paragraphs)):
         findings.append({"code": "INSUFFICIENT_REWRITE", "values": ["成稿仍接近逐句润色，缺少实质重组。"]})
+    repeated_content = any(
+        re.search(r"([\u4e00-\u9fff]{6,})(?:[^。！？；]{1,20})\1", line)
+        for line in paragraphs
+    )
+    if repeated_content:
+        findings.append({"code": "INSUFFICIENT_REWRITE", "values": ["同一句重述了相同功能，请保留一处并补清真实做法。"]})
 
     terms = unsupported_terms(original, candidate.text)
     if terms:
