@@ -371,6 +371,26 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(self.action(client, run, "apply", 0).status_code, 200)
             self.assertEqual(self.action(client, run, "undo", 1).status_code, 200)
 
+    def test_protocol_retry_streams_a_new_generation_and_publishes_once(self):
+        responses = iter([
+            '{"text":"first attempt","unit_ids":[],"evidence":["React 40%"],"concerns":[]}',
+            '{"evidence":["React 40%"],"text":"40% React","unit_ids":["line-1"],"concerns":[]}',
+        ])
+
+        async def model(_prompt, _original, emit):
+            emit(next(responses))
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", model):
+            self.upload(client)
+            run = self.create(client)
+            raw = client.get(f"/api/rewrite/session/runs/{run}/events").text
+            events = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
+            tokens = [(event["generation"], event["delta"]) for event in events if "delta" in event]
+            self.assertEqual(tokens, [(1, "first attempt"), (2, "40% React")])
+            retry = next(event for event in events if event["reason"] == "MODEL_RETRYING")
+            self.assertEqual(retry["previous_reason"], "OUTPUT_UNIT_MISMATCH")
+            self.assertEqual(sum(event["reason"] == "SUGGESTION_READY" for event in events), 1)
+
     def test_cancel_releases_model_after_jd_is_supplied(self):
         started, released = threading.Event(), threading.Event()
 

@@ -339,8 +339,12 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             "evidence、concerns、metric_hints（对象）。text 每行是完整的新正文，"
             "不含标题、固定行、空行、编号或标签前缀，程序会恢复这些内容。"
             "unit_ids 严格按下列顺序输出，每项对应 text 的一行。"
-            "仅在用户要求补充量化依据且原文缺指标时，metric_hints 以对应 ID 为键写具体补证提示，"
-            "其余情况输出空对象。融合所有写作目标，保留每条有辨识度的技术及事实。"
+            "用户要求补充量化依据时，每个没有数字且适合量化的业绩条目，在 metric_hints 留一条具体补证提示。"
+            "其它情况输出空对象。原文已有的歧义保留原表达；不要在 concerns 重复原文已有的疑点。"
+            "严格遵循 JSON 字段类型示例，示例内容和 ID 不可直接作为答案："
+            '{"text":"第一条正文\\n第二条正文","unit_ids":["line-1","line-2"],'
+            '"evidence":["原文片段"],"concerns":[],"metric_hints":{}}。'
+            "融合所有写作目标，保留每条有辨识度的技术及事实。"
             "只替换少量近义词不足以完成改写。\n"
             + json.dumps({key: source_lines[index][len(prefix):].strip()
                           for key, (index, prefix) in units.items()}, ensure_ascii=False)
@@ -507,28 +511,71 @@ def execute(run):
             if first_delta_ms is None:
                 first_delta_ms = int((time.monotonic() - started) * 1000)
 
-    reason, result = rewrite_candidate(
-        model_input, instruction, jd if mode == "targeted" else None, publish, is_active,
-        **({"template": row["prompt_template_version"]} if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
-    )
+    retryable = {
+        "OUTPUT_SCHEMA_INVALID", "OUTPUT_PROTOCOL_MISMATCH", "OUTPUT_UNIT_MISMATCH",
+        "OUTPUT_EVIDENCE_MISMATCH", "OUTPUT_FIXED_LINE", "OUTPUT_LINE_COUNT", "MODEL_OUTPUT_TRUNCATED",
+        "MODEL_STREAM_INCOMPLETE",
+    }
+    findings = []
+    retry_count = 0
+    attempt_instruction = instruction
+    while True:
+        reason, result = rewrite_candidate(
+            model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
+            **({"template": row["prompt_template_version"]}
+               if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
+        )
+        findings = review_findings(model_input, result) if reason == "MODEL_REPLIED" else []
+        unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
+        retry_reason = reason
+        if reason == "MODEL_REPLIED" and result.unit_ids:
+            if findings:
+                retry_reason = findings[0]["code"]
+            elif unchanged:
+                retry_reason = "NO_TEXT_CHANGE"
+        with db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = run_row(conn, run)
+            if current["status"] != "running" or current["generation"] != row["generation"]:
+                audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
+                return
+            try:
+                bound(conn, current)
+            except HTTPException as exc:
+                audit(conn, row, "generate_candidate", "source_changed", started)
+                fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
+                return
+            audit(conn, row, "generate_candidate", retry_reason.lower(), started,
+                  first_delta_ms=first_delta_ms, retry_count=retry_count,
+                  prompt_template_version=row["prompt_template_version"])
+            if retry_count or row["prompt_template_version"] < 5 or not (
+                reason in retryable or retry_reason != reason
+            ):
+                break
+            conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?", (run,))
+            row = run_row(conn, run)
+            checkpoint(conn, row, "running", "generate_candidate", "MODEL_RETRYING",
+                       previous_reason=retry_reason, retry_count=1)
+        retry_count += 1
+        first_delta_ms = None
+        started = time.monotonic()
+        attempt_instruction = instruction + (
+            "\n本次是重新生成。只交付合法 JSON，逐条复核正文、ID 顺序和逐字证据，"
+            "用更短的引用。保留已有事实边界，重组表达，不补写缺乏证据的事实。"
+        )
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
         if current["status"] != "running" or current["generation"] != row["generation"]:
-            audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
             return
         try:
             bound(conn, current)
-        except HTTPException as exc:
-            audit(conn, row, "generate_candidate", "source_changed", started)
-            fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
+        except HTTPException as error:
+            fail(conn, current, str(error.detail), "简历来源或版本已变化，请重新选择。")
             return
-        audit(conn, row, "generate_candidate", reason.lower(), started, first_delta_ms=first_delta_ms, retry_count=0)
         if reason != "MODEL_REPLIED":
             fail(conn, row, reason, result)
             return
-        findings = review_findings(model_input, result)
-        unchanged = unchanged_text(model_input, result.text)
         if not unchanged and not findings:
             try:
                 pdf_plan(conn, row, result.text)

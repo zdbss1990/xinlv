@@ -63,12 +63,15 @@ class LiveModelAcceptance(unittest.TestCase):
                     url = f"/api/rewrite/{session}/runs/{run}"
                     state = client.get(url).json()
                     stream = client.get(url + "/events").text.splitlines()
+                    event_data = [json.loads(line[6:]) for line in stream if line.startswith("data: ")]
+                    retry = next((event for event in event_data if event["reason"] == "MODEL_RETRYING"), None)
                     reply = next((message for message in client.get(f"/api/chat/{session}/messages").json()
                                   if message["suggestion_id"] == run), {})
                     print("LIVE_TAG_EVIDENCE=" + json.dumps({
                         "label": label, "tags": tags, "run_id": run,
                         "elapsed_ms": round((time.monotonic() - started) * 1000),
-                        "first_terminal": state["reason"], "final_terminal": state["reason"],
+                        "first_terminal": retry["previous_reason"] if retry else state["reason"],
+                        "final_terminal": state["reason"], "retry_count": int(bool(retry)),
                         "event_ids": [int(line[4:]) for line in stream if line.startswith("id: ")],
                         "input": section["text"], "candidate": reply.get("text"),
                         "review_findings": reply.get("review_findings"), "metric_hints": reply.get("metric_hints"),
@@ -146,7 +149,7 @@ class LiveModelAcceptance(unittest.TestCase):
                 events_response = client.get(events_url)
                 self.assertEqual(events_response.status_code, 200)
                 events = [json.loads(line[6:]) for line in events_response.text.splitlines() if line.startswith("data: ")]
-                deltas = [event["delta"] for event in events if event.get("event_type") == "token_delta"]
+                deltas = [event["delta"] for event in events if event.get("event_type") == "token_delta" and event["generation"] == state["generation"]]
                 self.assertGreater(len(deltas), 1, "LIVE_STREAM_DID_NOT_DELIVER_MULTIPLE_DELTAS")
                 from rewrite import editable_units
                 units = editable_units(section["text"])
