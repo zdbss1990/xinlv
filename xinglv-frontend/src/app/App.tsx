@@ -6,6 +6,7 @@ import { Composer, Conversation } from '../features/chat/Chat'
 import { defaultSlots, initialSessions, restoreSessions, type Message, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
+import { ResumeGallery, type UploadHistoryItem } from '../features/resumes/ResumeGallery'
 import { ResumeDrawer } from '../features/resumes/ResumeDrawer'
 import { rewriteRequest, subscribeRewrite, type RewriteDocument, type RewriteRun, type RewriteSuggestion, type SuggestionAction, type SuggestionResult } from '../features/resumes/rewriteApi'
 import { UploadPreview, type ResumeReference } from "../features/resumes/UploadPreview"
@@ -280,6 +281,21 @@ export function App() {
     setSelected(id)
     setPage('workspace')
   }
+  const editHistoryResume = (item: UploadHistoryItem) => {
+    setSessions(current => current.some(entry => entry.id === item.session_id) ? current
+      : [{ id: item.session_id, title: item.name, messages: [] }, ...current])
+    selectSession(item.session_id)
+    setRequestedPreview({ id: item.id })
+    openResumeDrawer()
+  }
+  const removeHistoryResume = (item: UploadHistoryItem) => {
+    if (sessionStorage.getItem(`preview:${item.session_id}`) === item.id) {
+      sessionStorage.removeItem(`preview:${item.session_id}`)
+    }
+    setRequestedPreview(current => current?.id === item.id ? undefined : current)
+    selectResumeReference(resumeReference?.id === item.id ? undefined : resumeReference)
+    void refreshAfterSuggestion().catch(cause => setImportError(String(cause)))
+  }
   const newSession = () => {
     const id = crypto.randomUUID()
     setSessions(current => [{ id, title: '新对话', messages: [] }, ...current])
@@ -386,7 +402,11 @@ export function App() {
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />
-          : page === 'resumes' ? <Resumes key={resumeDraft?.id ?? 'library'} initialDraft={resumeDraft} importResume={importResume} resumes={resumeLibrary} remove={removeResume} save={persistResume} />
+           : page === 'resumes' ? (resumeDraft
+            ? <Resumes key={resumeDraft.id} initialDraft={resumeDraft} importResume={importResume} resumes={resumeLibrary} remove={removeResume} save={persistResume} />
+            : <ResumeGallery sessionId={session.id}
+              historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()}
+              edit={editHistoryResume} removed={removeHistoryResume} />)
           : page === 'interviews' ? <Interviews key={interviewTitle ?? retest ?? 'interviews'} records={records} resumes={resumeLibrary} initialTitle={interviewTitle} retest={retest}
             save={record => setRecords(current => [record, ...current.filter(item => item.id !== record.id)])}
             addLearning={addLearning} openDocument={title => { navigate('knowledge'); setDocument(title) }} />

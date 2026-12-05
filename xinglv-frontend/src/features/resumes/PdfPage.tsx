@@ -31,6 +31,15 @@ class PdfStandardFontReader {
   }
 }
 
+export function openResumePdf(id: string) {
+  return getDocument({
+    url: '/api/uploads/' + encodeURIComponent(id) + '/pdf',
+    CMapReaderFactory: PdfCMapReader,
+    StandardFontDataFactory: PdfStandardFontReader,
+    useWorkerFetch: false,
+  })
+}
+
 export type ResumeBlock = { anchor: string; text: string; page?: number; bbox?: [number, number, number, number] }
 
 function blockPosition(box: NonNullable<ResumeBlock['bbox']>, width: number, height: number, rotation: number): CSSProperties {
@@ -296,12 +305,7 @@ export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: 
   useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunk(undefined) }, [id, props.revision])
   useEffect(() => {
     let mounted = true
-    const task = getDocument({
-      url: '/api/uploads/' + id + '/pdf',
-      CMapReaderFactory: PdfCMapReader,
-      StandardFontDataFactory: PdfStandardFontReader,
-      useWorkerFetch: false,
-    })
+    const task = openResumePdf(id)
     void task.promise.then(document => { if (mounted) setPdf(document) })
       .catch(() => { if (mounted) setError(true) })
     return () => { mounted = false; void task.destroy() }

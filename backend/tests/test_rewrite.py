@@ -92,6 +92,33 @@ class RewriteTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM resume_versions").fetchone()[0], 2)
             print(json.dumps({"trace_id": trace, "nodes": [node[0] for node in nodes], "new_version": 2}))
 
+    def test_upload_history_keeps_one_card_and_deletes_linked_version(self):
+        revised = Candidate(text="40% React", evidence=["React 40%"], concerns=[])
+        with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=("MODEL_REPLIED", revised)):
+            self.upload(client)
+            another = client.post("/api/uploads?session_id=other",
+                                  files={"file": ("resume.pdf", self.original)}, headers=key()).json()["id"]
+            gallery = "/api/uploads?session_id=session&session_id=other"
+            self.assertEqual({item["id"] for item in client.get(gallery).json()}, {self.source, another})
+            self.assertEqual([item["id"] for item in client.get("/api/uploads?session_id=session").json()], [self.source])
+            run = self.create(client)
+            self.assertEqual(self.action(client, run, "apply", 0).json()["version"], 1)
+            matching = [item for item in client.get(gallery).json() if item["id"] == self.source]
+            self.assertEqual([item["version"] for item in matching], [1])
+            self.assertGreater(matching[0]["uploaded_at"], 0)
+            remove = f"/api/uploads/{self.source}/commands"
+            self.assertEqual(client.post(remove, json={"action": "remove", "expected_version": 0},
+                                         headers=key()).status_code, 409)
+            command_key = key()
+            body = {"action": "remove", "expected_version": 1}
+            result = client.post(remove, json=body, headers=command_key)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(client.post(remove, json=body, headers=command_key).json(), result.json())
+            self.assertEqual([item["id"] for item in client.get(gallery).json()], [another])
+            self.assertEqual(client.get("/api/resumes").json(), [])
+            self.assertEqual(client.get(f"/api/uploads/{self.source}/pdf").status_code, 404)
+            self.assertEqual(client.get(f"/api/uploads/{another}/pdf").status_code, 200)
+
     def test_tag_rewrites_wrapped_pdf_item_and_undo_restores_original(self):
         with fitz.open() as pdf:
             page = pdf.new_page()

@@ -516,3 +516,52 @@
   .pdf-replacement-line { position: absolute; z-index: 3; overflow: hidden; pointer-events: none; background: white; color: #202938; }
   .pdf-replacement-line span { display: inline-block; white-space: pre; transform-origin: left top; line-height: 1; }
 }
+
+@layer components {
+  .resume-gallery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+    gap: 18px;
+    align-items: start;
+    max-width: 1130px;
+  }
+  .resume-gallery-card {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    aspect-ratio: 1 / 1;
+    min-width: 0;
+    border: 1px solid #dde3ed;
+    border-radius: 12px;
+    background: white;
+  }
+  .resume-gallery-preview {
+    display: grid;
+    justify-items: center;
+    align-items: start;
+    overflow: hidden;
+    padding: 18px 16px 0;
+    border-radius: 11px 11px 0 0;
+    background: #eef1f5;
+    color: var(--color-muted);
+    font-size: 12px;
+  }
+  .resume-gallery-preview canvas {
+    width: 92%;
+    height: auto;
+    background: white;
+    box-shadow: 0 4px 14px rgb(23 35 58 / 14%);
+  }
+  .resume-gallery-preview span { align-self: center; }
+  .resume-gallery-card footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: start;
+    gap: 8px;
+    min-width: 0;
+    padding: 11px 12px;
+    border-top: 1px solid #e5e9f0;
+  }
+  .resume-gallery-label { display: grid; min-width: 0; gap: 3px; }
+  .resume-gallery-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  .resume-gallery-label time { font-size: 12px; color: var(--color-muted); }
+}

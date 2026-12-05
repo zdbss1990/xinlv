@@ -72,16 +72,20 @@ def write_version(conn, resume_id, base_version, title, content, *, exists):
     return version
 
 
+def mark_resume_deleted(conn, resume_id, version):
+    updated = conn.execute("UPDATE resume_library SET deleted=1 WHERE id=? AND active_version=? AND deleted=0",
+                           (resume_id, version)).rowcount
+    if not updated:
+        row = conn.execute("SELECT deleted FROM resume_library WHERE id=?", (resume_id,)).fetchone()
+        if row and row["deleted"]:
+            return
+        raise HTTPException(409, "简历状态已变化")
+    conn.execute("DELETE FROM resume_search WHERE resume_id=?", (resume_id,))
+
+
 @router.delete("/{resume_id}")
 def delete_resume(resume_id: str, version: int):
     from app import db
     with db() as conn:
-        updated = conn.execute("UPDATE resume_library SET deleted=1 WHERE id=? AND active_version=? AND deleted=0",
-                               (resume_id, version)).rowcount
-        if not updated:
-            row = conn.execute("SELECT deleted FROM resume_library WHERE id=?", (resume_id,)).fetchone()
-            if row and row["deleted"]:
-                return {"deleted": True}
-            raise HTTPException(409, "简历状态已变化")
-        conn.execute("DELETE FROM resume_search WHERE resume_id=?", (resume_id,))
+        mark_resume_deleted(conn, resume_id, version)
     return {"deleted": True}

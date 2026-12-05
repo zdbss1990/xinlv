@@ -19,7 +19,7 @@ from chat import router as chat_router
 from chat_runtime import recover as recover_chat, router as chat_runtime_router, supervise as supervise_chat
 from rewrite import router as rewrite_router, execute as execute_rewrite
 from models import router as models_router
-from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -234,6 +234,23 @@ def uploads(session_id: str):
             "SELECT id FROM runs WHERE session_id=? AND removed=0 AND id IN (SELECT run_id FROM artifacts) ORDER BY rowid DESC", (session_id,))]
 
 
+@app.get("/api/uploads")
+def upload_history(session_id: list[str] = Query()):
+    with db() as conn:
+        return [dict(row) for row in conn.execute("""
+            SELECT r.id, r.session_id, r.name, r.status, a.format,
+                   a.preview IS NOT NULL AS has_pdf, u.at AS uploaded_at,
+                   COALESCE(l.active_version, 0) AS version
+            FROM runs r JOIN artifacts a ON a.run_id=r.id
+            JOIN audit u ON u.run_id=r.id AND u.action='upload'
+            LEFT JOIN rewrite_documents d ON d.source_id=r.id
+            LEFT JOIN resume_library l ON l.id=d.resume_id
+            WHERE r.removed=0 AND COALESCE(l.deleted, 0)=0
+              AND r.session_id IN (SELECT value FROM json_each(?))
+            ORDER BY u.at DESC, r.id
+        """, (json.dumps(session_id),))]
+
+
 @app.get("/api/uploads/{run_id}")
 def get_upload(run_id: str):
     with db() as conn:
@@ -264,6 +281,7 @@ def draft(run_id: str):
 
 class Command(BaseModel):
     action: Literal["pause", "resume", "stop", "remove"]
+    expected_version: int | None = None
 
 
 @app.post("/api/uploads/{run_id}/commands")
@@ -271,7 +289,8 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         key = str(idempotency_key)
-        existing = replay(conn, run_id, key, body.action)
+        fingerprint = body.action if body.expected_version is None else body.model_dump_json()
+        existing = replay(conn, run_id, key, fingerprint)
         if existing:
             return existing
         old = snapshot(conn, run_id)
@@ -280,6 +299,16 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
                   "remove": ("running", "paused", "failed", "ready", "cancelled")}
         if old["removed"] or old["status"] not in states[action]:
             raise HTTPException(409, "当前状态不支持此操作")
+        if action == "remove" and body.expected_version is not None:
+            linked = conn.execute("""
+                SELECT l.id, l.active_version, l.deleted FROM rewrite_documents d
+                JOIN resume_library l ON l.id=d.resume_id WHERE d.source_id=?
+            """, (run_id,)).fetchone()
+            if (linked["active_version"] if linked else 0) != body.expected_version or (linked and linked["deleted"]):
+                raise HTTPException(409, "简历版本已变化，请刷新后再删除")
+            if linked:
+                from resumes import mark_resume_deleted
+                mark_resume_deleted(conn, linked["id"], body.expected_version)
         status = {"pause": "paused", "resume": "running", "stop": "cancelled", "remove": "cancelled"}[action]
         generation = old["generation"] + 1
         conn.execute("UPDATE runs SET status=?,generation=?,reason=?,removed=? WHERE id=?",
@@ -289,7 +318,7 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
         conn.execute("INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)", (run_id, generation, status))
         conn.execute("INSERT INTO audit(run_id,action,at) VALUES(?,?,?)", (run_id, action, time.time()))
         result = publish(conn, run_id)
-        conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (run_id, key, action, json.dumps(result)))
+        conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (run_id, key, fingerprint, json.dumps(result)))
     if action == "resume":
         background.add_task(process, run_id, generation)
     return result

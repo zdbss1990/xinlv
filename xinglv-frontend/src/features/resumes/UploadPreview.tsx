@@ -30,7 +30,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return data as T
 }
 
-function uploadFile(file: File, sessionId: string, progress: (percent: number) => void) {
+export function uploadFile(file: File, sessionId: string, progress: (percent: number) => void) {
   return new Promise<Upload>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${endpoint}?session_id=${encodeURIComponent(sessionId)}`)
@@ -81,7 +81,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const [uploading, setUploading] = useState<{ name: string; percent: number }>()
   const active = uploads.filter(file => ['running', 'paused'].includes(file.status)).map(file => file.id).join(',')
   const selected = uploads.find(file => file.id === open && file.status === 'ready')
-  const currentFile = uploads.find(file => file.status === 'ready')
+  const currentFile = selected ?? uploads.find(file => file.status === 'ready')
   const incoming = uploads.find(file => file.id === pendingUpload)
   useEffect(() => {
     if (!selected) return
