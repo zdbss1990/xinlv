@@ -46,7 +46,7 @@ class LiveModelAcceptance(unittest.TestCase):
 11. 维护项目并完成版本更新。"""
         semantic = semantic_pdf_text(original)
         for tag in ("concise", "highlight_results"):
-            for template, source in ((1, original), (2, semantic)):
+            for template, source in ((1, original), (4, semantic)):
                 with self.subTest(tag=tag, template=template):
                     chunks = []
                     reason, candidate = rewrite_candidate(
@@ -59,7 +59,7 @@ class LiveModelAcceptance(unittest.TestCase):
                         "input": source, "candidate": "".join(chunks),
                         "findings": review_findings(source, candidate) if reason == "MODEL_REPLIED" else [],
                     }, ensure_ascii=False))
-                    if template == 2:
+                    if template == 4:
                         self.assertEqual(reason, "MODEL_REPLIED")
                         self.assertGreater(len(chunks), 1)
                         self.assertEqual("".join(chunks), candidate.text)

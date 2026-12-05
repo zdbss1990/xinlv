@@ -399,6 +399,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(client.post(path, json={**request, "shortcut_ids": ["concise"]}, headers=idempotency).status_code, 409)
             self.assertIn("精简表述", model.call_args.args[1])
             self.assertIn("突出原文已有成果", model.call_args.args[1])
+            self.assertIn("仅在原文明确交付", model.call_args.args[1])
             model.assert_called_once()
             history = client.get("/api/chat/session/messages").json()
             self.assertEqual(history[0]["text"], "")
@@ -407,7 +408,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 3)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 4)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
