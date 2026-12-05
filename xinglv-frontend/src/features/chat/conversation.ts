@@ -23,6 +23,7 @@ export type Message = {
   undone_version?: number
   rewrite_source_id?: string
   source_version?: number
+  comparison_before?: string | null
   before_text?: string
   suggestion_id?: string
   suggestion_state?: string

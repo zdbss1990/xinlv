@@ -27,6 +27,45 @@ class LiveModelAcceptance(unittest.TestCase):
         cls.model_name = os.getenv("XINGLV_MODEL_NAME", "")
         cls.base_url = os.getenv("XINGLV_MODEL_BASE_URL", "https://api.deepseek.com")
 
+    def test_real_tags_on_long_wrapped_project(self):
+        from rewrite import SHORTCUT_TEMPLATES, review_findings, rewrite_candidate, semantic_pdf_text, unchanged_text
+        original = """项目描述：维护团队的数据管理后台，
+支持常规配置、查询与更新操作。
+项目业绩：
+1. 使用 Vue 搭建前端项目并维护页面配置。
+2. 封装请求模块，处理接口调用和重复请求。
+3. 将监控数据绘制为趋势图，
+方便团队查看指标变化。
+4. 比较配置文件的历史版本。
+5. 实现登录和注册页面。
+6. 支持在弹窗中查看帮助文档。
+7. 封装菜单、表格和分页组件。
+8. 实现节点选择和关联数据展示。
+9. 通过拖拽调整卡片展示顺序。
+10. 支持导出表格数据。
+11. 维护项目并完成版本更新。"""
+        semantic = semantic_pdf_text(original)
+        for tag in ("concise", "highlight_results"):
+            for template, source in ((1, original), (2, semantic)):
+                with self.subTest(tag=tag, template=template):
+                    chunks = []
+                    reason, candidate = rewrite_candidate(
+                        source, SHORTCUT_TEMPLATES[template][tag], None, chunks.append, lambda: True,
+                        template=template, evidence_source=original,
+                    )
+                    # The corpus is fully synthetic, so representative output can be audited in CI.
+                    print("LIVE_TAG_EVIDENCE=" + json.dumps({
+                        "tag": tag, "template": template, "reason": reason,
+                        "input": source, "candidate": "".join(chunks),
+                        "findings": review_findings(source, candidate) if reason == "MODEL_REPLIED" else [],
+                    }, ensure_ascii=False))
+                    if template == 2:
+                        self.assertEqual(reason, "MODEL_REPLIED")
+                        self.assertGreater(len(chunks), 1)
+                        self.assertEqual("".join(chunks), candidate.text)
+                        self.assertFalse(unchanged_text(source, candidate.text))
+                        self.assertEqual(review_findings(source, candidate), [])
+
     def test_real_rewrite_suggestion_apply_and_original_pdf_immutability(self):
         with tempfile.TemporaryDirectory(prefix="xinglv-live-acceptance-") as temp:
             db_patch = patch.object(app, "DATABASE", os.path.join(temp, "acceptance.sqlite"))

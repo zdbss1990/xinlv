@@ -280,7 +280,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
       <strong>AI 改写建议</strong><Tag color="blue">{review ? '待核对' : '待确认 · 尚未写入'}</Tag>
     </header>
     <RewriteSectionTitle title={message.section_title} />
-    <RewriteComparison original={message.before_text ?? ''} revised={message.text} />
+    <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
     {review && <RewriteReviewFindings findings={findings} />}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">

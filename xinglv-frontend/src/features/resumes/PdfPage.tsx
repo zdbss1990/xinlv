@@ -192,7 +192,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
         return <div key={`replacement:${section.id}:${page}`}
           className="pdf-section-replacement"
           style={blockPosition(bounds, frame.width, frame.height, frame.rotation)}
-          role="region" aria-label={`已替换：${section.title}`} title={section.text}>
+          role="region" tabIndex={0} aria-label={`已替换：${section.title}`} title={section.text}>
           {section.text}
         </div>
       })}

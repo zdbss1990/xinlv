@@ -92,6 +92,46 @@ class RewriteTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM resume_versions").fetchone()[0], 2)
             print(json.dumps({"trace_id": trace, "nodes": [node[0] for node in nodes], "new_version": 2}))
 
+    def test_tag_rewrites_wrapped_pdf_item_and_undo_restores_original(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            for index, line in enumerate(["项目经历", "示例项目  2024.01-2024.06", "项目描述：维护前端服务。",
+                                          "项目业绩：", "1. 使用 AntV G6 绘制节点图，",
+                                          "点击节点展示表格数据。", "2. 维护项目版本。"]):
+                page.insert_text((40, 45 + index * 22), line, fontname="china-s")
+            original_pdf = pdf.tobytes()
+
+        async def model(prompt, source, emit):
+            self.assertIn("1. 使用 AntV G6 绘制节点图，点击节点展示表格数据。", source)
+            self.assertIn("点击节点展示表格数据。", prompt)
+            revised = source.replace("使用 AntV G6 绘制节点图，点击节点展示表格数据。",
+                                     "使用 AntV G6 绘制节点图，支持点击节点查看表格数据。")
+            payload = json.dumps({"text": revised, "evidence": ["点击节点展示表格数据。"], "concerns": []},
+                                 ensure_ascii=False)
+            emit(payload[:40])
+            emit(payload[40:])
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", side_effect=model):
+            source = client.post("/api/uploads?session_id=session",
+                                 files={"file": ("resume.pdf", original_pdf)}, headers=key()).json()["id"]
+            doc = f"/api/rewrite/session/sources/{source}"
+            initial = client.get(doc).json()["sections"]
+            section = next(section for section in initial if "点击节点展示表格数据。" in section["text"])
+            self.request = {"source_id": source, "section_id": section["id"], "confirmed": True,
+                            "version": 0, "shortcut_ids": ["concise"]}
+            run = self.create(client)
+            reply = next(msg for msg in client.get("/api/chat/session/messages").json() if msg["suggestion_id"] == run)
+            self.assertEqual(reply["suggestion_state"], "pending", reply)
+            self.assertIn("绘制节点图，点击节点", reply["comparison_before"])
+            self.assertEqual(reply["before_text"], section["text"])
+            self.assertEqual(self.action(client, run, "apply", 0).json()["version"], 1)
+            after = client.get(doc).json()["sections"]
+            self.assertEqual(after, [{**item, "text": reply["text"]} if item["id"] == section["id"] else item
+                                     for item in initial])
+            self.assertEqual(self.action(client, run, "undo", 1).json()["version"], 2)
+            self.assertEqual(client.get(doc).json()["sections"], initial)
+            self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content, original_pdf)
+
     def test_wait_restart_replay_and_race(self):
         def revise_current(original, *_):
             revised = "40% React" if original == "React 40%" else "React 40%"
@@ -355,7 +395,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 1)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 2)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
