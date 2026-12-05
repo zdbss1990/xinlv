@@ -19,6 +19,7 @@ class Turn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     attachment: str | None = None
     anchors: list[str] = Field(default_factory=list, max_length=30)
+    attachment_version: int | None = Field(default=None, ge=0)
 
 
 def respond(conn, session_id, message):
@@ -124,11 +125,16 @@ def messages(session_id: str):
                       CASE WHEN j.run_id IS NOT NULL THEN m.run_id END AS rewrite_run,
                       CASE WHEN j.run_id IS NOT NULL THEN r.status END AS rewrite_status,
                       CASE WHEN j.run_id IS NOT NULL THEN r.generation END AS rewrite_generation,
+                      CASE WHEN chat_input.id IS NOT NULL AND m.role='user' THEN m.run_id END AS chat_run,
+                      CASE WHEN chat_input.id IS NOT NULL THEN r.status END AS chat_status,
+                      CASE WHEN chat_input.id IS NOT NULL THEN r.generation END AS chat_generation,
+                      json_extract(chat_input.input_ref,'$.version') AS chat_attachment_version,
                       j.jd_requested, j.jd_action, j.effective_mode AS rewrite_mode
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
                LEFT JOIN rewrite_runs j ON j.run_id=m.run_id
                LEFT JOIN runs r ON r.id=m.run_id
+               LEFT JOIN nodes chat_input ON chat_input.run_id=m.run_id AND chat_input.name='chat_input'
                LEFT JOIN message_files f ON f.message_id=m.id
                LEFT JOIN runs source ON source.id=COALESCE(f.source_id,j.source_id) AND source.session_id=m.session_id
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
@@ -137,14 +143,17 @@ def messages(session_id: str):
 
 
 @router.post("/{session_id}/messages")
-def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header()):
+def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), stream: bool = False):
+    if stream:
+        from chat_runtime import accept
+        return accept(session_id, body, idempotency_key)
     from app import db, replay
     text = body.text.strip()
     if not text:
         raise HTTPException(422, "请输入问题")
     key = str(idempotency_key)
     scope = "chat:" + session_id
-    fingerprint = hashlib.sha256(body.model_dump_json(exclude={"anchors"} if not body.anchors else None).encode()).hexdigest()
+    fingerprint = hashlib.sha256(body.model_dump_json(exclude={"attachment_version"} | ({"anchors"} if not body.anchors else set())).encode()).hexdigest()
     started = time.monotonic()
     trace_id, run_id, reply_id = uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex
     with db() as conn:

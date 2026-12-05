@@ -9,7 +9,7 @@ import { AssistantReply } from '../chat/Chat'
 
 import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
-export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; shortcutIds: ShortcutId[] } }
+export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; attachmentVersion?: number; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; shortcutIds: ShortcutId[] } }
 
 type Upload = { id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }
@@ -133,7 +133,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     setPendingUpload(undefined)
     if (!incoming) return
     if (incoming.status === 'ready') {
-      selectReference(undefined)
+      if (reference?.id !== incoming.id) selectReference(undefined)
       show(incoming.id)
     } else {
       setError(incoming.status === 'cancelled' ? '已停止导入简历。' : '简历处理失败，请检查文件后重试。')
@@ -192,11 +192,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {uploads.filter(file => file.id === currentFile?.id || file.id === pendingUpload).map(file => {
         const previewing = open === file.id && Boolean(previewContainer)
         const wholeFile = reference?.id === file.id && !reference.blocks.length
+        const referenceAction = { key: 'reference', label: wholeFile ? '取消整份引用' : '引用整份简历' }
         const actions = file.status === 'ready' ? [
           { key: 'preview', label: previewing ? '关闭预览' : '打开预览' },
-          { key: 'reference', label: wholeFile ? '取消整份引用' : '引用整份简历' },
-        ] : file.status === 'running' ? [{ key: 'pause', label: '暂停' }, { key: 'stop', label: '停止' }]
-          : file.status === 'paused' ? [{ key: 'resume', label: '继续' }, { key: 'stop', label: '停止' }] : []
+          referenceAction,
+        ] : file.status === 'running' ? [referenceAction, { key: 'pause', label: '暂停' }, { key: 'stop', label: '停止' }]
+          : file.status === 'paused' ? [referenceAction, { key: 'resume', label: '继续' }, { key: 'stop', label: '停止' }] : []
         const status = ({ running: '解析中', paused: '已暂停', ready: '可预览', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
         const detail = ({
           PDF_REPAIRED_VERIFY_PAGES: '文件已修复，请核对页数。',
@@ -213,7 +214,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
             items: [...actions, { key: 'remove', label: '移除', danger: true }],
             onClick: ({ key }) => {
               if (key === 'preview') (previewing ? closeDrawer() : show(file.id))
-              else if (key === 'reference') selectReference(wholeFile ? undefined : { id: file.id, name: file.name, blocks: [] })
+              else if (key === 'reference') selectReference(wholeFile ? undefined : { id: file.id, name: file.name, blocks: [],
+                attachmentVersion: rewriteDocument?.source_id === file.id ? rewriteDocument.version : undefined })
               else if (key === 'remove') {
                 if (!window.confirm(`移除「${file.name}」？`)) return
                 if (reference?.id === file.id) selectReference(undefined)
@@ -247,7 +249,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           selectReference(blocks.length ? { ...reference, blocks } : undefined)
         }}><span className="composer-tag-label" title={block.text}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 120)}`}</span></Tag>)
         : <Tag closable title={reference.name} onClose={event => { event.preventDefault(); selectReference(undefined) }}>
-          <span className="composer-tag-label">{`整份简历 · ${reference.name}`}</span>
+          <span className="composer-tag-label">{`整份简历 · ${reference.name}${reference.attachmentVersion ? ' · v' + reference.attachmentVersion : ''}`}</span>
         </Tag>}
     </div>}
     {previewContainer && createPortal(selected ? <div className="resume-preview">
@@ -262,6 +264,11 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         originalSections={rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
         chunks={rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
         active={reference?.id === selected.id ? reference.section?.id : undefined}
+        referenceForChat={section => {
+          const blocks = (section.anchors ?? []).map(anchor => ({ anchor, text: section.title, page: section.page }))
+          if (blocks.length) selectReference({ id: selected.id, name: selected.name, blocks,
+            attachmentVersion: rewriteDocument?.version })
+        }}
         select={(section, instruction, confirmed, shortcutIds) => {
           const previous = reference?.id === selected.id && reference.section?.id === section.id
             && reference.section.version === rewriteDocument?.version ? reference.section : undefined

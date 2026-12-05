@@ -306,12 +306,12 @@ export function App() {
         return
       }
       const url = `/api/chat/${encodeURIComponent(session.id)}/messages`
-      const payload = JSON.stringify({ text, attachment: resumeReference?.id, anchors: resumeReference?.blocks.map(block => block.anchor) })
+      const payload = JSON.stringify({ text, attachment: resumeReference?.id, attachment_version: resumeReference?.attachmentVersion, anchors: resumeReference?.blocks.map(block => block.anchor) })
       const fingerprint = session.id + payload
       if (pendingChat.current?.fingerprint !== fingerprint) {
         pendingChat.current = { fingerprint, key: crypto.randomUUID() }
       }
-      const response = await fetch(url, {
+      const response = await fetch(url + "?stream=true", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': pendingChat.current.key },
         body: payload,
@@ -369,7 +369,7 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} continueRewrite={id => void continueSuggestion(id)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={id => void continueSuggestion(id)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}

@@ -1,7 +1,7 @@
 import { Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
-import { useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
 import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
@@ -293,18 +293,119 @@ function RewriteReply({ message, settle, continueRewrite }: {
   </section>
 }
 
-export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite }: {
+const activeChatStates = new Set(['queued', 'waiting_input', 'running', 'paused'])
+
+function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refresh, onUpdate, openFile }: {
+  sessionId: string
+  run: string
+  initialStatus: string
+  initialGeneration: number
+  refresh: () => Promise<void>
+  onUpdate: () => void
+  openFile: (id: string) => void
+}) {
+  const [state, setState] = useState({ status: initialStatus, generation: initialGeneration, text: '', reason: '' })
+  const [offline, setOffline] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const commandKey = useRef<{ fingerprint: string; key: string }>()
+  const commandPending = useRef(false)
+  const onOpenFile = useRef(openFile)
+  onOpenFile.current = openFile
+  const path = '/api/chat/' + encodeURIComponent(sessionId) + '/runs/' + encodeURIComponent(run)
+
+  useEffect(() => {
+    const source = new EventSource(path + '/events')
+    let cursor = 0
+    let alive = true
+    let terminal = false
+    const sync = () => void refresh().then(() => { if (alive) source.close() })
+      .catch(() => { if (alive) setError('回复已保存，暂时无法同步，可刷新重试。') })
+    source.onopen = () => {
+      setOffline(false)
+      if (terminal) sync()
+    }
+    source.onerror = () => { if (alive && !terminal) setOffline(true) }
+    source.onmessage = event => {
+      const sequence = Number(event.lastEventId)
+      if (sequence <= cursor) return
+      cursor = sequence
+      const update = JSON.parse(event.data) as {
+        status: string; generation: number; reason: string; delta?: string; attachment?: string
+      }
+      setState(previous => update.generation < previous.generation ? previous : {
+        status: update.status, generation: update.generation, reason: update.reason,
+        text: (update.generation === previous.generation ? previous.text : '') + (update.delta ?? ''),
+      })
+      terminal = !activeChatStates.has(update.status)
+      if (terminal) {
+        if (update.attachment) onOpenFile.current(update.attachment)
+        sync()
+      }
+    }
+    return () => { alive = false; source.close() }
+  }, [path, refresh])
+
+  useEffect(onUpdate, [onUpdate, state.text, state.status])
+
+  const command = async (action: 'pause' | 'resume' | 'stop') => {
+    if (commandPending.current) return
+    const fingerprint = action + ':' + state.generation
+    if (commandKey.current?.fingerprint !== fingerprint) {
+      commandKey.current = { fingerprint, key: crypto.randomUUID() }
+    }
+    commandPending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(path + '/commands', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': commandKey.current.key },
+        body: JSON.stringify({ action, generation: state.generation }),
+      })
+      if (!response.ok) throw new Error(response.status === 409 ? '运行状态已变化，请等待同步。' : '命令提交失败，请重试。')
+      commandKey.current = undefined
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '命令提交失败，请重试。')
+    } finally {
+      commandPending.current = false
+      setBusy(false)
+    }
+  }
+
+  const label = state.status === 'paused'
+    ? state.reason === 'WORKER_RESTART' ? '服务重启已暂停，继续会重新生成' : '已暂停，继续会重新生成'
+    : state.status === 'waiting_input' ? '等待附件解析完成…'
+      : state.status === 'queued' ? '等待生成…' : state.status === 'running' ? '正在生成回复…' : '正在同步回复…'
+  return <MessageRow role="assistant">
+    <div className="rewrite-reply-card" aria-label="问答执行状态">
+      <span role="status">{offline ? '连接中断，正在重连…' : label}</span>
+      {state.text && <AssistantReply text={state.text} streaming={state.status === 'running'} />}
+      {activeChatStates.has(state.status) && <div className="rewrite-suggestion-actions">
+        <Button disabled={busy} onClick={() => void command(state.status === 'paused' ? 'resume' : 'pause')}>
+          {state.status === 'paused' ? '继续' : '暂停'}
+        </Button>
+        <Button tone="quiet" disabled={busy} onClick={() => void command('stop')}>停止</Button>
+      </div>}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  </MessageRow>
+}
+
+export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string) => void
+  refreshChat: () => Promise<void>
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
-  useEffect(() => {
+  const followOutput = useCallback(() => {
     if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
-  }, [session.messages, rewriteStreams])
+  }, [])
+  useEffect(followOutput, [session.messages, rewriteStreams, followOutput])
   return <section className="conversation" aria-label="对话">
     <div className="conversation-scroll" ref={viewport} onScroll={() => {
       const el = viewport.current
@@ -322,6 +423,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
               onClick={() => { if (message.file_id) openFile(message.file_id) }}>
               <FileText size={16} aria-hidden="true" />
               <span className="resume-file-name">{message.file_name}</span>
+              {message.chat_attachment_version != null && <span>{message.chat_attachment_version ? 'v' + message.chat_attachment_version : '原版'}</span>}
             </button>}
             {!!message.attachments?.length && <div className="attachment-list">{message.attachments.map(name => <Chip key={name}>{name}</Chip>)}</div>}
             {(message.section_title || !!message.shortcut_ids?.length) && <div className="attachment-list" aria-label="已发送的简历引用">
@@ -341,9 +443,14 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
               <span><IconButton label="更多回复操作"><Ellipsis size={16} /></IconButton></span>
             </Dropdown>
           </div>}
+          {message.role === 'assistant' && message.chat_status === 'cancelled' && message.text !== '已停止生成。' &&
+            <small className="muted">已停止生成，以上为部分回复</small>}
           {message.partial && <small className="muted">回复未完成</small>}
         </MessageRow>
           {message.role === 'user' && <RewritePrompt message={message} command={rewriteCommand} stream={rewriteStreams[message.rewrite_run ?? ""]} />}
+          {message.chat_run && activeChatStates.has(message.chat_status ?? '') &&
+            <ChatProgress sessionId={session.id} run={message.chat_run} initialStatus={message.chat_status!}
+              initialGeneration={message.chat_generation ?? 1} refresh={refreshChat} onUpdate={followOutput} openFile={openFile} />}
         </Fragment>)}
       </div>
     </div>

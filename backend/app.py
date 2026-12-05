@@ -16,6 +16,7 @@ from pdf_blocks import extract_pdf_blocks
 from documents import convert_docx, docx_paragraphs
 from resumes import router as resume_router
 from chat import router as chat_router
+from chat_runtime import recover as recover_chat, router as chat_runtime_router, supervise as supervise_chat
 from rewrite import router as rewrite_router, execute as execute_rewrite
 from models import router as models_router
 from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -151,6 +152,7 @@ async def lifespan(_app):
         for row in interrupted:
             conn.execute("UPDATE runs SET status='paused',generation=generation+1,reason='WORKER_RESTART' WHERE id=?", (row["id"],))
             publish(conn, row["id"])
+        recover_chat(conn)
         for row in conn.execute("SELECT id,session_id,trace_id FROM runs WHERE status='running' AND id NOT IN (SELECT run_id FROM artifacts)").fetchall():
             result = {"run_id": row["id"], "trace_id": row["trace_id"], "status": "failed", "reason": "WORKER_RESTART"}
             conn.execute("UPDATE runs SET status='failed',reason='WORKER_RESTART' WHERE id=?", (row["id"],))
@@ -161,15 +163,18 @@ async def lifespan(_app):
             conn.execute("UPDATE commands SET response=? WHERE scope=? AND json_extract(response,'$.run_id')=?",
                          (json.dumps(result), "chat:" + row["session_id"], row["id"]))
     recovery = [asyncio.create_task(asyncio.to_thread(execute_rewrite, run)) for run in queued_rewrites]
+    chat_worker = asyncio.create_task(supervise_chat())
     try:
         yield
     finally:
-        await asyncio.gather(*recovery, return_exceptions=True)
+        chat_worker.cancel()
+        await asyncio.gather(chat_worker, *recovery, return_exceptions=True)
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(resume_router)
 app.include_router(chat_router)
+app.include_router(chat_runtime_router)
 app.include_router(rewrite_router)
 app.include_router(models_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])

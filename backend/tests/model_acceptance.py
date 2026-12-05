@@ -131,6 +131,27 @@ class LiveModelAcceptance(unittest.TestCase):
                 after_hash = hashlib.sha256(original_response.content).hexdigest()
                 self.assertEqual(after_hash, original_hash, "ORIGINAL_PDF_BYTES_CHANGED")
 
+                for label, payload in (
+                    ("general", {"text": "请用一句话解释为什么配置管理需要版本记录。"}),
+                    ("attachment", {"text": "请根据附件，用一句话概括这段经历。", "attachment": source_id,
+                                    "attachment_version": 1}),
+                ):
+                    chat = client.post("/api/chat/live-model-acceptance/messages?stream=true", json=payload,
+                                       headers={"Idempotency-Key": str(uuid.uuid4())})
+                    self.assertEqual(chat.status_code, 200, chat.text)
+                    chat_run = chat.json()["run_id"]
+                    chat_events = client.get(f"/api/chat/live-model-acceptance/runs/{chat_run}/events")
+                    self.assertEqual(chat_events.status_code, 200)
+                    chat_data = [json.loads(line[6:]) for line in chat_events.text.splitlines() if line.startswith("data: ")]
+                    self.assertEqual(chat_data[-1]["reason"], "MODEL_REPLIED", str(chat_data[-1]))
+                    parts = [event["delta"] for event in chat_data if "delta" in event]
+                    self.assertGreater(len(parts), 1)
+                    chat_history = client.get("/api/chat/live-model-acceptance/messages").json()
+                    actual = [m for m in chat_history if m["id"] == chat_run][0]
+                    self.assertEqual(actual["chat_attachment_version"], payload.get("attachment_version"))
+                    self.assertTrue(chat_history[-1]["text"] == "".join(parts), "LIVE_CHAT_TEXT_MISMATCH")
+                    print(f"LIVE_CHAT_ACCEPTANCE=PASS scenario={label} run_id={chat_run} stream_deltas={len(parts)}")
+
                 print(
                     "LIVE_MODEL_ACCEPTANCE=PASS "
                     f"provider=deepseek model={self.model_name} "

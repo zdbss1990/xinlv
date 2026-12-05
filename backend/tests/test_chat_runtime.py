@@ -1,0 +1,178 @@
+import asyncio
+import json
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import app
+from resumes import write_version
+
+
+def key():
+    return {"Idempotency-Key": str(uuid.uuid4())}
+
+
+def wait_until(check):
+    for _ in range(160):
+        result = check()
+        if result:
+            return result
+        time.sleep(.025)
+    raise AssertionError("runtime did not reach expected state")
+
+
+class ChatRuntimeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.enterContext(patch.object(app, "DATABASE", str(Path(temp.name) / "runtime.sqlite")))
+
+    def submit(self, client, body=None, session="chat", headers=None):
+        res = client.post(f"/api/chat/{session}/messages?stream=true",
+                          headers=headers or key(), json=body or {"text": "hello"})
+        self.assertEqual(res.status_code, 200, res.text)
+        return res.json()["run_id"]
+
+    def command(self, client, run, action, generation=1, headers=None):
+        return client.post(f"/api/chat/chat/runs/{run}/commands", headers=headers or key(),
+                           json={"action": action, "generation": generation})
+
+    def states(self, run):
+        with app.db() as conn:
+            records = conn.execute("SELECT id,payload FROM events WHERE run_id=? ORDER BY id", (run,)).fetchall()
+        return [(row["id"], json.loads(row["payload"])) for row in records]
+
+    def state(self, run, status):
+        events = self.states(run)
+        return events[-1][1] if events[-1][1]["status"] == status else None
+
+    def has_delta(self, run):
+        return any("delta" in data for _, data in self.states(run))
+
+    def test_stream_replay_and_database_reply(self):
+        release = False
+        calls = []
+
+        async def model(_messages, delta, **options):
+            calls.append(options)
+            delta("first ")
+            while not release:
+                await asyncio.sleep(.015)
+            delta("last")
+
+        with patch("chat_runtime.stream_chat_completion", model), TestClient(app.app) as client:
+            request_key = key()
+            run = self.submit(client, headers=request_key)
+            self.assertEqual(self.submit(client, headers=request_key), run)
+            wait_until(lambda: self.has_delta(run))
+            cursor = next(event for event, data in self.states(run) if "delta" in data)
+            self.assertEqual(len(client.get("/api/chat/chat/messages").json()), 1)
+            release = True
+            wait_until(lambda: self.state(run, "succeeded"))
+            path = f"/api/chat/chat/runs/{run}/events"
+            replay = client.get(path, headers={"Last-Event-ID": str(cursor)}).text
+            self.assertNotIn('first ', replay)
+            self.assertIn('"delta": "last"', replay)
+            self.assertEqual(client.get("/api/chat/chat/messages").json()[-1]["text"], "first last")
+            self.assertEqual(client.get(path.replace("/chat/chat/", "/chat/other/")).status_code, 404)
+            self.assertEqual(calls, [{"max_tokens": 512, "json_output": False}])
+
+    def test_stop_fences_late_model_output_and_is_idempotent(self):
+        cancelled = []
+
+        async def model(_messages, delta, **_):
+            delta("partial")
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                delta("late")
+
+        with patch("chat_runtime.stream_chat_completion", model), TestClient(app.app) as client:
+            run = self.submit(client)
+            wait_until(lambda: self.has_delta(run))
+            request_key = key()
+            stopped = self.command(client, run, "stop", headers=request_key)
+            self.assertEqual(stopped.status_code, 200)
+            self.assertEqual(self.command(client, run, "stop", headers=request_key).json(), stopped.json())
+            wait_until(lambda: cancelled)
+            self.assertEqual(self.states(run)[-1][1]["reason"], "USER_STOPPED")
+            self.assertNotIn("late", str(self.states(run)))
+            self.assertEqual(client.get("/api/chat/chat/messages").json()[-1]["text"], "partial")
+
+    def test_pause_resume_and_restart_lose_only_model_stream_position(self):
+        calls = []
+
+        async def model(messages, delta, **_):
+            calls.append(messages)
+            delta(str(len(calls)))
+            if len(calls) < 3:
+                await asyncio.sleep(30)
+
+        with patch("chat_runtime.stream_chat_completion", model):
+            with TestClient(app.app) as client:
+                run = self.submit(client)
+                wait_until(lambda: len(calls) == 1)
+                self.assertEqual(self.command(client, run, "pause").status_code, 200)
+                self.assertEqual(self.command(client, run, "resume").status_code, 200)
+                wait_until(lambda: len(calls) == 2)
+            with TestClient(app.app) as client:
+                self.assertEqual(wait_until(lambda: self.state(run, "paused"))["reason"], "WORKER_RESTART")
+                self.assertEqual(self.command(client, run, "resume", generation=2).status_code, 200)
+                wait_until(lambda: self.state(run, "succeeded"))
+                self.assertEqual(client.get("/api/chat/chat/messages").json()[-1]["text"], "3")
+                self.assertEqual(calls[0], calls[2])
+                self.assertEqual(self.states(run)[-1][1]["generation"], 3)
+
+    def test_waiting_attachment_resolves_once_and_pins_formal_version(self):
+        calls = []
+        release = False
+
+        async def model(messages, delta, **_):
+            calls.append(messages[0]["content"])
+            if "formal v1" in calls[-1]:
+                while not release:
+                    await asyncio.sleep(.015)
+            delta("reply")
+
+        with patch("chat_runtime.stream_chat_completion", model), TestClient(app.app) as client:
+            upload = client.post("/api/uploads?session_id=chat", headers=key(), files={"file": ("resume.txt", b"original facts")})
+            source = upload.json()["id"]
+            with app.db() as conn:
+                conn.execute("UPDATE runs SET status='running' WHERE id=?", (source,))
+            payload = {"text": "这里写了什么", "attachment": source, "anchors": ["line:1"]}
+            run = self.submit(client, payload)
+            self.assertIsNotNone(self.state(run, "waiting_input"))
+            with app.db() as conn:
+                conn.execute("UPDATE runs SET status='ready' WHERE id=?", (source,))
+            wait_until(lambda: self.state(run, "succeeded"))
+            self.assertEqual(len(calls), 1)
+            self.assertIn("original facts", calls[0])
+            with app.db() as conn:
+                write_version(conn, "resume", 0, "sample", "formal v1", exists=False)
+                conn.execute("INSERT INTO rewrite_documents VALUES(?,?)", (source, "resume"))
+            first = self.submit(client, {**payload, "anchors": []})
+            wait_until(lambda: len(calls) == 2)
+            with app.db() as conn:
+                write_version(conn, "resume", 1, "sample", "formal v2", exists=True)
+            self.assertEqual(self.command(client, first, "pause").status_code, 200)
+            self.assertEqual(self.command(client, first, "resume").status_code, 200)
+            wait_until(lambda: len(calls) == 3)
+            self.assertIn("formal v1", calls[-1])
+            release = True
+            wait_until(lambda: self.state(first, "succeeded"))
+            next_run = self.submit(client, {**payload, "anchors": []})
+            wait_until(lambda: self.state(next_run, "succeeded"))
+            self.assertIn("formal v2", calls[-1])
+            for state in ("failed", "ready"):
+                with app.db() as conn:
+                    conn.execute("UPDATE runs SET status=?,removed=? WHERE id=?", (state, int(state == "ready"), source))
+                denied = self.submit(client, payload)
+                self.assertEqual(self.states(denied)[-1][1]["reason"], "ATTACHMENT_UNAVAILABLE")
+            cross = self.submit(client, payload, session="other")
+            self.assertEqual(self.states(cross)[-1][1]["reason"], "ATTACHMENT_UNAVAILABLE")

@@ -144,18 +144,19 @@ def chat_completion(messages, *, max_tokens=512, tools=None, tool_choice=None):
     return result
 
 
-async def stream_chat_completion(messages, on_delta, *, max_tokens=4096):
+async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_output=True):
     config = settings()
     if not config["api_key"]:
         raise ModelGatewayError("MODEL_UNCONFIGURED", "DeepSeek API Key 尚未配置。")
     finish = None
+    response_format = {"type": "json_object"} if json_output else {"type": "text"}
     try:
         async with asyncio.timeout(120), httpx.AsyncClient(timeout=httpx.Timeout(35, connect=8)) as client:
             async with client.stream(
                 "POST", config["base_url"] + "/chat/completions",
                 headers={"Authorization": "Bearer " + config["api_key"], "Accept": "text/event-stream"},
                 json={"model": config["model"], "messages": messages, "max_tokens": max_tokens,
-                      "response_format": {"type": "json_object"}, "stream": True},
+                      "response_format": response_format, "stream": True},
             ) as response:
                 _check_response(response)
                 data = []
@@ -186,7 +187,7 @@ async def stream_chat_completion(messages, on_delta, *, max_tokens=4096):
         raise ModelGatewayError("MODEL_NETWORK_ERROR", "模型连接中断，请重试。") from exc
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ModelGatewayError("MODEL_RESPONSE_INVALID", "模型流式响应无法解析。") from exc
-    raise ModelGatewayError("MODEL_STREAM_INCOMPLETE", "模型输出未完整结束，请缩小改写范围后重试。")
+    raise ModelGatewayError("MODEL_STREAM_INCOMPLETE", "模型输出未完整结束，请缩小请求范围后重试。")
 
 
 def test_connection():

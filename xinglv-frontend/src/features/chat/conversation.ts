@@ -30,6 +30,10 @@ export type Message = {
     { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS'; values: string[] } |
     { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }
   )[]
+  chat_run?: string
+  chat_status?: string
+  chat_generation?: number
+  chat_attachment_version?: number
   rewrite_run?: string
   rewrite_status?: string
   rewrite_generation?: number
