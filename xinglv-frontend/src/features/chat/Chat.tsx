@@ -238,8 +238,9 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
 function RewriteReply({ message, settle, continueRewrite }: {
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
-  continueRewrite: (id: string) => void
+  continueRewrite: (id: string, instruction?: string) => void
 }) {
+  const [reviewAnswer, setReviewAnswer] = useState('')
   const [action, setAction] = useState<SuggestionAction>()
   const pending = useRef(false)
   const [error, setError] = useState('')
@@ -255,6 +256,9 @@ function RewriteReply({ message, settle, continueRewrite }: {
   const state = message.suggestion_state
   const review = state === 'needs_review'
   const findings = message.review_findings ?? []
+  const onlyFinding = findings.length === 1 ? findings[0] : undefined
+  const question = onlyFinding?.code === 'MODEL_CONCERNS' && onlyFinding.values.length === 1
+    ? onlyFinding.values[0] : undefined
   const unchanged = state === 'unchanged' || (state === 'pending' || review) &&
     message.before_text !== undefined &&
     message.before_text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n') ===
@@ -284,6 +288,21 @@ function RewriteReply({ message, settle, continueRewrite }: {
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
     {review && <RewriteReviewFindings findings={findings} />}
+    {review && question &&
+      <div className="rewrite-review-actions">
+        <input aria-label="疑点核对回复" placeholder="确认原文或补充这一处" value={reviewAnswer}
+          onChange={event => setReviewAnswer(event.target.value)} />
+        <Button disabled={!reviewAnswer.trim()} onClick={() => continueRewrite(message.suggestion_id!,
+          `针对疑点「${question}」，用户回复：${reviewAnswer.trim()}。只处理该处，保留其他成稿。`)}>带回复继续</Button>
+        <Button onClick={() => continueRewrite(message.suggestion_id!,
+          `保留疑点「${question}」涉及的原文，只优化其他已核实内容。`)}>保留原句继续</Button>
+      </div>}
+    {review && findings.some(finding => finding.code === 'PDF_LAYOUT_UNSAFE') &&
+      <Button onClick={() => continueRewrite(message.suggestion_id!,
+        '根据当前草稿生成适合原 PDF 位置的精简版。保留关键事实和原文结构，每个条目控制在原行可用宽度内。')}>
+        生成原位精简版
+      </Button>}
+
     {Boolean(message.metric_hints?.length) && <div>
       <strong>可补充的量化依据</strong>
       <ul>{message.metric_hints?.map(hint => <li key={hint}>{hint}</li>)}</ul>
@@ -401,7 +420,7 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
 export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
-  continueRewrite: (id: string) => void
+  continueRewrite: (id: string, instruction?: string) => void
   refreshChat: () => Promise<void>
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {

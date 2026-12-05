@@ -45,9 +45,9 @@ def layout_tracks(blocks):
     pages = {}
     for block in blocks:
         pages.setdefault(block.get("page"), []).append(block)
-    repeated = Counter(
+    repeated_footers = Counter(
         text for rows in pages.values()
-        for text in {b["text"] for b in rows if b.get("bbox") and b["bbox"][1] >= 500}
+        for text in {b["text"] for b in rows if b.get("bbox") and b["bbox"][1] > .96 * b.get("page_height", 842)}
     )
     tracks = {}
     first_page = min((page for page in pages if page is not None), default=None)
@@ -58,12 +58,14 @@ def layout_tracks(blocks):
             continue
         footer_y = [
             b["bbox"][1] for b in coordinates
-            if b["bbox"][1] > .9 * b.get("page_height", 842)
-            and (repeated[b["text"]] > 1 or b["text"].strip() == str(page))
+            if b["bbox"][1] > .94 * b.get("page_height", 842)
+            and (b["text"].strip() == str(page)
+                 or repeated_footers[b["text"]] > 1 and b["bbox"][1] > .96 * b.get("page_height", 842))
         ]
         content = [
             b for b in coordinates
-            if not any(abs(b["bbox"][1] - y) <= 5 for y in footer_y)
+            if not (b["bbox"][1] in footer_y and
+                    (b["text"].strip() == str(page) or repeated_footers[b["text"]] > 1))
             and not (page != first_page
                      and b is coordinates[0] and b["bbox"][1] < 80
                      and (b.get("font_size") or 0) >= 16

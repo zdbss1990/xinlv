@@ -38,6 +38,7 @@ class LiveModelAcceptance(unittest.TestCase):
         combination = ["concise", "highlight_results", "emphasize_contribution", "quantify"]
         cases = [(tag, [tag]) for tag in (*combination, "rephrase", "tailor_to_job")]
         cases.extend((f"repeat-{trial}", combination) for trial in range(1, 6))
+        cases.extend((f"detailed-rephrase-{trial}", ["detailed", "rephrase"]) for trial in range(1, 6))
         with tempfile.TemporaryDirectory(prefix="xinglv-live-tags-") as temp, patch.object(
             app, "DATABASE", os.path.join(temp, "acceptance.sqlite")
         ), TestClient(app.app) as client:

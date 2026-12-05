@@ -56,6 +56,11 @@ SHORTCUT_TEMPLATES[5] = {
         "用主动动词，避免改成被动句、重复添加‘本人’或‘负责相关工作’。"
         "成稿正文应比原文更短，同时保留有辨识度的技术、实际职责和数字。"
     ),
+    "detailed": (
+        "按主题展开这一选区已经有证据的贡献。先写完成的实际能力，再交代技术做法和使用场景。"
+        "把分散在邻近条目的同一能力写清楚，例如实时图表用于训练详情中的 GPU 和网络资源监控。"
+        "保留全部编号与关键事实，避免逐句换词和泛泛的背景。"
+    ),
     "rephrase": "逐段重组句子和信息顺序，先写具体动作或贡献，再写对象和做法。不要只更换近义词。",
     "emphasize_contribution": "用具体动作体现本人有证据的职责、决策和交付。把有辨识度的个人贡献提到前面，区分个人与团队，避免给每句加‘本人’。",
     "quantify": (
@@ -419,9 +424,36 @@ def unchanged_text(original, proposed):
     ]
 
 
-def review_findings(original, candidate, shortcut_ids=()):
+def unsupported_terms(original, proposed):
     source_tokens = {value.casefold() for value in FACT_TOKEN.findall(original)}
-    terms = sorted({value for value in FACT_TOKEN.findall(candidate.text) if value.casefold() not in source_tokens})
+    # Match split or punctuation-normalized spellings as a whole. Isolated
+    # substrings (e.g. SQL within PostgreSQL) do not count as source evidence.
+    def compact(value):
+        return re.sub(r"[ ._/-]", "", value.casefold())
+
+    def spellings(value):
+        words = re.findall(r"[a-zA-Z][a-zA-Z0-9+#]*(?:[._/-][a-zA-Z0-9+#]+)*|[^\s]", value)
+        return {compact("".join(words[start:end])) for start, word in enumerate(words)
+                if word.isascii() and word[0].isalpha()
+                for end in range(start + 1, min(len(words), start + 5) + 1)
+                if all(token.isascii() and (token[0].isalpha() or token in "._/-")
+                       for token in words[start:end])}
+
+    source_spellings = spellings(original)
+    alternate = set()
+    for match in re.finditer(r"[A-Za-z][A-Za-z0-9+#._/-]*(?:[ \t]+[A-Za-z][A-Za-z0-9+#._/-]*)*", proposed):
+        parts = match[0].split()
+        for start in range(len(parts)):
+            for end in range(start + 1, min(len(parts), start + 5) + 1):
+                group = parts[start:end]
+                if compact("".join(group)) in source_spellings:
+                    alternate.update(token.casefold() for token in FACT_TOKEN.findall(" ".join(group)))
+    return sorted({value for value in FACT_TOKEN.findall(proposed)
+                   if value.casefold() not in source_tokens and value.casefold() not in alternate})
+
+
+def review_findings(original, candidate, shortcut_ids=()):
+    terms = unsupported_terms(original, candidate.text)
     quantities = []
     for number, (source, proposed) in enumerate(zip(original.strip().splitlines(), candidate.text.strip().splitlines()), 1):
         new_values = sorted(set(QUANTITY.findall(proposed)) - set(QUANTITY.findall(source)))
@@ -435,6 +467,14 @@ def review_findings(original, candidate, shortcut_ids=()):
             change = SequenceMatcher(None, before, after, autojunk=False)
             changed = max(len(before), len(after)) - sum(block.size for block in change.get_matching_blocks())
             if changed <= max(3, min(8, len(before) // 25)):
+                findings.append({"code": "INSUFFICIENT_REWRITE", "values": []})
+        if "detailed" in shortcut_ids and not any(item["code"] == "INSUFFICIENT_REWRITE" for item in findings):
+            pairs = zip(original.splitlines(), candidate.text.splitlines())
+            meaningful = any(
+                len(line) >= 15 and SequenceMatcher(None, line, revised, autojunk=False).ratio() < .84
+                for line, revised in pairs if line.strip() and not FIXED_LINE.match(line.strip())
+            )
+            if not meaningful:
                 findings.append({"code": "INSUFFICIENT_REWRITE", "values": []})
         if "concise" in shortcut_ids and len(after) >= len(before):
             findings.append({"code": "CONCISE_TARGET_MISSED", "values": ["正文未缩短，请去掉冗余表达并保留关键信息。"]})
@@ -467,6 +507,30 @@ def pdf_plan(conn, row, proposed):
         return plan
 
 
+def page_continuations(section, sections):
+    """Resolve obvious cross-page fragments within one logical experience."""
+    page = section.get("page")
+    if not page:
+        return []
+    related = {item["page"]: item for item in sections
+               if item.get("logical_id") == section.get("logical_id") and item.get("page")}
+    boundaries = []
+    for page_number in (page - 1, page):
+        left = related.get(page_number)
+        right = related.get(page_number + 1)
+        if not left or not right:
+            continue
+        before = semantic_pdf_text(left["text"], standalone_prose=True).splitlines()
+        after = semantic_pdf_text(right["text"], standalone_prose=True).splitlines()
+        if not before or not after:
+            continue
+        tail, head = before[-1], after[0]
+        if re.search(r"(?:[、，,]|与后|并与|以及|协同)$", tail) and not (
+                LIST_PREFIX.match(head) or FIXED_LINE.match(head) or BODY_LABEL.match(head)):
+            boundaries.append((tail if page_number == page else head, tail + head))
+    return boundaries
+
+
 def execute(run):
     from app import db
 
@@ -477,7 +541,7 @@ def execute(run):
         if row["status"] != "queued":
             return
         try:
-            filename, _, _, section = bound(conn, row)
+            filename, _, source_sections, section = bound(conn, row)
         except HTTPException as exc:
             fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
             return
@@ -505,6 +569,20 @@ def execute(run):
         checkpoint(conn, row, "running", "generate_candidate", "MODEL_REQUESTED")
         original = section["text"]
         model_input = rewrite_source(section, filename, row["prompt_template_version"])
+        boundaries = page_continuations(section, source_sections) if filename.lower().endswith(".pdf") else []
+        if boundaries:
+            instruction += "\n以下是同一经历的跨页原句。它们的分片需要保留原文，仅重写其余条目。\n"
+            instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
+        if row["parent_suggestion"]:
+            parent = conn.execute(
+                "SELECT proposed FROM rewrite_suggestions WHERE id=?", (row["parent_suggestion"],)
+            ).fetchone()
+            if parent:
+                instruction += (
+                    "\n在上一稿基础上修订，尽可能保留通过核验的部分。"
+                    "上一稿只供参照，事实及证据仍须来自本次选区。\n"
+                    + json.dumps(parent["proposed"][:4000], ensure_ascii=False)
+                )
     started = time.monotonic()
     def is_active():
         with db() as conn:
@@ -539,6 +617,13 @@ def execute(run):
             **({"template": row["prompt_template_version"]}
                if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
         )
+        if reason == "MODEL_REPLIED" and boundaries:
+            protected = {fragment for fragment, _ in boundaries}
+            original_lines = model_input.splitlines()
+            revised_lines = result.text.splitlines()
+            if len(original_lines) == len(revised_lines):
+                result.text = "\n".join(before if before in protected else after
+                                        for before, after in zip(original_lines, revised_lines))
         findings = review_findings(model_input, result, shortcut_ids) if reason == "MODEL_REPLIED" else []
         unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
         retry_reason = reason
@@ -625,7 +710,7 @@ def execute(run):
                      (run, message_id, original, result.text, state))
         audit(conn, row, "publish_suggestion", "succeeded", time.monotonic(), suggestion_id=run)
         metric_hints = [f"第 {unit.removeprefix('line-')} 行：{hint}"
-                        for unit, hint in result.metric_hints.items()] if "quantify" in shortcut_ids else []
+                        for unit, hint in list(result.metric_hints.items())[:2]] if "quantify" in shortcut_ids else []
         checkpoint(conn, row, status, "publish_suggestion", reason, evidence=result.evidence, review_findings=findings,
                    metric_hints=metric_hints,
                    **({"comparison_before": model_input} if model_input != original else {}))

@@ -296,6 +296,36 @@ class RewriteTest(unittest.TestCase):
         for invalid in (["line-1"], ["line-1", "line-1"], ["line-4", "line-1"]):
             self.assertIsNone(assemble_candidate(original, candidate.model_copy(update={"unit_ids": invalid})))
 
+    def test_technical_spellings_match_without_permitting_substrings_or_new_facts(self):
+        from rewrite import unsupported_terms
+        self.assertEqual(unsupported_terms("使用 KubernetesAPI、ECharts、socket.io。",
+                                           "使用 Kubernetes API、echarts、Socket-IO。"), [])
+        self.assertEqual(unsupported_terms("使用 PostgreSQL 与 KubernetesAPI。",
+                                           "使用 SQL、Kubernetes API、Docker 和 30%。"),
+                         ["30%", "Docker", "SQL"])
+
+    def test_repeated_role_near_page_bottom_does_not_remove_company_heading(self):
+        from rewrite import page_continuations
+        from rewrite_sections import group_blocks
+        def block(page, index, text, top):
+            return {"page": page, "anchor": f"p{page}:{index}", "text": text,
+                    "bbox": [24, top, 240, top+12], "page_height": 842}
+        blocks = [
+            block(1, 1, "工作经历", 600),
+            block(1, 2, "甲公司  2023.12-至今", 655),
+            block(1, 3, "开发组长", 678),
+            block(1, 4, "维护甲公司后台。", 700),
+            block(1, 5, "乙公司  2018.05-2023.11", 760),
+            block(1, 6, "开发组长", 762),
+            block(1, 7, "工作描述：实现前端功能，与后", 815),
+            block(2, 1, "端工程师配合。", 18),
+            block(2, 2, "开发组长", 760),
+        ]
+        first, left, right = group_blocks(blocks)
+        self.assertNotIn("乙公司", first["text"])
+        self.assertEqual(left["logical_id"], right["logical_id"])
+        self.assertIn("与后端工程师配合", page_continuations(left, [first, left, right])[0][1])
+
     def test_candidate_text_streamer_ignores_nested_text_and_accepts_field_reordering(self):
         received = []
         stream = CandidateTextStreamer(received.append)
