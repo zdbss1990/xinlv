@@ -53,7 +53,12 @@ SHORTCUT_TEMPLATES[5] = {
     **SHORTCUT_TEMPLATES[4],
     "rephrase": "逐段重组句子和信息顺序，先写具体动作或贡献，再写对象和做法。不要只更换近义词。",
     "emphasize_contribution": "将本人有证据的职责、行动和技术决策提到对应段落前部，区分个人与团队的归属。",
-    "quantify": "仅使用对应条目中已有的可信数字。缺少数字时，在 metric_hints 写明条目 ID 和值得查证的具体指标，正文保持完整。",
+    "quantify": (
+        "即使只选补充量化依据，也先按动作、对象、做法重组每个条目的正文，不能原样返回。"
+        "有可核验数字的条目，将数字与实际对象相邻书写，再补足做法。"
+        "没有数字的条目仍重写为完整职责或成果，不能复制原句或插入占位符。"
+        "另在 metric_hints 写明条目 ID 和值得查证的具体指标。"
+    ),
     "tailor_to_job": "每个相关条目优先表达与 JD 对应且原文支持的实际能力。JD 是筛选依据，不能当作个人经历。",
 }
 
@@ -563,6 +568,12 @@ def execute(run):
             "\n本次是重新生成。只交付合法 JSON，逐条复核正文、ID 顺序和逐字证据，"
             "用更短的引用。保留已有事实边界，重组表达，不补写缺乏证据的事实。"
         )
+        if retry_reason in {"INSUFFICIENT_REWRITE", "NO_TEXT_CHANGE"}:
+            attempt_instruction += (
+                "上一稿过于接近原文。逐条改变主句和信息顺序，例如把已交付的功能"
+                "或本人承担的动作提到前面，再写技术与用途。即使没有量化数据也要重写正文，"
+                "补证提示不能代替成稿。"
+            )
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
