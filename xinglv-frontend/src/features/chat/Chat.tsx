@@ -227,7 +227,8 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   return <ul className="rewrite-review-error">
     {findings.map(finding => <li key={finding.code}>
       {finding.code === 'INSUFFICIENT_REWRITE' ? '正文改写幅度不足，请继续优化。'
-        : finding.code === 'PDF_LAYOUT_UNSAFE' ? finding.values.join('；')
+        : ['PDF_LAYOUT_UNSAFE', 'CONCISE_TARGET_MISSED', 'CONTRIBUTION_TARGET_MISSED'].includes(finding.code) && 'values' in finding
+          ? finding.values.join('；')
         : finding.code === 'UNSUPPORTED_LINE_QUANTITIES' ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
         : (finding.code === 'MODEL_CONCERNS' ? '模型报告疑虑：' : '规则发现原文未包含的术语、职责词或数字：') + finding.values.join('；')}
     </li>)}

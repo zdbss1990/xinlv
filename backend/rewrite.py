@@ -51,8 +51,13 @@ SHORTCUT_TEMPLATES[4] = {
 
 SHORTCUT_TEMPLATES[5] = {
     **SHORTCUT_TEMPLATES[4],
+    "concise": (
+        "精简表述，删去重复背景、赘词和原文已有的显而易见内容。每条优先写动作、对象和技术，"
+        "用主动动词，避免改成被动句、重复添加‘本人’或‘负责相关工作’。"
+        "成稿正文应比原文更短，同时保留有辨识度的技术、实际职责和数字。"
+    ),
     "rephrase": "逐段重组句子和信息顺序，先写具体动作或贡献，再写对象和做法。不要只更换近义词。",
-    "emphasize_contribution": "将本人有证据的职责、行动和技术决策提到对应段落前部，区分个人与团队的归属。",
+    "emphasize_contribution": "用具体动作体现本人有证据的职责、决策和交付。把有辨识度的个人贡献提到前面，区分个人与团队，避免给每句加‘本人’。",
     "quantify": (
         "即使只选补充量化依据，也先按动作、对象、做法重组每个条目的正文，不能原样返回。"
         "有可核验数字的条目，将数字与实际对象相邻书写，再补足做法。"
@@ -414,7 +419,7 @@ def unchanged_text(original, proposed):
     ]
 
 
-def review_findings(original, candidate):
+def review_findings(original, candidate, shortcut_ids=()):
     source_tokens = {value.casefold() for value in FACT_TOKEN.findall(original)}
     terms = sorted({value for value in FACT_TOKEN.findall(candidate.text) if value.casefold() not in source_tokens})
     quantities = []
@@ -431,6 +436,10 @@ def review_findings(original, candidate):
             changed = max(len(before), len(after)) - sum(block.size for block in change.get_matching_blocks())
             if changed <= max(3, min(8, len(before) // 25)):
                 findings.append({"code": "INSUFFICIENT_REWRITE", "values": []})
+        if "concise" in shortcut_ids and len(after) >= len(before):
+            findings.append({"code": "CONCISE_TARGET_MISSED", "values": ["正文未缩短，请去掉冗余表达并保留关键信息。"]})
+        if "emphasize_contribution" in shortcut_ids and candidate.text.count("本人") > max(1, original.count("本人")):
+            findings.append({"code": "CONTRIBUTION_TARGET_MISSED", "values": ["请用具体职责和行动表达个人贡献，避免逐条重复“本人”。"]})
     if candidate.concerns:
         findings.append({"code": "MODEL_CONCERNS", "values": candidate.concerns})
     if terms:
@@ -530,7 +539,7 @@ def execute(run):
             **({"template": row["prompt_template_version"]}
                if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
         )
-        findings = review_findings(model_input, result) if reason == "MODEL_REPLIED" else []
+        findings = review_findings(model_input, result, shortcut_ids) if reason == "MODEL_REPLIED" else []
         unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
         retry_reason = reason
         if reason == "MODEL_REPLIED" and result.unit_ids:
@@ -574,6 +583,10 @@ def execute(run):
                 "或本人承担的动作提到前面，再写技术与用途。即使没有量化数据也要重写正文，"
                 "补证提示不能代替成稿。"
             )
+        if any(item["code"] == "CONCISE_TARGET_MISSED" for item in findings):
+            attempt_instruction += "上一稿没有缩短。删去重复修饰和冗余背景，使用主动动词，正文须比原文更短。"
+        if any(item["code"] == "CONTRIBUTION_TARGET_MISSED" for item in findings):
+            attempt_instruction += "上一稿重复使用‘本人’，应以有依据的具体职责、对象和做法体现贡献。"
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
