@@ -87,8 +87,8 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
     return () => { controller.abort(); clearTimeout(timer) }
   }, [revision, historyQuery])
   return <section className="page module-page resume-gallery">
-    <PageTitle title="简历" actions={<Button tone="primary" disabled={progress !== undefined} onClick={() => input.current?.click()}>
-      <Upload size={16} />{progress === undefined ? '导入简历' : `上传中 ${progress}%`}
+    <PageTitle title="简历" actions={<Button tone="primary" className="resume-gallery-import" disabled={progress !== undefined} onClick={() => input.current?.click()}>
+      <Upload size={18} />{progress === undefined ? '导入简历' : `上传中 ${progress}%`}
     </Button>} />
     <input hidden type="file" accept=".pdf,.docx,.txt,.md" ref={input} onChange={async event => {
       const file = event.currentTarget.files?.[0]
@@ -116,7 +116,7 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
                 .format(item.uploaded_at * 1000).replaceAll('/', '.')}
             </time>
           </div>
-          <Dropdown trigger={['click']} menu={{
+          <Dropdown trigger={['click']} placement="bottomRight" arrow menu={{
             items: [
               { key: 'edit', label: '编辑', icon: <Pencil size={14} />, disabled: item.status !== 'ready' },
               { key: 'delete', label: '删除', icon: <Trash2 size={14} />, danger: true },
