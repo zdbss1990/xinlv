@@ -13,7 +13,7 @@ import fitz
 from fastapi.testclient import TestClient
 
 import app
-from rewrite import Candidate, CandidateTextStreamer, same_structure
+from rewrite import Candidate, CandidateTextStreamer, same_structure, structure_mismatch
 
 
 def key(value=None):
@@ -190,6 +190,11 @@ class RewriteTest(unittest.TestCase):
         stream.feed('\\ude00","evidence":["原文"]}')
         self.assertEqual("".join(received), '第一段\n第二段 "重点" 😀')
         self.assertTrue(stream.closed)
+
+    def test_structure_diagnostic_identifies_wrapped_line_and_list_marker(self):
+        original = "内容：\n维护前端页面\n并开发组件\n1. 修复缺陷"
+        self.assertEqual(structure_mismatch(original, "内容：\n维护页面并开发组件\n1. 修复缺陷")[0], "LINE_COUNT")
+        self.assertEqual(structure_mismatch(original, "内容：\n维护页面\n开发组件\n- 修复缺陷")[0], "LIST_MARKER")
 
     def test_structure_keeps_metadata_and_original_list_markers(self):
         original = "工作内容：\n1. 维护页面\n2. 开发组件\n• 跟进排期"
