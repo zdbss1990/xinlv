@@ -16,7 +16,7 @@ from pdf_blocks import DATE_COLUMN
 
 router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
-PROMPT_TEMPLATE_VERSION = 2
+PROMPT_TEMPLATE_VERSION = 3
 SHORTCUT_TEMPLATES = {
     1: {
         "concise": "精简表述，保留原文事实和关键信息。",
@@ -34,6 +34,8 @@ SHORTCUT_TEMPLATES[2] = {
     "highlight_results": "突出原文已有成果，将已明确的交付或结果提到对应条目前部，再补足动作和技术。没有结果依据时保留实际工作内容。",
 }
 
+
+SHORTCUT_TEMPLATES[3] = SHORTCUT_TEMPLATES[2]
 
 
 class RewriteRequest(BaseModel):
@@ -142,29 +144,36 @@ FIXED_LINE = re.compile(
 BODY_LABEL = re.compile(r"^(?:内容|工作内容|工作描述|项目描述|项目简介)\s*[:：]")
 
 
-def semantic_pdf_text(text):
+def semantic_pdf_text(text, *, standalone_prose=False):
     """Join PDF continuation lines inside explicitly introduced prose or list items."""
     units = []
     continuation = False
+    prose = False
     for raw in text.strip().splitlines():
         line = raw.strip()
-        if not line or FIXED_LINE.match(line) or DATE_COLUMN.fullmatch(line):
+        prose_heading = standalone_prose and BODY_LABEL.fullmatch(line) is not None
+        if not line or prose_heading or FIXED_LINE.match(line) or DATE_COLUMN.fullmatch(line):
+            prose = prose_heading
             continuation = False
         elif LIST_PREFIX.match(line) or BODY_LABEL.match(line):
+            prose = False
             continuation = True
-        elif continuation and not re.match(r"^[^：:。！？]{1,16}[:：]", line):
+        elif re.match(r"^[^：:。！？]{1,16}[:：]", line):
+            prose = continuation = False
+        elif continuation:
             separator = " " if re.search(r"[a-zA-Z0-9]$", units[-1]) and re.match(r"[a-zA-Z0-9]", line) else ""
             units[-1] += separator + line
+            continuation = not prose or not line.endswith(("。", "！", "？", ".", "!", "?"))
             continue
-        else:
-            continuation = False
+        elif prose:
+            continuation = not line.endswith(("。", "！", "？", ".", "!", "?"))
         units.append(line)
     return "\n".join(units)
 
 
 def rewrite_source(section, filename, template):
     if template >= 2 and filename.lower().endswith(".pdf"):
-        return semantic_pdf_text(section["text"])
+        return semantic_pdf_text(section["text"], standalone_prose=template >= 3)
     return section["text"]
 
 
@@ -205,7 +214,7 @@ def structure_mismatch(original, proposed):
     before = original.strip().splitlines()
     after = proposed.strip().splitlines()
     if len(before) != len(after):
-        return "LINE_COUNT", f"原文有 {len(before)} 行，建议有 {len(after)} 行。PDF 提取的换行也计入行数。"
+        return "LINE_COUNT", f"原文有 {len(before)} 行，建议有 {len(after)} 行。请检查是否合并或遗漏了正文段落或列表条目。"
     for index, (source, target) in enumerate(zip(before, after), start=1):
         source, target = source.strip(), target.strip()
         label = BODY_LABEL.match(source)

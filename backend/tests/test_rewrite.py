@@ -13,7 +13,7 @@ import fitz
 from fastapi.testclient import TestClient
 
 import app
-from rewrite import Candidate, CandidateTextStreamer, same_structure, structure_mismatch
+from rewrite import Candidate, CandidateTextStreamer, semantic_pdf_text, same_structure, structure_mismatch
 
 
 def key(value=None):
@@ -231,6 +231,18 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual("".join(received), '第一段\n第二段 "重点" 😀')
         self.assertTrue(stream.closed)
 
+    def test_pdf_standalone_prose_heading_folds_two_visual_breaks(self):
+        raw = "\n".join(["项目描述：", "维护数据后台，", "支持配置，", "并提供查询。", "项目业绩：",
+                         *(f"{n}. 维护模块。" for n in range(1, 13))])
+        self.assertEqual(len(raw.splitlines()), 17)
+        semantic = semantic_pdf_text(raw, standalone_prose=True)
+        self.assertEqual(len(semantic.splitlines()), 15)
+        self.assertIn("项目描述：\n维护数据后台，支持配置，并提供查询。\n项目业绩：", semantic)
+        self.assertTrue(same_structure(semantic, semantic.replace("并提供查询", "支持查询")))
+        self.assertFalse(same_structure(semantic, semantic.replace("\n12. 维护模块。", "")))
+        independent = "项目描述：\n维护后台。\n支持配置。"
+        self.assertEqual(semantic_pdf_text(independent, standalone_prose=True), independent)
+
     def test_structure_diagnostic_identifies_wrapped_line_and_list_marker(self):
         original = "内容：\n维护前端页面\n并开发组件\n1. 修复缺陷"
         self.assertEqual(structure_mismatch(original, "内容：\n维护页面并开发组件\n1. 修复缺陷")[0], "LINE_COUNT")
@@ -395,7 +407,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 2)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 3)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:
