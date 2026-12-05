@@ -592,3 +592,14 @@
   .resume-gallery-label strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
   .resume-gallery-label time { font-size: 13px; color: var(--color-muted); }
 }
+
+@layer components {
+  .rewrite-run-details { @apply mt-2 rounded-lg border border-line bg-white p-3 text-xs; }
+  .rewrite-run-details summary { @apply cursor-pointer font-medium; }
+  .rewrite-run-details details { @apply mt-2 border-t border-line pt-2; }
+  .rewrite-run-details label { @apply mt-2 block; }
+  .rewrite-run-details textarea {
+    @apply mt-1 block w-full rounded-md border border-line p-2;
+    resize: vertical;
+  }
+}

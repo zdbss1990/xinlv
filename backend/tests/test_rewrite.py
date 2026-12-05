@@ -332,6 +332,31 @@ class RewriteTest(unittest.TestCase):
         findings = free_draft_findings(original, changed, ["detailed"])
         self.assertIn("CONTRIBUTION_TARGET_MISSED", [finding["code"] for finding in findings])
 
+    def test_complete_draft_keeps_staffing_and_maintenance_with_list_metric_hints(self):
+        from rewrite import CandidateTextStreamer, recover_draft, free_draft_findings
+        original = "1. 对小组前端人员进行任务分配、排期\n2. 对项目后期维护、bug 的修改"
+        draft = "对小组前端人员进行任务分配与排期，并负责项目后期维护及 bug 修改。"
+        reply = {"text": draft, "evidence": original.splitlines(), "concerns": [],
+                 "paragraph_evidence": [original.splitlines()],
+                 "metric_hints": ["可补充前端性能优化的具体指标。"]}
+        stream = CandidateTextStreamer(lambda _: None)
+        stream.feed(json.dumps(reply, ensure_ascii=False))
+        capture = {}
+        reason, candidate = recover_draft(original, stream, capture)
+        self.assertEqual(reason, "MODEL_REPLIED")
+        self.assertEqual(candidate.text, draft)
+        self.assertTrue(capture["metric_hints_normalized"])
+        self.assertNotIn("partial", capture)
+        self.assertFalse(any(f["code"] == "UNSUPPORTED_TERMS" for f in
+                             free_draft_findings(original, candidate, ["detailed"])))
+
+    def test_evidence_rejects_expanded_ownership_and_unsourced_quantities(self):
+        from rewrite import unsupported_evidence_terms
+        evidence = "对小组前端人员进行任务分配、排期；对项目后期维护、bug 的修改。"
+        self.assertIn("独立负责", unsupported_evidence_terms(evidence, "独立负责项目后期维护。"))
+        self.assertIn("负责", unsupported_evidence_terms(evidence, "负责客户部署。"))
+        self.assertIn("30%", unsupported_evidence_terms(evidence, "维护效率提升 30%。"))
+
     def test_recoverable_draft_keeps_grounded_prefix_and_isolates_neighbor_quote(self):
         from rewrite import CandidateTextStreamer, recover_draft
         source = "负责 PostgreSQL 配置和查询。\n负责前端组件开发及接口联调。"

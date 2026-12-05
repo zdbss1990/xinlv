@@ -377,6 +377,38 @@ def complete_reply_fields(raw):
     return result
 
 
+def normalize_metric_hints(payload):
+    """Accept list-form advisory hints without invalidating a complete draft."""
+    hints = payload.get("metric_hints")
+    if not isinstance(hints, list):
+        return False
+    payload["metric_hints"] = {
+        f"hint-{index}": hint.strip()[:180]
+        for index, hint in enumerate(hints[:2], 1)
+        if isinstance(hint, str) and hint.strip()
+    }
+    return True
+
+
+def unsupported_evidence_terms(evidence, paragraph):
+    terms = unsupported_terms(evidence, paragraph)
+    if "负责" not in terms:
+        return terms
+    # A generic verb may introduce an existing action, but does not justify
+    # an exclusive role, expanded scope, or a different action.
+    compact = lambda value: re.sub(r"[^\w]", "", value).casefold()
+    source = compact(evidence)
+    actions = ("项目后期维护", "任务分配", "排期")
+    clauses = [item for item in re.split(r"[，,。；;、]", paragraph) if "负责" in item]
+    if clauses and all(
+        not re.search(r"独立|全权|整体|所有|全面|主导|牵头", item)
+        and any(compact(action) in compact(item) and compact(action) in source for action in actions)
+        for item in clauses
+    ):
+        return [term for term in terms if term != "负责"]
+    return terms
+
+
 def recover_draft(original, stream, capture, failure=None):
     """Keep independently supported complete paragraphs, including intact stream prefixes."""
     try:
@@ -384,6 +416,8 @@ def recover_draft(original, stream, capture, failure=None):
         payload = payload if isinstance(payload, dict) else {}
     except ValueError:
         payload = complete_reply_fields(stream.raw)
+    if normalize_metric_hints(payload):
+        capture["metric_hints_normalized"] = True
     decoded = payload.get("text", stream.text)
     decoded = decoded if isinstance(decoded, str) else stream.text
     if not stream.closed and "text" not in payload:
@@ -418,10 +452,11 @@ def recover_draft(original, stream, capture, failure=None):
             issues.append({"paragraph": index + 1, "code": "EVIDENCE_RESTORED"})
         evidence_text = "\n".join(quotes)
         clean = LIST_PREFIX.sub("", paragraph)
-        if unsupported_terms(evidence_text, clean) or (
-            set(QUANTITY.findall(clean)) - set(QUANTITY.findall(evidence_text))
-        ):
-            issues.append({"paragraph": index + 1, "code": "FACTS_NOT_GROUNDED"})
+        terms = unsupported_evidence_terms(evidence_text, clean)
+        quantities = sorted(set(QUANTITY.findall(clean)) - set(QUANTITY.findall(evidence_text)))
+        if terms or quantities:
+            issues.append({"paragraph": index + 1, "code": "FACTS_NOT_GROUNDED",
+                           "terms": terms, "quantities": quantities})
             continue
         kept.append(paragraph)
         selected.append(quotes)
@@ -468,6 +503,8 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             "evidence 是非空原文短引用数组，concerns 仅用于需要用户确认的具体疑点。"
             "不要输出公司标题或 JD 事实。保留技术与用途的对应关系。"
             "先识别有依据的个人动作、平台能力和实际交付，再按写作目标组织；禁止只换几个词。"
+            "若原文有团队任务分配、排期、后期维护或缺陷修复，应保留这些独立贡献。"
+            "组合改写和量化时，不要把量化建议写进正文，metric_hints 使用对象映射，缺数据仍交付正文。"
             "例：把‘使用监控组件。展示运行数据。’合为‘在运行页面展示实时数据，监控组件负责绘制趋势。’"
             "示例只演示结构，不能作为简历事实。"
         )
@@ -518,8 +555,11 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         if capture is not None:
             failure = None
             try:
-                Candidate.model_validate_json(stream.raw)
-            except ValidationError:
+                payload = json.loads(stream.raw)
+                if isinstance(payload, dict):
+                    normalize_metric_hints(payload)
+                Candidate.model_validate(payload)
+            except ValueError:
                 failure = "OUTPUT_SCHEMA_INVALID"
             if not stream.closed and not failure:
                 failure = "OUTPUT_PROTOCOL_MISMATCH"
@@ -661,7 +701,7 @@ def free_draft_findings(original, candidate, shortcut_ids):
     if repeated_content:
         findings.append({"code": "INSUFFICIENT_REWRITE", "values": ["同一句重述了相同功能，请保留一处并补清真实做法。"]})
 
-    terms = unsupported_terms(original, candidate.text)
+    terms = unsupported_evidence_terms(original, candidate.text)
     if terms:
         findings.append({"code": "UNSUPPORTED_TERMS", "values": terms})
     original_quantities = set(QUANTITY.findall("\n".join(source)))
@@ -673,7 +713,7 @@ def free_draft_findings(original, candidate, shortcut_ids):
         findings.append({"code": "MODEL_CONCERNS", "values": candidate.concerns})
     for index, (line, quotes) in enumerate(zip(paragraphs, candidate.paragraph_evidence), 1):
         anchors = "\n".join(quotes)
-        ungrounded = unsupported_terms(anchors, LIST_PREFIX.sub("", line))
+        ungrounded = unsupported_evidence_terms(anchors, LIST_PREFIX.sub("", line))
         if ungrounded:
             findings.append({"code": "MODEL_CONCERNS", "values": [
                 f"第 {index} 段的原文依据未覆盖：" + "、".join(ungrounded)
@@ -694,6 +734,20 @@ def free_draft_findings(original, candidate, shortcut_ids):
         findings.append({"code": "CONTRIBUTION_TARGET_MISSED", "values": [
             "请在同一条贡献中写清技术和实际场景：" + "、".join(uncovered)
         ]})
+    if "detailed" in shortcut_ids:
+        coverage = (
+            ("团队任务分配", ("任务分配",), ("任务分配", "分配任务", "分工")),
+            ("排期", ("排期",), ("排期", "进度安排")),
+            ("后期维护", ("项目后期维护",), ("维护", "后续迭代")),
+            ("缺陷修复", ("bug",), ("缺陷", "bug", "故障", "问题修复")),
+        )
+        missing = [label for label, source_markers, output_markers in coverage
+                   if all(marker in all_source for marker in source_markers)
+                   and not any(marker in compact(candidate.text) for marker in output_markers)]
+        if missing:
+            findings.append({"code": "CONTRIBUTION_TARGET_MISSED", "values": [
+                "详细成稿遗漏了选区已有贡献：" + "、".join(missing)
+            ]})
     if "concise" in shortcut_ids and len(compact(candidate.text)) >= len(compact(original)):
         findings.append({"code": "CONCISE_TARGET_MISSED", "values": ["正文未缩短。"]})
     return findings
@@ -976,8 +1030,10 @@ def execute(run):
         conn.execute("INSERT INTO rewrite_suggestions VALUES(?,?,?,?,?,NULL)",
                      (run, message_id, original, result.text, state))
         audit(conn, row, "publish_suggestion", "succeeded", time.monotonic(), suggestion_id=run)
-        metric_hints = [f"第 {unit.removeprefix('line-')} 行：{hint}"
-                        for unit, hint in list(result.metric_hints.items())[:2]] if "quantify" in shortcut_ids else []
+        metric_hints = [
+            f"第 {unit.removeprefix('line-')} 行：{hint}" if unit.removeprefix("line-").isdigit() else hint
+            for unit, hint in list(result.metric_hints.items())[:2]
+        ] if "quantify" in shortcut_ids else []
         checkpoint(conn, row, status, "publish_suggestion", reason, evidence=result.evidence, review_findings=findings,
                    metric_hints=metric_hints, paragraph_evidence=result.paragraph_evidence,
                    **({"comparison_before": model_input} if model_input != original else {}))

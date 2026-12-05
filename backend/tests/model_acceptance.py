@@ -80,6 +80,53 @@ class LiveModelAcceptance(unittest.TestCase):
                     self.assertEqual(state["reason"], "SUGGESTION_READY")
                     self.assertEqual(reply.get("suggestion_state"), "pending")
 
+    def test_real_employment_combinations(self):
+        # Fictional public fixture. Private uploaded resumes stay local.
+        employment = """# 工作经历
+工作描述：负责虚构实验平台的前端技术选型、架构及交互实现。
+业绩：
+1. 和设计及后端制定接口，完成联调。
+2. 完成前端展示与交互，优化页面响应。
+3. 对前端小组人员进行任务分配和排期。
+4. 对项目后期维护、bug 的修改。"""
+        tags = ["highlight_results", "quantify"]
+        cases = [("A", tags + ["emphasize_contribution", "detailed"]), ("B", tags)]
+        with tempfile.TemporaryDirectory(prefix="xinglv-live-employment-") as temp, patch.object(
+            app, "DATABASE", os.path.join(temp, "acceptance.sqlite")
+        ), TestClient(app.app) as client:
+            session = "live-employment"
+            def headers():
+                return {"Idempotency-Key": str(uuid.uuid4())}
+            uploaded = client.post(f"/api/uploads?session_id={session}", headers=headers(),
+                                   files={"file": ("synthetic.md", employment.encode(), "text/markdown")})
+            self.assertEqual(uploaded.status_code, 200)
+            source = uploaded.json()["id"]
+            sections = client.get(f"/api/rewrite/{session}/sources/{source}").json()["sections"]
+            section = next(item for item in sections if "任务分配" in item["text"])
+            for label, shortcut_ids in cases:
+                for attempt in range(1, 6):
+                    with self.subTest(combo=label, attempt=attempt):
+                        result = client.post(f"/api/rewrite/{session}/runs", headers=headers(), json={
+                            "source_id": source, "section_id": section["id"], "version": 0,
+                            "shortcut_ids": shortcut_ids, "confirmed": True,
+                        })
+                        self.assertEqual(result.status_code, 202)
+                        run = result.json()["run_id"]
+                        data = client.get(f"/api/rewrite/{session}/runs/{run}/diagnostics").json()
+                        reply = next((m for m in client.get(f"/api/chat/{session}/messages").json()
+                                      if m.get("suggestion_id") == run), {})
+                        print("LIVE_EMPLOYMENT_EVIDENCE=" + json.dumps({
+                            "combo": label, "sample": attempt, "run_id": run, "input": section["text"],
+                            "final": data["reason"], "draft": reply.get("text"),
+                            "findings": reply.get("review_findings"), "attempts": data["attempts"],
+                        }, ensure_ascii=False), flush=True)
+                        self.assertEqual(data["reason"], "SUGGESTION_READY")
+                        draft = reply["text"].casefold()
+                        self.assertTrue(any(word in draft for word in ("任务分配", "分配任务", "分工")))
+                        self.assertTrue(any(word in draft for word in ("排期", "进度安排")))
+                        self.assertIn("维护", draft)
+                        self.assertTrue(any(word in draft for word in ("bug", "缺陷", "故障", "问题修复")))
+
     def test_real_rewrite_suggestion_apply_and_original_pdf_immutability(self):
         with tempfile.TemporaryDirectory(prefix="xinglv-live-acceptance-") as temp:
             db_patch = patch.object(app, "DATABASE", os.path.join(temp, "acceptance.sqlite"))

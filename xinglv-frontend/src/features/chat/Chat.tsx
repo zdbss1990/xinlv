@@ -249,7 +249,7 @@ type RewriteDiagnostic = {
     source: string
     raw?: string
     parsed_text?: string
-    issues?: { paragraph?: number; code: string }[]
+    issues?: { paragraph?: number; code: string; terms?: string[]; quantities?: string[] }[]
     kept?: string[]
   }[]
 }
@@ -257,7 +257,7 @@ type RewriteDiagnostic = {
 function RewriteRunDetails({ sessionId, run }: { sessionId: string; run: string }) {
   const [diagnostic, setDiagnostic] = useState<RewriteDiagnostic>()
   const [error, setError] = useState('')
-  return <details onToggle={event => {
+  return <details className="rewrite-run-details" onToggle={event => {
     if (event.currentTarget.open) void rewriteRequest<RewriteDiagnostic>(
       `${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(run)}/diagnostics`,
     ).then(data => { setDiagnostic(data); setError('') })
@@ -273,6 +273,8 @@ function RewriteRunDetails({ sessionId, run }: { sessionId: string; run: string 
         <summary>第 {attempt.generation} 次 · {attempt.reason}</summary>
         {attempt.issues?.map((issue, index) => <p key={index}>
           {issue.paragraph ? `第 ${issue.paragraph} 段 · ` : ''}{issue.code}
+          {[...(issue.terms ?? []), ...(issue.quantities ?? [])].length > 0 &&
+            ` · 待核对：${[...(issue.terms ?? []), ...(issue.quantities ?? [])].join('、')}`}
         </p>)}
         <label>模型输入<textarea readOnly rows={4} value={attempt.source} /></label>
         <label>模型原始回复<textarea readOnly rows={4} value={attempt.raw ?? ''} /></label>
