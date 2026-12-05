@@ -296,6 +296,42 @@ class RewriteTest(unittest.TestCase):
         for invalid in (["line-1"], ["line-1", "line-1"], ["line-4", "line-1"]):
             self.assertIsNone(assemble_candidate(original, candidate.model_copy(update={"unit_ids": invalid})))
 
+    def test_free_draft_reorders_and_merges_paragraphs_with_source_evidence(self):
+        from rewrite import rewrite_candidate
+        original = "开发培训控制台。\n封装 Vue 菜单组件。\n用于培训页面。"
+        draft = "培训页面支持使用 Vue 菜单组件，负责该控制台开发。"
+        payload = {"text": draft, "evidence": ["开发培训控制台。"], "concerns": [],
+                   "paragraph_evidence": [["开发培训控制台。", "封装 Vue 菜单组件。", "用于培训页面。"]]}
+
+        async def model(prompt, source, emit):
+            self.assertEqual(source, original)
+            self.assertIn("可重组、合并、重排", prompt)
+            emit(json.dumps(payload, ensure_ascii=False))
+
+        with patch("chat.stream_model_reply", model):
+            reason, candidate = rewrite_candidate(original, "突出成果", None, lambda _: None,
+                                                  lambda: True, template=6)
+        self.assertEqual(reason, "MODEL_REPLIED")
+        self.assertEqual(candidate.text, draft)
+        payload["paragraph_evidence"] = [["其他项目。"]]
+        with patch("chat.stream_model_reply", model):
+            reason, _ = rewrite_candidate(original, "突出成果", None, lambda _: None,
+                                          lambda: True, template=6)
+        self.assertEqual(reason, "OUTPUT_EVIDENCE_MISMATCH")
+
+    def test_free_draft_flags_kas_technology_disconnected_from_its_use(self):
+        from rewrite import free_draft_findings
+        original = ("IDE 远程 SSH 容器终端使用 vue-web-terminal、socket.io-client、KubernetesAPI。\n"
+                    "基于 ECharts 在训练详情展示 GPU、NAS 和网络监控。\n"
+                    "使用 Monaco Editor 编辑 YAML，支持关键字查找。")
+        changed = Candidate(
+            text="使用 ECharts 开发 IDE 远程 SSH 容器终端。\n"
+                 "训练详情提供 GPU、NAS、网络监控，通过 vue-web-terminal、socket.io-client 和 Kubernetes API 实现。\n"
+                 "YAML 支持在线编辑，关键字可查找，使用 Monaco Editor。",
+            evidence=["基于 ECharts 在训练详情展示 GPU、NAS 和网络监控。"], concerns=[])
+        findings = free_draft_findings(original, changed, ["detailed"])
+        self.assertIn("CONTRIBUTION_TARGET_MISSED", [finding["code"] for finding in findings])
+
     def test_technical_spellings_match_without_permitting_substrings_or_new_facts(self):
         from rewrite import unsupported_terms
         self.assertEqual(unsupported_terms("使用 KubernetesAPI、ECharts、socket.io。",
@@ -533,7 +569,7 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("精简表述", model.call_args.args[1])
             self.assertIn("突出原文已有成果", model.call_args.args[1])
             self.assertIn("仅在原文明确交付", model.call_args.args[1])
-            model.assert_called_once()
+            self.assertEqual(model.call_count, 2)
             history = client.get("/api/chat/session/messages").json()
             self.assertEqual(history[0]["text"], "")
             self.assertEqual(history[0]["shortcut_ids"], ["concise", "highlight_results"])
@@ -541,7 +577,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 5)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 6)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:

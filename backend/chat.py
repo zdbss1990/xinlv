@@ -131,6 +131,9 @@ def messages(session_id: str):
                       (SELECT json_extract(e.payload,'$.metric_hints') FROM events e
                        WHERE e.run_id=s.id AND json_extract(e.payload,'$.metric_hints') IS NOT NULL
                        ORDER BY e.id DESC LIMIT 1) AS metric_hints,
+                      (SELECT json_extract(e.payload,'$.paragraph_evidence') FROM events e
+                       WHERE e.run_id=s.id AND json_extract(e.payload,'$.paragraph_evidence') IS NOT NULL
+                       ORDER BY e.id DESC LIMIT 1) AS paragraph_evidence,
                       j.section_title AS section_title,j.base_version AS source_version,
                       CASE WHEN m.role='user' THEN j.shortcut_ids END AS shortcut_ids,
                       CASE WHEN m.role='user' THEN COALESCE(f.source_id, j.source_id) END AS file_id,
@@ -154,7 +157,8 @@ def messages(session_id: str):
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
         return [{**dict(row), "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
                  "review_findings": json.loads(row["review_findings"] or "[]"),
-                 "metric_hints": json.loads(row["metric_hints"] or "[]")} for row in rows]
+                 "metric_hints": json.loads(row["metric_hints"] or "[]"),
+                 "paragraph_evidence": json.loads(row["paragraph_evidence"] or "[]")} for row in rows]
 
 
 @router.post("/{session_id}/messages")

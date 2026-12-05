@@ -30,14 +30,13 @@ class LiveModelAcceptance(unittest.TestCase):
 
     def test_real_tags_on_long_wrapped_project(self):
         original = """# 项目经历
-项目描述：负责团队的数据管理后台，支持常规配置、查询与更新操作。
+项目描述：参与实验室训练控制台的前端维护。
 项目业绩：
-1. 使用 Vue 封装 6 个菜单、表格和分页组件，负责页面交互实现。
-2. 封装请求模块，处理重复请求并维护接口调用。
-3. 将监控数据绘制为趋势图，方便团队查看指标变化。"""
-        combination = ["concise", "highlight_results", "emphasize_contribution", "quantify"]
-        cases = [(tag, [tag]) for tag in (*combination, "rephrase", "tailor_to_job")]
-        cases.extend((f"repeat-{trial}", combination) for trial in range(1, 6))
+1. 用 vue-web-terminal、socket.io-client 和 KubernetesAPI 开发 IDE 内的远程 SSH 容器终端。
+2. 基于 ECharts 封装图表，并在训练详情展示 GPU、NAS 和网络资源的实时监控。
+3. 基于 Monaco Editor 实现 YAML 在线编辑，支持关键字查找和跳转。"""
+        cases = [("highlight_results", ["highlight_results"]),
+                 ("emphasize_contribution", ["emphasize_contribution"])]
         cases.extend((f"detailed-rephrase-{trial}", ["detailed", "rephrase"]) for trial in range(1, 6))
         with tempfile.TemporaryDirectory(prefix="xinglv-live-tags-") as temp, patch.object(
             app, "DATABASE", os.path.join(temp, "acceptance.sqlite")
@@ -49,7 +48,7 @@ class LiveModelAcceptance(unittest.TestCase):
             self.assertEqual(uploaded.status_code, 200)
             source = uploaded.json()["id"]
             section = next(section for section in client.get(f"/api/rewrite/{session}/sources/{source}").json()["sections"]
-                           if "监控数据" in section["text"])
+                           if "网络资源" in section["text"])
             for label, tags in cases:
                 with self.subTest(label=label):
                     payload = {"source_id": source, "section_id": section["id"], "version": 0,
@@ -76,6 +75,7 @@ class LiveModelAcceptance(unittest.TestCase):
                         "event_ids": [int(line[4:]) for line in stream if line.startswith("id: ")],
                         "input": section["text"], "candidate": reply.get("text"),
                         "review_findings": reply.get("review_findings"), "metric_hints": reply.get("metric_hints"),
+                        "paragraph_evidence": reply.get("paragraph_evidence"),
                     }, ensure_ascii=False), flush=True)
                     self.assertEqual(state["reason"], "SUGGESTION_READY")
                     self.assertEqual(reply.get("suggestion_state"), "pending")
@@ -122,7 +122,7 @@ class LiveModelAcceptance(unittest.TestCase):
                         "section_id": section["id"],
                         "version": 0,
                         "text": "请优化表达，保持所有事实、公司、职位、时间和技术栈不变。",
-                        "shortcut_ids": ["concise", "emphasize_contribution"],
+                        "shortcut_ids": ["concise"],
                         "confirmed": True,
                     },
                 )

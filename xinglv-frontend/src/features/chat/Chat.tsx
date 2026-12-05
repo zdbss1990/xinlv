@@ -238,7 +238,7 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
 function RewriteReply({ message, settle, continueRewrite }: {
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
-  continueRewrite: (id: string, instruction?: string) => void
+  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
 }) {
   const [reviewAnswer, setReviewAnswer] = useState('')
   const [action, setAction] = useState<SuggestionAction>()
@@ -257,6 +257,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
   const review = state === 'needs_review'
   const findings = message.review_findings ?? []
   const onlyFinding = findings.length === 1 ? findings[0] : undefined
+  const layoutOnly = onlyFinding?.code === 'PDF_LAYOUT_UNSAFE'
   const question = onlyFinding?.code === 'MODEL_CONCERNS' && onlyFinding.values.length === 1
     ? onlyFinding.values[0] : undefined
   const unchanged = state === 'unchanged' || (state === 'pending' || review) &&
@@ -283,10 +284,15 @@ function RewriteReply({ message, settle, continueRewrite }: {
   }
   return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议" aria-busy={Boolean(action)}>
     <header className="rewrite-suggestion-actions">
-      <strong>AI 改写建议</strong><Tag color="blue">{review ? '待核对' : '待确认 · 尚未写入'}</Tag>
+      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
+    {Boolean(message.paragraph_evidence?.length) && <details className="rewrite-review-error">
+      <summary>查看各段原文依据</summary>
+      <ol>{message.paragraph_evidence?.map((quotes, index) =>
+        <li key={index}>第 {index + 1} 段：{quotes.join(' / ')}</li>)}</ol>
+    </details>}
     {review && <RewriteReviewFindings findings={findings} />}
     {review && question &&
       <div className="rewrite-review-actions">
@@ -299,7 +305,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
       </div>}
     {review && findings.some(finding => finding.code === 'PDF_LAYOUT_UNSAFE') &&
       <Button onClick={() => continueRewrite(message.suggestion_id!,
-        '根据当前草稿生成适合原 PDF 位置的精简版。保留关键事实和原文结构，每个条目控制在原行可用宽度内。')}>
+        '根据当前草稿生成适合原 PDF 位置的精简版。保留关键事实和原文结构，每个条目控制在原行可用宽度内。', true)}>
         生成原位精简版
       </Button>}
 
@@ -420,7 +426,7 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
 export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
-  continueRewrite: (id: string, instruction?: string) => void
+  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
   refreshChat: () => Promise<void>
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {

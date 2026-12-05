@@ -9,7 +9,7 @@ import { AssistantReply } from '../chat/Chat'
 
 import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
-export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; attachmentVersion?: number; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; shortcutIds: ShortcutId[] } }
+export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; attachmentVersion?: number; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; fitToPdf?: boolean; shortcutIds: ShortcutId[] } }
 
 type Upload = { id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }

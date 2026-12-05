@@ -224,7 +224,7 @@ export function App() {
     })
   }
 
-  const continueSuggestion = async (id: string, instruction?: string) => {
+  const continueSuggestion = async (id: string, instruction?: string, fitToPdf?: boolean) => {
     setChatError('')
     try {
       const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`)
@@ -234,7 +234,7 @@ export function App() {
       setRequestedPreview({ id: item.source_id })
       selectResumeReference({ id: item.source_id, name: section.title, blocks: [], section: {
         id: section.id, title: section.title, version: source.version, confirmed: true,
-        parent: id, shortcutIds: item.shortcut_ids,
+        parent: id, fitToPdf, shortcutIds: item.shortcut_ids,
       } })
       setResumeInstruction({ text: [item.instruction, instruction].filter(Boolean).join('\n') })
     } catch (error) { setChatError(String(error)) }
@@ -310,7 +310,8 @@ export function App() {
       if (resumeReference?.section) {
         const { section, id } = resumeReference
         const payload = { source_id: id, section_id: section.id, version: section.version, text, shortcut_ids: section.shortcutIds,
-          confirmed: section.confirmed, parent_suggestion: section.parent }
+          confirmed: section.confirmed, parent_suggestion: section.parent,
+          ...(section.fitToPdf ? { fit_to_pdf: true } : {}) }
         const fingerprint = session.id + JSON.stringify(payload)
         if (pendingChat.current?.fingerprint !== fingerprint) {
           pendingChat.current = { fingerprint, key: crypto.randomUUID() }
@@ -385,7 +386,7 @@ export function App() {
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
         {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={(id, instruction) => void continueSuggestion(id, instruction)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
