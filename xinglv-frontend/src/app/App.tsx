@@ -240,7 +240,7 @@ export function App() {
     } catch (error) { setChatError(String(error)) }
   }
 
-  const commandRewrite = async (run: string, generation: number, action: 'cancel' | 'supply_jd' | 'continue_general', jd?: string) => {
+  const commandRewrite = async (run: string, generation: number, action: 'cancel' | 'supply_jd' | 'continue_general' | 'retry', jd?: string) => {
     try {
       await rewriteRequest<RewriteRun>(`${session.id}/runs/${run}/commands`, { action, generation, jd })
     } finally {

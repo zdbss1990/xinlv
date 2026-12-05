@@ -332,6 +332,49 @@ class RewriteTest(unittest.TestCase):
         findings = free_draft_findings(original, changed, ["detailed"])
         self.assertIn("CONTRIBUTION_TARGET_MISSED", [finding["code"] for finding in findings])
 
+    def test_recoverable_draft_keeps_grounded_prefix_and_isolates_neighbor_quote(self):
+        from rewrite import CandidateTextStreamer, recover_draft
+        source = "负责 PostgreSQL 配置和查询。\n负责前端组件开发及接口联调。"
+        for raw, error, expected in [
+            (json.dumps({"text": "负责 PostgreSQL 配置和查询。\n仅说新增 Docker",
+                         "paragraph_evidence": [["负责 PostgreSQL 配置和查询。"]]}, ensure_ascii=False),
+             None, "EVIDENCE_MISSING"),
+            (json.dumps({"text": "负责 PostgreSQL 配置和查询。\n负责 Docker 开发。",
+                         "paragraph_evidence": [["负责 PostgreSQL 配置和查询。"], ["隔壁公司的项目。"]]}, ensure_ascii=False),
+             None, "EVIDENCE_OUTSIDE_SELECTION"),
+            ('{"text":"负责 PostgreSQL 配置和查询。\\n开始写还未结束', "OUTPUT_SCHEMA_INVALID", "EVIDENCE_RESTORED"),
+        ]:
+            with self.subTest(error=error, expected=expected):
+                stream = CandidateTextStreamer(lambda _: None)
+                stream.feed(raw)
+                capture = {}
+                reason, candidate = recover_draft(source, stream, capture, error)
+                self.assertEqual(reason, "MODEL_REPLIED")
+                self.assertEqual(candidate.text, source.splitlines()[0])
+                self.assertTrue(capture["partial"])
+                self.assertIn(expected, [issue["code"] for issue in capture["issues"]])
+
+    def test_diagnostics_are_session_scoped_and_failed_run_can_retry(self):
+        async def malformed(_prompt, _original, emit):
+            emit('{"text":"未结束')
+
+        with TestClient(app.app) as client, patch("chat.stream_model_reply", malformed):
+            self.upload(client)
+            run = self.create(client, shortcut_ids=["highlight_results"])
+            path = f"/api/rewrite/session/runs/{run}"
+            state = client.get(path).json()
+            self.assertEqual(state["status"], "failed")
+            response = client.get(path + "/diagnostics")
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual([item["generation"] for item in response.json()["attempts"]], [1, 2])
+            self.assertEqual(response.json()["attempts"][0]["raw"], '{"text":"未结束')
+            self.assertEqual(client.get(path.replace("/session/", "/other/") + "/diagnostics").status_code, 404)
+            self.assertEqual(client.post(path + "/commands", headers=key(), json={
+                "action": "retry", "generation": 2,
+            }).status_code, 200)
+            self.assertEqual([item["generation"] for item in client.get(path + "/diagnostics").json()["attempts"]],
+                             [1, 2, 3, 4])
+
     def test_technical_spellings_match_without_permitting_substrings_or_new_facts(self):
         from rewrite import unsupported_terms
         self.assertEqual(unsupported_terms("使用 KubernetesAPI、ECharts、socket.io。",
@@ -577,7 +620,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(suggestion["shortcut_ids"], ["concise", "highlight_results"])
             self.assertEqual(suggestion["instruction"], "")
             with sqlite3.connect(app.DATABASE) as conn:
-                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 6)
+                self.assertEqual(conn.execute("SELECT prompt_template_version FROM rewrite_runs").fetchone()[0], 7)
 
     def test_shortcut_jd_waits_and_uses_only_remaining_instruction(self):
         with TestClient(app.app) as client, patch("rewrite.rewrite_candidate", return_value=self.candidate()) as model:

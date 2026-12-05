@@ -120,7 +120,7 @@ def messages(session_id: str):
                       ) END AS undone_version,
                       CASE WHEN s.state IN ('unchanged', 'needs_review') THEN (
                         SELECT json_extract(e.payload,'$.review_findings') FROM events e
-                        WHERE e.run_id=s.id AND json_extract(e.payload,'$.reason') IN ('NO_TEXT_CHANGE', 'UNVERIFIED_FACTS', 'INSUFFICIENT_REWRITE', 'PDF_LAYOUT_UNSAFE')
+                        WHERE e.run_id=s.id AND json_extract(e.payload,'$.reason') IN ('NO_TEXT_CHANGE', 'UNVERIFIED_FACTS', 'INSUFFICIENT_REWRITE', 'PDF_LAYOUT_UNSAFE', 'DRAFT_PARTIAL')
                         ORDER BY e.id DESC LIMIT 1
                       ) END AS review_findings,
                       CASE WHEN s.id IS NOT NULL THEN (

@@ -20,6 +20,7 @@ router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
 PROMPT_TEMPLATE_VERSION = 5
 FREE_DRAFT_VERSION = 6
+RECOVERABLE_DRAFT_VERSION = 7
 FREE_DRAFT_GOALS = {"highlight_results", "emphasize_contribution", "detailed", "rephrase"}
 SHORTCUT_TEMPLATES = {
     1: {
@@ -98,6 +99,8 @@ SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION] = {
 }
 
 
+SHORTCUT_TEMPLATES[RECOVERABLE_DRAFT_VERSION] = SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION]
+
 class RewriteRequest(BaseModel):
     source_id: str
     section_id: str
@@ -120,7 +123,7 @@ class Candidate(BaseModel):
 
 
 class RunCommand(BaseModel):
-    action: Literal["supply_jd", "continue_general", "cancel"]
+    action: Literal["supply_jd", "continue_general", "cancel", "retry"]
     generation: int
     jd: str | None = Field(default=None, max_length=6000)
 
@@ -353,7 +356,93 @@ def same_structure(original, proposed):
     return structure_mismatch(original, proposed) is None
 
 
-def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION):
+def complete_reply_fields(raw):
+    """Read top-level values through the last complete JSON field."""
+    text = raw.lstrip()
+    if not text.startswith("{"):
+        return {}
+    text = text[1:].lstrip()
+    result = {}
+    decoder = json.JSONDecoder()
+    while match := JSON_KEY.match(text):
+        try:
+            value, end = decoder.raw_decode(text, match.end())
+        except ValueError:
+            break
+        result[match[1]] = value
+        tail = text[end:].lstrip()
+        if not tail.startswith(","):
+            break
+        text = tail[1:].lstrip()
+    return result
+
+
+def recover_draft(original, stream, capture, failure=None):
+    """Keep independently supported complete paragraphs, including intact stream prefixes."""
+    try:
+        payload = json.loads(stream.raw)
+        payload = payload if isinstance(payload, dict) else {}
+    except ValueError:
+        payload = complete_reply_fields(stream.raw)
+    decoded = payload.get("text", stream.text)
+    decoded = decoded if isinstance(decoded, str) else stream.text
+    if not stream.closed and "text" not in payload:
+        decoded = decoded.rsplit("\n", 1)[0] if "\n" in decoded else ""
+    paragraphs = [line.strip() for line in decoded.splitlines() if line.strip()]
+    references = payload.get("paragraph_evidence")
+    references = references if isinstance(references, list) else []
+    issues, kept, selected = [], [], []
+    source_lines = [line.strip() for line in original.splitlines() if line.strip()]
+    def normalized(value):
+        return re.sub(r"[^\w]", "", LIST_PREFIX.sub("", value)).casefold()
+
+    if failure:
+        issues.append({"code": failure})
+    if len(references) != len(paragraphs):
+        issues.append({"code": "EVIDENCE_COUNT_MISMATCH"})
+    for index, paragraph in enumerate(paragraphs):
+        quotes = references[index] if index < len(references) else []
+        invalid = bool(quotes) and (not isinstance(quotes, list) or not all(
+            isinstance(quote, str) and quote.strip() and quote in original for quote in quotes))
+        if invalid:
+            issues.append({"paragraph": index + 1, "code": "EVIDENCE_OUTSIDE_SELECTION"})
+            continue
+        if not quotes:
+            match = next((line for line in source_lines
+                          if len(normalized(paragraph)) >= 8
+                          and normalized(paragraph) == normalized(line)), None)
+            if not match:
+                issues.append({"paragraph": index + 1, "code": "EVIDENCE_MISSING"})
+                continue
+            quotes = [match]
+            issues.append({"paragraph": index + 1, "code": "EVIDENCE_RESTORED"})
+        evidence_text = "\n".join(quotes)
+        clean = LIST_PREFIX.sub("", paragraph)
+        if unsupported_terms(evidence_text, clean) or (
+            set(QUANTITY.findall(clean)) - set(QUANTITY.findall(evidence_text))
+        ):
+            issues.append({"paragraph": index + 1, "code": "FACTS_NOT_GROUNDED"})
+            continue
+        kept.append(paragraph)
+        selected.append(quotes)
+    capture.update({"issues": issues, "kept": kept})
+    if kept and len("\n".join(kept)) > 12000:
+        return "OUTPUT_SCHEMA_INVALID", "成稿超过长度限制，请缩小选区后重试。"
+    if not kept:
+        return failure or "OUTPUT_EVIDENCE_MISMATCH", "本次没有可安全保留的完整段落，可查看运行明细并重试。"
+    if len(kept) != len(paragraphs) or failure:
+        capture["partial"] = True
+    concerns = payload.get("concerns")
+    concerns = [value for value in concerns if isinstance(value, str)] if isinstance(concerns, list) else []
+    hints = payload.get("metric_hints")
+    hints = {key: value for key, value in hints.items() if isinstance(value, str)} if isinstance(hints, dict) else {}
+    return "MODEL_REPLIED", Candidate(
+        text="\n".join(kept), evidence=list(dict.fromkeys(quote for quotes in selected for quote in quotes))[:40],
+        paragraph_evidence=selected, concerns=concerns[:30], metric_hints=dict(list(hints.items())[:30]),
+    )
+
+
+def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None):
     from chat import stream_model_reply
     from model_gateway import ModelGatewayError
 
@@ -371,7 +460,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         + writing_contract
         + "\n" + json.dumps({"instruction": instruction, "jd": jd}, ensure_ascii=False)
     )
-    if template == FREE_DRAFT_VERSION:
+    if template >= FREE_DRAFT_VERSION:
         prompt += (
             "\n将选区作为一个完整经历写。仅输出 JSON：text 是完整成稿字符串，每个自然段或项目条目占一行，"
             "可重组、合并、重排，不要求与原文行数或编号一致。"
@@ -426,6 +515,15 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
 
     try:
         asyncio.run(generate())
+        if capture is not None:
+            failure = None
+            try:
+                Candidate.model_validate_json(stream.raw)
+            except ValidationError:
+                failure = "OUTPUT_SCHEMA_INVALID"
+            if not stream.closed and not failure:
+                failure = "OUTPUT_PROTOCOL_MISMATCH"
+            return recover_draft(original, stream, capture, failure)
         candidate = Candidate.model_validate_json(stream.raw)
         if not stream.closed or candidate.text != stream.text:
             return "OUTPUT_PROTOCOL_MISMATCH", "模型返回的结构或原文引用无法验证。流式正文与最终正文不一致，请重试。"
@@ -451,9 +549,15 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     except asyncio.CancelledError:
         return "CANCELLED", "已取消改写。"
     except ModelGatewayError as exc:
+        if capture is not None and stream.text:
+            return recover_draft(original, stream, capture, exc.code)
         return exc.code, exc.safe_message
     except (ValidationError, ValueError):
         return "OUTPUT_SCHEMA_INVALID", "模型返回的结构或原文引用无法验证。模型返回的格式不完整或不符合要求，请重试。"
+    finally:
+        if capture is not None:
+            capture.update({"raw": stream.raw[:65536], "parsed_text": stream.text[:12000],
+                            "raw_truncated": len(stream.raw) > 65536})
     return "MODEL_REPLIED", candidate
 
 
@@ -602,7 +706,7 @@ def pdf_plan(conn, row, proposed):
     if not filename.lower().endswith(".pdf") or row["prompt_template_version"] < 5:
         return None
     current = selected_section(sections, row["section_id"])
-    if row["prompt_template_version"] == FREE_DRAFT_VERSION and not same_structure(
+    if row["prompt_template_version"] >= FREE_DRAFT_VERSION and not same_structure(
             rewrite_source(current, filename, FREE_DRAFT_VERSION), proposed):
         raise LayoutError("成稿已重组为新的段落；生成原位精简版后再替换 PDF。")
     original = next((section for section in group_blocks(blocks)
@@ -639,6 +743,29 @@ def page_continuations(section, sections):
                 LIST_PREFIX.match(head) or FIXED_LINE.match(head) or BODY_LABEL.match(head)):
             boundaries.append((tail if page_number == page else head, tail + head))
     return boundaries
+
+
+
+def logical_draft_source(section, sections):
+    page = section.get("page")
+    logical = section.get("logical_id")
+    related = sorted((item for item in sections if logical and item.get("logical_id") == logical
+                      and item.get("page")), key=lambda item: item["page"])
+    if not page or len(related) < 2:
+        return semantic_pdf_text(section["text"], standalone_prose=True)
+    lines = []
+    previous_page = None
+    for item in related:
+        page_lines = semantic_pdf_text(item["text"], standalone_prose=True).splitlines()
+        before = page_continuations(item, related)
+        if lines and page_lines and previous_page == item["page"] - 1 and any(
+            fragment == page_lines[0] and joined == lines[-1] + fragment for fragment, joined in before
+        ):
+            lines[-1] += page_lines.pop(0)
+        lines.extend(page_lines)
+        previous_page = item["page"]
+    return "\n".join(lines)
+
 
 
 def execute(run):
@@ -679,8 +806,12 @@ def execute(run):
         checkpoint(conn, row, "running", "generate_candidate", "MODEL_REQUESTED")
         original = section["text"]
         model_input = rewrite_source(section, filename, row["prompt_template_version"])
-        boundaries = page_continuations(section, source_sections) if filename.lower().endswith(".pdf") else []
-        if boundaries:
+        is_pdf = filename.lower().endswith(".pdf")
+        boundaries = page_continuations(section, source_sections) if is_pdf else []
+        recoverable = row["prompt_template_version"] == RECOVERABLE_DRAFT_VERSION
+        if recoverable and is_pdf:
+            model_input = logical_draft_source(section, source_sections)
+        if boundaries and not recoverable:
             instruction += "\n以下是同一经历的跨页原句。它们的分片需要保留原文，仅重写其余条目。\n"
             instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
         if row["parent_suggestion"]:
@@ -722,12 +853,14 @@ def execute(run):
     retry_count = 0
     attempt_instruction = instruction
     while True:
+        capture = {} if recoverable else None
         reason, result = rewrite_candidate(
             model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
+            **({"capture": capture} if recoverable else {}),
             **({"template": row["prompt_template_version"]}
                if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
         )
-        free_draft = row["prompt_template_version"] == FREE_DRAFT_VERSION
+        free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
         if reason == "MODEL_REPLIED" and boundaries and not free_draft:
             protected = {fragment for fragment, _ in boundaries}
             original_lines = model_input.splitlines()
@@ -739,6 +872,8 @@ def execute(run):
         if reason == "MODEL_REPLIED":
             review = free_draft_findings if free_draft else review_findings
             findings = review(model_input, result, shortcut_ids)
+            if capture and capture.get("partial"):
+                findings.insert(0, {"code":"DRAFT_PARTIAL","values":["已保留可核对的段落，未核验段落已隔离。"]})
         unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
         retry_reason = reason
         if reason == "MODEL_REPLIED" and (free_draft or result.unit_ids):
@@ -749,6 +884,13 @@ def execute(run):
         with db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = run_row(conn, run)
+            if capture is not None:
+                diagnostic = {"generation": row["generation"], "reason": retry_reason,
+                              "source": model_input, "section_title": row["section_title"],
+                              "review_codes": [item["code"] for item in findings], **capture}
+                conn.execute("""INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason)
+                                VALUES(?,?,'rewrite_diagnostic',?,'recorded',0,?)""",
+                             (run, row["generation"], json.dumps(diagnostic), retry_reason))
             if current["status"] != "running" or current["generation"] != row["generation"]:
                 audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
                 return
@@ -761,7 +903,7 @@ def execute(run):
             audit(conn, row, "generate_candidate", retry_reason.lower(), started,
                   first_delta_ms=first_delta_ms, retry_count=retry_count,
                   prompt_template_version=row["prompt_template_version"])
-            if retry_count or row["prompt_template_version"] < 5 or not (
+            if (capture and capture.get("partial")) or retry_count or row["prompt_template_version"] < 5 or not (
                 reason in retryable or retry_reason != reason
             ):
                 break
@@ -807,7 +949,7 @@ def execute(run):
             return
         if not unchanged and not findings:
             try:
-                if free_draft and boundaries:
+                if free_draft and (boundaries or model_input != rewrite_source(section, filename, row["prompt_template_version"])):
                     raise LayoutError("成稿涉及跨页原句，原位精简版需保留该句并按页写回。")
                 pdf_plan(conn, row, result.text)
             except (LayoutError, RuntimeError, ValueError) as error:
@@ -818,9 +960,12 @@ def execute(run):
         status = "needs_review" if state == "needs_review" else "succeeded"
         if state == "needs_review":
             codes = {finding["code"] for finding in findings}
-            reason = next(iter(codes)) if len(codes) == 1 and codes <= {
-                "INSUFFICIENT_REWRITE", "PDF_LAYOUT_UNSAFE",
-            } else "UNVERIFIED_FACTS"
+            if "DRAFT_PARTIAL" in codes:
+                reason = "DRAFT_PARTIAL"
+            else:
+                reason = next(iter(codes)) if len(codes) == 1 and codes <= {
+                    "INSUFFICIENT_REWRITE", "PDF_LAYOUT_UNSAFE",
+                } else "UNVERIFIED_FACTS"
         else:
             reason = "NO_TEXT_CHANGE" if unchanged else "SUGGESTION_READY"
         # Terminal output and evidence are session-scoped. Logs contain codes only.
@@ -915,7 +1060,7 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
                 jd = parent["jd"]
         if body.fit_to_pdf and not body.parent_suggestion:
             raise HTTPException(422, "PARENT_SCOPE_MISMATCH")
-        template = (FREE_DRAFT_VERSION if FREE_DRAFT_GOALS.intersection(shortcut_ids) and not body.fit_to_pdf
+        template = (RECOVERABLE_DRAFT_VERSION if FREE_DRAFT_GOALS.intersection(shortcut_ids) and not body.fit_to_pdf
                     else PROMPT_TEMPLATE_VERSION)
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, "resume_section_rewrite", "queued", 1, "ACCEPTED"))
@@ -937,6 +1082,22 @@ def run_snapshot(session: str, run: str):
     with db() as conn:
         row = run_row(conn, run, session)
         return {key: row[key] for key in ("id", "status", "reason", "generation", "trace_id", "effective_mode", "jd_requested", "jd_action")}
+
+
+@router.get("/{session}/runs/{run}/diagnostics")
+def run_diagnostics(session: str, run: str):
+    from app import db
+    from fastapi.responses import JSONResponse
+
+    with db() as conn:
+        row = run_row(conn, run, session)
+        attempts = conn.execute(
+            "SELECT input_ref FROM nodes WHERE run_id=? AND name='rewrite_diagnostic' ORDER BY id", (run,)
+        )
+        return JSONResponse({"run_id": run, "section_id": row["section_id"],
+                             "source_version": row["base_version"], "reason": row["reason"],
+                             "attempts": [json.loads(item["input_ref"]) for item in attempts]},
+                            headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{session}/runs/{run}/events")
@@ -977,10 +1138,15 @@ def run_command(session: str, run: str, body: RunCommand, background: Background
         existing = replay(conn, scope, key, fingerprint)
         if existing:
             return existing
-        if row["generation"] != body.generation or row["status"] not in {"waiting_input", "running", "queued"}:
+        retry_failed = body.action == "retry" and row["status"] == "failed"
+        if row["generation"] != body.generation or (not retry_failed and
+                (body.action == "retry" or row["status"] not in {"waiting_input", "running", "queued"})):
             raise HTTPException(409, "RUN_STATE_CHANGED")
         resuming = body.action != "cancel"
-        if resuming:
+        if retry_failed:
+            bound(conn, row)
+            conn.execute("DELETE FROM messages WHERE run_id=? AND role='assistant'", (run,))
+        elif resuming:
             waiting_for_jd = row["status"] == "waiting_input" and row["reason"] == "JD_REQUIRED"
             switching = body.action == "continue_general" and row["effective_mode"] == "targeted"
             if not (waiting_for_jd or switching):
@@ -1055,7 +1221,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             ).fetchone()
             evidence = json.loads(proof["payload"]).get("evidence") if proof else None
             if evidence is not None:
-                free_draft = row["prompt_template_version"] == FREE_DRAFT_VERSION
+                free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
                 review = free_draft_findings if free_draft else review_findings
                 if ((not free_draft and not same_structure(model_input, item["proposed"]))
                         or any(not quote.strip() or quote not in model_input for quote in evidence)

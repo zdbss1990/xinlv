@@ -6,7 +6,7 @@ import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHoriz
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
-import type { SuggestionAction } from '../resumes/rewriteApi'
+import { rewriteRequest, type SuggestionAction } from '../resumes/rewriteApi'
 import { diffCharacters } from './rewriteDiff'
 import { skills, type Run, type Session, type Skill, type Slots } from './conversation'
 
@@ -100,7 +100,7 @@ export function AssistantReply({ text, streaming }: { text: string; streaming?: 
     </section>})}
   </div>
 }
-type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel'
+type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel' | 'retry'
 
 function RewritePrompt({ message, command, stream }: {
   message: Session['messages'][number]
@@ -114,7 +114,7 @@ function RewritePrompt({ message, command, stream }: {
   const pending = status === 'queued' || status === 'running'
   if (!message.rewrite_run) return null
   if (status === 'cancelled') return <MessageRow role="assistant"><span role="status">已取消改写</span></MessageRow>
-  if (!pending && status !== 'waiting_input') return null
+  if (!pending && status !== 'waiting_input' && status !== 'failed') return null
   const run = message.rewrite_run
   const generation = message.rewrite_generation ?? 1
   const invoke = async (action: RewriteAction) => {
@@ -125,6 +125,10 @@ function RewritePrompt({ message, command, stream }: {
     catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败，请重试。') }
     finally { setBusy(false) }
   }
+  if (status === 'failed') return <MessageRow role="assistant">
+    <Button disabled={busy} onClick={() => void invoke('retry')}>重试同一选区</Button>
+    {error && <p role="alert">{error}</p>}
+  </MessageRow>
   if (pending) return <MessageRow role="assistant">
     <section className="rewrite-reply-card" aria-busy="true">
       <strong role="status">正在生成改写建议</strong>
@@ -225,14 +229,58 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
 function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['messages'][number]['review_findings']> }) {
   if (!findings.length) return <p className="rewrite-review-error">此历史建议的拦截明细未记录，请继续优化后重新核对。</p>
   return <ul className="rewrite-review-error">
-    {findings.map(finding => <li key={finding.code}>
+    {findings.map((finding, index) => <li key={`${finding.code}-${index}`}>
       {finding.code === 'INSUFFICIENT_REWRITE' ? '正文改写幅度不足，请继续优化。'
-        : ['PDF_LAYOUT_UNSAFE', 'CONCISE_TARGET_MISSED', 'CONTRIBUTION_TARGET_MISSED'].includes(finding.code) && 'values' in finding
+        : ['PDF_LAYOUT_UNSAFE', 'CONCISE_TARGET_MISSED', 'CONTRIBUTION_TARGET_MISSED', 'DRAFT_PARTIAL'].includes(finding.code) && 'values' in finding
           ? finding.values.join('；')
         : finding.code === 'UNSUPPORTED_LINE_QUANTITIES' ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
         : (finding.code === 'MODEL_CONCERNS' ? '模型报告疑虑：' : '规则发现原文未包含的术语、职责词或数字：') + finding.values.join('；')}
     </li>)}
   </ul>
+}
+
+type RewriteDiagnostic = {
+  section_id: string
+  source_version: number
+  reason: string
+  attempts: {
+    generation: number
+    reason: string
+    source: string
+    raw?: string
+    parsed_text?: string
+    issues?: { paragraph?: number; code: string }[]
+    kept?: string[]
+  }[]
+}
+
+function RewriteRunDetails({ sessionId, run }: { sessionId: string; run: string }) {
+  const [diagnostic, setDiagnostic] = useState<RewriteDiagnostic>()
+  const [error, setError] = useState('')
+  return <details onToggle={event => {
+    if (event.currentTarget.open) void rewriteRequest<RewriteDiagnostic>(
+      `${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(run)}/diagnostics`,
+    ).then(data => { setDiagnostic(data); setError('') })
+      .catch(() => setError('无法读取本次运行明细。'))
+  }}>
+    <summary>查看运行明细</summary>
+    <p>Run ID · {run}</p>
+    {error && <p role="alert">{error}</p>}
+    {diagnostic && <>
+      <p>选区 {diagnostic.section_id} · 源版本 {diagnostic.source_version} · {diagnostic.reason}</p>
+      {!diagnostic.attempts.length && <p>本次运行没有可用的逐次记录。</p>}
+      {diagnostic.attempts.map(attempt => <details key={attempt.generation}>
+        <summary>第 {attempt.generation} 次 · {attempt.reason}</summary>
+        {attempt.issues?.map((issue, index) => <p key={index}>
+          {issue.paragraph ? `第 ${issue.paragraph} 段 · ` : ''}{issue.code}
+        </p>)}
+        <label>模型输入<textarea readOnly rows={4} value={attempt.source} /></label>
+        <label>模型原始回复<textarea readOnly rows={4} value={attempt.raw ?? ''} /></label>
+        <label>已解析正文<textarea readOnly rows={4} value={attempt.parsed_text ?? ''} /></label>
+        <label>保留段落<textarea readOnly rows={4} value={attempt.kept?.join('\n') ?? ''} /></label>
+      </details>)}
+    </>}
+  </details>
 }
 
 function RewriteReply({ message, settle, continueRewrite }: {
@@ -241,6 +289,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
 }) {
   const [reviewAnswer, setReviewAnswer] = useState('')
+  const [copyStatus, setCopyStatus] = useState('')
   const [action, setAction] = useState<SuggestionAction>()
   const pending = useRef(false)
   const [error, setError] = useState('')
@@ -258,8 +307,9 @@ function RewriteReply({ message, settle, continueRewrite }: {
   const findings = message.review_findings ?? []
   const onlyFinding = findings.length === 1 ? findings[0] : undefined
   const layoutOnly = onlyFinding?.code === 'PDF_LAYOUT_UNSAFE'
-  const question = onlyFinding?.code === 'MODEL_CONCERNS' && onlyFinding.values.length === 1
-    ? onlyFinding.values[0] : undefined
+  const partialDraft = findings.some(finding => finding.code === 'DRAFT_PARTIAL')
+  const concerns = findings.flatMap(finding => finding.code === 'MODEL_CONCERNS' ? finding.values : [])
+  const question = concerns.length === 1 ? concerns[0] : undefined
   const unchanged = state === 'unchanged' || (state === 'pending' || review) &&
     message.before_text !== undefined &&
     message.before_text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n') ===
@@ -284,7 +334,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
   }
   return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议" aria-busy={Boolean(action)}>
     <header className="rewrite-suggestion-actions">
-      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
+      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : partialDraft ? '已保留部分成稿' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
@@ -315,6 +365,11 @@ function RewriteReply({ message, settle, continueRewrite }: {
     </div>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
+      {(partialDraft || layoutOnly || state === 'pending') && <Button onClick={async () => {
+        try { await navigator.clipboard.writeText(message.text); setCopyStatus('已复制成稿') }
+        catch { setCopyStatus('复制失败，可选择正文手动复制。') }
+      }}>复制可用正文</Button>}
+      {copyStatus && <span role="status">{copyStatus}</span>}
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>
       <Button disabled={Boolean(action)} onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
       <Button tone="primary" disabled={Boolean(action) || state !== 'pending'} onClick={() => void submit('apply')}>
@@ -467,6 +522,8 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <JobTable rows={jobs.filter(job => message.jobIds?.includes(job.id))} open={openJob} />}
           {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
+          {message.role === 'assistant' && message.rewrite_run &&
+            <RewriteRunDetails sessionId={session.id} run={message.rewrite_run} />}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
               onClick: ({ key }) => { if (key === 'copy' && navigator.clipboard) void navigator.clipboard.writeText(message.text) },
