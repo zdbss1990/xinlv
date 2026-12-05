@@ -84,13 +84,32 @@ def layout_tracks(blocks):
                 continue
             def in_band(block):
                 return block["bbox"][1] < high and block["bbox"][3] > low
-            score = min(sum(map(in_band, left)), sum(map(in_band, right)))
+            left_band = [b for b in left if in_band(b)]
+            right_band = [b for b in right if in_band(b)
+                          and not DATE_COLUMN.fullmatch(b["text"])
+                          and b["bbox"][2] - b["bbox"][0] >= 25]
+            # Indented metadata and staggered body lines can share a broad vertical
+            # range without forming columns. Require distinct, overlapping rows.
+            paired = set()
+            for right_row in right_band:
+                rbox = right_row["bbox"]
+                match = next((b for b in left_band if b["anchor"] not in paired
+                              and min(b["bbox"][3], rbox[3]) - max(b["bbox"][1], rbox[1]) >=
+                              .35 * min(b["bbox"][3] - b["bbox"][1], rbox[3] - rbox[1])), None)
+                if match:
+                    paired.add(match["anchor"])
+            score = len(paired)
             if score >= 3 and (best is None or score > best[0]):
-                best = score, start, left, right, [b for b in content if in_band(b) and b not in left and b not in right]
+                crossing = [b for b in content if in_band(b) and b not in left and b not in right]
+                best = score, left, right, crossing, low, high
         if best:
-            _, _, left, right, crossing = best
+            _, left, right, crossing, low, high = best
             if crossing:
-                tracks[("unsafe", page)] = [{**b, "blocked_layout": True} for b in content]
+                # Keep independently laid-out sections outside the ambiguous band selectable.
+                for b in content:
+                    box = b["bbox"]
+                    blocked = box[3] > low and box[1] < high
+                    tracks.setdefault("single", []).append({**b, "blocked_layout": True} if blocked else b)
                 continue
             top = max(min(b["bbox"][1] for b in left), min(b["bbox"][1] for b in right))
             occupied = set()

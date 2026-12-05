@@ -24,6 +24,20 @@ class PdfLayoutIsolationTests(unittest.TestCase):
         self.assertLess(max(r["bbox"][2] for r in left["regions"]), min(r["bbox"][0] for r in right["regions"]))
         self.assertEqual(set(left["anchors"]) & set(right["anchors"]), set())
 
+    def test_staggered_indents_do_not_disable_personal_strengths(self):
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((50, 70), "个人优势", fontname="china-s")
+            for index in range(4):
+                y = 105 + index * 42
+                page.insert_text((50, y), "Short line")
+                page.insert_text((220, y + 19), "Indented supporting line")
+            page.insert_text((50, 170), "A full-width statement stays within the same section. " * 2)
+            sections = group_blocks(extract_pdf_blocks(page, 1))
+        self.assertEqual([section["title"] for section in sections], ["个人优势"])
+        self.assertFalse(sections[0].get("rewrite_blocked"))
+        self.assertIn("Indented supporting line", sections[0]["text"])
+
     def test_rotated_and_ruled_regions_are_preview_only(self):
         with fitz.open() as pdf:
             page = pdf.new_page()
