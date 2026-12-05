@@ -4,7 +4,7 @@ import { getDocument, GlobalWorkerOptions, type RenderTask, type PDFDocumentProx
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { ChevronLeft, ChevronRight, Minus, Plus } from 'lucide-react'
 import { Button, IconButton } from '../../components/ui'
-import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
+import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
 GlobalWorkerOptions.workerSrc = worker
 
@@ -79,10 +79,10 @@ function ReplacementLine({ text, style }: { text: string; style: CSSProperties }
   </div>
 }
 
-function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunkId, onHover, onSelectChunk, revision, zoom, select, referenceForChat }: {
+function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunk, onHover, onSelectChunk, revision, zoom, select, referenceForChat }: {
   pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; originalSections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
-  hoveredSegmentId?: string; selectedChunkId?: string
-  onHover: (id?: string) => void; onSelectChunk: (chunkId: string) => void
+  hoveredSegmentId?: string; selectedChunk?: { chunkId: string; sectionId: string }
+  onHover: (id?: string) => void; onSelectChunk: (selection: { chunkId: string; sectionId: string }) => void
   revision?: number
   zoom: number
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
@@ -135,7 +135,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
       <p className="text-xs">本页有表格、旋转或边界不明确的区域，相关区域仅供预览。</p>}
     <div className="relative overflow-hidden">
       <canvas ref={canvas} width={595} height={842} aria-label={`简历第 ${page} 页`} className="block h-auto w-full" />
-      {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunkId).flatMap(chunk => {
+      {frame && chunks.filter(chunk => chunk.chunk_id === selectedChunk?.chunkId).flatMap(chunk => {
         const regions = chunk.segments.flatMap(segment => segment.regions.filter(region => region.page === page))
         if (!regions.length) return []
         const bounds: [number, number, number, number] = [
@@ -144,9 +144,8 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
           Math.max(...regions.map(region => region.bbox[2])) + 6,
           Math.max(...regions.map(region => region.bbox[3])) + 5,
         ]
-        const toolbarSection = sections.find(section => !section.rewrite_blocked &&
-          section.regions.some(region => region.page === page) && chunk.segments.some(segment =>
-            segment.logical_id === section.logical_id || segment.segment_id === (section.slice_id ?? section.id)))
+        const toolbarSection = sections.find(section => section.id === selectedChunk?.sectionId && !section.rewrite_blocked &&
+          section.regions.some(region => region.page === page))
         return <div key={`chunk:${chunk.chunk_id}:page:${page}`}
           className="pdf-chunk-selection" style={blockPosition(bounds, frame.width, frame.height, frame.rotation)}>
           {toolbarSection && <div className="pdf-chunk-toolbar" role="toolbar" aria-label={`操作：${chunk.title}`}
@@ -215,7 +214,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
         const chunk = chunks.find(item => item.segments.some(segment => segment.logical_id === section.logical_id
           || segment.segment_id === (section.slice_id ?? section.id)))
         const segmentId = section.slice_id ?? section.id
-        const isSelectedChunk = Boolean(chunk && selectedChunkId === chunk.chunk_id)
+        const isSelectedChunk = Boolean(chunk && selectedChunk?.chunkId === chunk.chunk_id)
         return <Popover key={hitboxId} trigger="click" open={openSection === hitboxId}
           onOpenChange={open => {
             if (open) { setInstruction(''); setShortcutIds([]); setConfirmed(section.confirmed) }
@@ -244,7 +243,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
                 onChange={checked => setShortcutIds(current => checked
                   ? [...current, item.id] : current.filter(id => id !== item.id))}>{item.label}</Tag.CheckableTag>)}
             </div>
-            <Button tone="primary" disabled={!confirmed || !hasRewriteInstruction(instruction, shortcutIds)}
+            <Button tone="primary" disabled={!confirmed}
               onClick={() => { select(section, instruction.trim(), confirmed, shortcutIds); setOpenSection(undefined) }}>引入对话</Button>
           </div>}>
           <button type="button" aria-label={'选择片段：' + section.title + '，第 ' + page + ' 页'}
@@ -253,7 +252,7 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
             data-hovered={!isSelectedChunk && hoveredSegmentId === segmentId}
             onMouseEnter={() => { if (!isSelectedChunk) onHover(segmentId) }}
             onMouseLeave={() => onHover(undefined)}
-            onClick={() => { if (chunk) onSelectChunk(chunk.chunk_id) }}
+            onClick={() => { if (chunk) onSelectChunk({ chunkId: chunk.chunk_id, sectionId: section.id }) }}
             className="pdf-block-hitbox" style={position} />
         </Popover>
       })}
@@ -261,9 +260,9 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
   </section>
 }
 
-export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: ResumeChunk[]; header: ReactNode } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'zoom' | 'hoveredSegmentId' | 'selectedChunkId' | 'onHover' | 'onSelectChunk'>) {
+export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: ResumeChunk[]; header: ReactNode } & Omit<Parameters<typeof Sheet>[0], 'pdf' | 'page' | 'chunks' | 'zoom' | 'hoveredSegmentId' | 'selectedChunk' | 'onHover' | 'onSelectChunk'>) {
   const [hoveredSegmentId, setHoveredSegmentId] = useState<string>()
-  const [selectedChunkId, setSelectedChunkId] = useState<string>()
+  const [selectedChunk, setSelectedChunk] = useState<{ chunkId: string; sectionId: string }>()
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
   const [currentPage, setCurrentPage] = useState(1)
   const [zoom, setZoom] = useState(110)
@@ -294,7 +293,7 @@ export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: 
     sheets.current?.querySelector('[data-pdf-page="' + page + '"]')?.scrollIntoView({ block: 'start', inline: 'nearest' })
   }
   const [error, setError] = useState(false)
-  useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunkId(undefined) }, [id, props.revision])
+  useEffect(() => { setHoveredSegmentId(undefined); setSelectedChunk(undefined) }, [id, props.revision])
   useEffect(() => {
     let mounted = true
     const task = getDocument({
@@ -333,6 +332,6 @@ export function PdfPage({ id, chunks, header, ...props }: { id: string; chunks: 
     </nav>}</div>
     {pdf && <div className="pdf-scroll-width"><div ref={sheets} style={{ width: zoom + '%' }}>{Array.from({ length: pdf.numPages }, (_, index) =>
       <Sheet key={index} pdf={pdf} page={index + 1} chunks={chunks} zoom={zoom} hoveredSegmentId={hoveredSegmentId}
-        selectedChunkId={selectedChunkId} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunkId} {...props} />)}</div></div>}
+        selectedChunk={selectedChunk} onHover={setHoveredSegmentId} onSelectChunk={setSelectedChunk} {...props} />)}</div></div>}
   </div>
 }
