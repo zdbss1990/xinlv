@@ -62,6 +62,16 @@ def publish(conn, run_id):
     return state
 
 
+def report_upload_progress(run_id, generation, stage, completed=None, total=None):
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state = snapshot(conn, run_id)
+        if state["generation"] != generation or state["status"] != "running" or state["removed"]:
+            return
+        state["progress"] = {"stage": stage, "completed": completed, "total": total}
+        conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (run_id, json.dumps(state)))
+
+
 def process(run_id, generation):
     with db() as conn:
         row = conn.execute(
@@ -79,9 +89,11 @@ def process(run_id, generation):
     file_format = row["format"]
     try:
         if file_format == "docx":
+            report_upload_progress(run_id, generation, "extract_text")
             paragraphs = docx_paragraphs(source)
             blocks = [{"anchor": f"paragraph:{index}", "text": value}
                       for index, value in enumerate(paragraphs, 1) if value.strip()]
+            report_upload_progress(run_id, generation, "convert_preview")
             source = convert_docx(source)
             if source is None:
                 status, reason = ("ready", "DOCX_TEXT_FALLBACK") if blocks else ("failed", "DOCX_CONVERSION_FAILED")
@@ -96,12 +108,18 @@ def process(run_id, generation):
                 if document.needs_pass or not 0 < document.page_count <= 200:
                     raise ValueError("Unsupported page count or encryption")
                 pages = document.page_count
+                report_upload_progress(run_id, generation, "parse_pages", 0, pages)
+                last_progress = time.monotonic()
                 for page_number, page in enumerate(document, 1):
                     page.get_pixmap(matrix=fitz.Matrix(.25, .25))
                     extracted = extract_pdf_blocks(page, page_number)
                     text_pages += bool(extracted)
                     if file_format == "pdf":
                         blocks.extend(extracted)
+                    now = time.monotonic()
+                    if page_number == pages or now - last_progress >= 0.35:
+                        report_upload_progress(run_id, generation, "parse_pages", page_number, pages)
+                        last_progress = now
                 preview = document.tobytes(garbage=3)
                 if document.is_repaired:
                     reason = "PDF_REPAIRED_VERIFY_PAGES"

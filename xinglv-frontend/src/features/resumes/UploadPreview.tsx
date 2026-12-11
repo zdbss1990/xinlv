@@ -14,7 +14,8 @@ import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
 export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; attachmentVersion?: number; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; fitToPdf?: boolean; shortcutIds: ShortcutId[] } }
 
-type Upload = { session_id?: string; id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
+type UploadProgress = { stage: string; completed: number | null; total: number | null }
+type Upload = { progress?: UploadProgress; generation?: number; session_id?: string; id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }
 const endpoint = '/api/uploads'
 
@@ -63,7 +64,7 @@ function previewHeader(name: string, version?: number) {
   </div>
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy, editor, actions }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -72,6 +73,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   requestedPreview?: { id: string }
   revision: number
   toolbar: ReactNode
+  editor: ReactNode
+  actions: ReactNode
   conditions: ReactNode
   historyQuery: string
   setAttachmentBusy: (busy: boolean) => void
@@ -122,7 +125,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     return () => { active = false }
   }, [selected?.id, selectedSession, revision])
   const update = (file: Upload) => setUploads(current => file.removed ? current.filter(item => item.id !== file.id)
-    : current.some(item => item.id === file.id) ? current.map(item => item.id === file.id ? file : item) : [file, ...current])
+    : current.some(item => item.id === file.id) ? current.map(item => {
+      if (item.id !== file.id) return item
+      if ((item.generation ?? 0) > (file.generation ?? 0)) return item
+      if (item.generation === file.generation && item.status === 'ready' && file.status === 'running') return item
+      return { ...item, ...file }
+    }) : [file, ...current])
   useEffect(() => {
     let mounted = true
     void request<Upload[]>(`/api/sessions/${encodeURIComponent(sessionId)}/uploads`).then(items => {
@@ -241,20 +249,17 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     }} />
     <div className="resume-composer-toolbar">
     <div className="resume-composer-actions">{toolbar}
-      <Dropdown trigger={['click']} menu={{
-        items: [{ key: 'upload', label: '上传文件' }, { key: 'library', label: '从我的简历选择' }],
-        onClick: ({ key }) => { if (key === 'upload') input.current?.click(); else void openLibrary() },
-      }}>
-        <AntButton disabled={Boolean(uploading || pendingUpload)} icon={<Paperclip size={15} />}>添加附件</AntButton>
-      </Dropdown>
       {conditions}
     </div>
+    </div>
+    {editor}
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <Tooltip title={uploading.name}><span className="block truncate">{uploading.name}</span></Tooltip>
-          <Progress percent={uploading.percent} size="small" style={{ margin: 0 }} />
+          <span className="attachment-status">{uploading.percent < 100 ? `上传中 · ${uploading.percent}%` : '等待服务端接收'}</span>
+          <Progress percent={uploading.percent} showInfo={false} size="small" style={{ margin: 0 }} />
         </div>
       </div>}
       {uploads.filter(file => file.id === pendingUpload || file.id === reference?.id).map(file => {
@@ -262,7 +267,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         const actions = file.status === 'ready' ? [{ key: 'preview', label: previewing ? '关闭预览' : '打开预览' }]
           : file.status === 'running' ? [{ key: 'pause', label: '暂停' }, { key: 'stop', label: '停止' }]
           : file.status === 'paused' ? [{ key: 'resume', label: '继续' }, { key: 'stop', label: '停止' }] : []
-        const status = ({ running: '解析中', paused: '已暂停', ready: '可预览', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
+        const progress = file.progress
+        const pages = progress?.stage === 'parse_pages' && progress.total ? progress.total : undefined
+        const completed = progress?.completed ?? 0
+        const status = ({ running: pages ? (completed === pages ? '正在生成预览' : `正在解析 · ${completed} / ${pages} 页`)
+          : progress?.stage === 'extract_text' ? '正在提取正文' : progress?.stage === 'convert_preview' ? '正在转换预览' : '等待解析',
+          paused: '已暂停', ready: '可发送', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
         const detail = ({
           PDF_REPAIRED_VERIFY_PAGES: '文件已修复，请核对页数。',
           TEXT_UNAVAILABLE_ON_SOME_PAGES: '部分页面没有可提取的正文。',
@@ -271,9 +281,16 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         } as Record<string, string>)[file.reason] || (file.status === 'failed' ? '文件损坏、受保护或暂时无法转换。' : status)
         return <div key={file.id} className="resume-file-card">
           <FileText size={19} aria-hidden="true" />
-          <Tooltip title={file.name}><AntButton size="small" className="resume-file-name"
-            disabled={file.status !== 'ready'} onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
-          {file.status !== 'ready' && <Tooltip title={detail}><span className="shrink-0 text-muted">{status}</span></Tooltip>}
+          <div className="min-w-0 flex-1">
+            {file.status === 'ready' ? <Tooltip title={file.name}><AntButton type="text" size="small" className="resume-file-name"
+              onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
+              : <span className="block truncate" title={file.name}>{file.name}</span>}
+            <Tooltip title={detail}><span className="attachment-status" role="status">{status}</span></Tooltip>
+            {file.status === 'running' && (pages ?
+              <Progress percent={Math.round(completed / pages * 100)} status={completed === pages ? 'active' : 'normal'}
+                showInfo={false} size="small" style={{ margin: 0 }} />
+              : <div className="attachment-progress-indeterminate" aria-hidden="true"><span /></div>)}
+          </div>
           {reference?.id === file.id && <AntButton size="small" aria-label={`从本条消息移除 ${file.name}`}
             icon={<X size={13} />} onClick={() => selectReference(undefined)} />}
           <Dropdown trigger={['click']} menu={{
@@ -286,7 +303,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           }}><AntButton size="small" aria-label={`${file.name} 操作`} icon={<Ellipsis size={15} />} /></Dropdown>
         </div>
       })}
-    </div>
     </div>
     {error && <p role="alert">{error}</p>}
     {reference && <div className="resume-file-strip composer-reference-strip" aria-label="本轮简历引用">
@@ -310,6 +326,16 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         }}><span className="composer-tag-label" title={block.text}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 120)}`}</span></Tag>)
         : null}
     </div>}
+    <div className="composer-tools">
+      <Dropdown trigger={['click']} menu={{
+        items: [{ key: 'upload', label: '上传文件' }, { key: 'library', label: '从我的简历选择' }],
+        onClick: ({ key }) => { if (key === 'upload') input.current?.click(); else void openLibrary() },
+      }}>
+        <AntButton disabled={Boolean(uploading || pendingUpload)} icon={<Paperclip size={15} />}>添加附件</AntButton>
+      </Dropdown>
+      <div className="composer-spacer" />
+      {actions}
+    </div>
     <Modal title="从我的简历选择" open={libraryOpen} onCancel={() => setLibraryOpen(false)}
       footer={<AntButton onClick={() => setLibraryOpen(false)}>取消</AntButton>}>
       {libraryError ? <p role="alert">{libraryError}</p> : !library ? <p role="status">正在加载简历…</p>

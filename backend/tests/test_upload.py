@@ -60,7 +60,14 @@ class UploadTest(unittest.TestCase):
         with sqlite3.connect(app.DATABASE) as conn:
             node = conn.execute("SELECT input_ref,elapsed_ms,reason,status FROM nodes").fetchone()
             events = conn.execute("SELECT id,payload FROM events ORDER BY id").fetchall()
-            self.assertEqual([json.loads(payload)["status"] for _, payload in events], ["running", "ready"])
+            states = [json.loads(payload) for _, payload in events]
+            self.assertEqual(states[0]["status"], "running")
+            self.assertEqual(states[-1]["status"], "ready")
+            progress = [state["progress"] for state in states[1:-1]]
+            self.assertTrue(all(item["stage"] == "parse_pages" and item["total"] == 2 for item in progress))
+            completed = [item["completed"] for item in progress]
+            self.assertEqual(completed, sorted(set(completed)))
+            self.assertEqual((completed[0], completed[-1]), (0, 2))
             self.assertEqual(node[0], f"upload:{run}")
             print(json.dumps({"trace_id": created["trace_id"], "node": node,
                               "events": [(i, json.loads(p)["status"]) for i, p in events]}))

@@ -559,7 +559,7 @@ type ComposerProps = {
   model: string
   openModel: () => void
   attachmentBusy: boolean
-  resumeImport: (toolbar: ReactNode, conditions: ReactNode) => ReactNode
+  resumeImport: (toolbar: ReactNode, conditions: ReactNode, editor: ReactNode, actions: ReactNode) => ReactNode
   shortcutIds?: ShortcutId[]
   instruction?: { text: string }
   consumeInstruction: () => void
@@ -653,17 +653,14 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
           </span>
         })}
         </div>
-      </>)}
-      <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
+      </>, <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault()
             submit()
           }
-        }} />
-      <div className="composer-tools">
-        <div className="composer-spacer" />
+        }} />, <>
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
           <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
         </Dropdown>
@@ -671,7 +668,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
           <Button onClick={run.status === 'running' ? pause : resume}>{run.status === 'running' ? <><CirclePause size={15} />暂停</> : <><Play size={15} />继续</>}</Button>
           <IconButton label="停止生成" onClick={stop}><Square size={15} /></IconButton>
         </> : <AntButton type="primary" htmlType="submit" icon={<Send size={15} />} disabled={!canSend || attachmentBusy} loading={sending}>发送</AntButton>}
-      </div>
+      </>)}
     </form>
   </div>
 }
