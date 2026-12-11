@@ -665,7 +665,7 @@
 }
 
 @layer components {
-  .resume-toolbar-files:not(:empty) { margin: 2px 0 10px; }
+  .resume-toolbar-files:not(:empty) { margin: 8px 0 5px; }
   .resume-toolbar-files .resume-file-card {
     height: auto;
     min-height: 48px;
@@ -681,6 +681,36 @@
     padding: 0;
     border: 0;
   }
+  .resume-toolbar-files .composer-attachment-card {
+    position: relative;
+    flex-basis: 254px;
+    min-height: 52px;
+    gap: 8px;
+    border-radius: 9px;
+    padding-inline-end: 40px;
+  }
+  .composer-attachment-card .ant-btn.attachment-dismiss,
+  .composer-attachment-card .ant-btn.attachment-more {
+    position: absolute;
+    inset-inline-end: 6px;
+    min-width: 0;
+    width: 22px;
+    height: 22px;
+    color: var(--color-muted);
+  }
+  .composer-attachment-card .ant-btn.attachment-more { inset-block-end: 3px; }
+  .composer-attachment-card .ant-btn.attachment-dismiss {
+    inset-block-start: 3px;
+    background: #dfe7f3;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .composer-attachment-card:hover .ant-btn.attachment-dismiss,
+  .composer-attachment-card:focus-within .ant-btn.attachment-dismiss {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .composer-attachment-card .ant-btn.attachment-dismiss:hover { background: #d1def0; }
   .attachment-status { display: block; font-size: 11px; line-height: 16px; color: var(--color-muted); }
   .attachment-progress-indeterminate { height: 4px; overflow: hidden; border-radius: 4px; background: #dbe7fa; }
   .attachment-progress-indeterminate span {
@@ -691,4 +721,11 @@
 @keyframes attachment-progress { to { transform: translateX(185%); } }
 @media (prefers-reduced-motion: reduce) {
   .attachment-progress-indeterminate span { animation: none; }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .composer-attachment-card .ant-btn.attachment-dismiss {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }

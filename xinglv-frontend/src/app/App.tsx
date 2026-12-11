@@ -402,9 +402,9 @@ export function App({ signOut }: { signOut: () => void }) {
       <header className="topbar flex items-center justify-end gap-3">
         <AntButton size="small" icon={<FileText size={15} />} aria-expanded={drawer === 'resume'} onClick={() => toggle('resume')}>我的简历</AntButton>
         {import.meta.env.DEV && <AntButton size="small" href="?acceptance">研发验收</AntButton>}
-        <AntButton size="small" onClick={signOut}>退出登录</AntButton>
         <span className="top-separator" aria-hidden="true" />
         <AntButton size="small" icon={<ClipboardList size={15} />} aria-expanded={drawer === 'queue'} onClick={() => toggle('queue')}>待投清单<span className="count">{queued}</span></AntButton>
+        <AntButton size="small" onClick={signOut}>退出登录</AntButton>
       </header>
       <input hidden ref={resumeFile} aria-label="选择简历文件" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => {
         const file = event.currentTarget.files?.[0]

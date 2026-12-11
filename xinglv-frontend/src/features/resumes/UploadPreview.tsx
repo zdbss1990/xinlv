@@ -252,9 +252,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {conditions}
     </div>
     </div>
-    {editor}
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
-      {uploading && <div className="resume-file-card" role="status">
+      {uploading && <div className="resume-file-card composer-attachment-card" role="status">
         <FileText size={19} aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <Tooltip title={uploading.name}><span className="block truncate">{uploading.name}</span></Tooltip>
@@ -279,7 +278,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           DOCX_TEXT_FALLBACK: 'DOCX 转换不可用，当前展示可提取的正文。',
           IDENTIFIED_EMPTY_TEXT: '文件没有正文。',
         } as Record<string, string>)[file.reason] || (file.status === 'failed' ? '文件损坏、受保护或暂时无法转换。' : status)
-        return <div key={file.id} className="resume-file-card">
+        return <div key={file.id} className="resume-file-card composer-attachment-card">
           <FileText size={19} aria-hidden="true" />
           <div className="min-w-0 flex-1">
             {file.status === 'ready' ? <Tooltip title={file.name}><AntButton type="text" size="small" className="resume-file-name"
@@ -291,7 +290,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
                 showInfo={false} size="small" style={{ margin: 0 }} />
               : <div className="attachment-progress-indeterminate" aria-hidden="true"><span /></div>)}
           </div>
-          {reference?.id === file.id && <AntButton size="small" aria-label={`从本条消息移除 ${file.name}`}
+          {reference?.id === file.id && <AntButton type="text" shape="circle" size="small" className="attachment-dismiss" aria-label={`从本条消息移除 ${file.name}`}
             icon={<X size={13} />} onClick={() => selectReference(undefined)} />}
           <Dropdown trigger={['click']} menu={{
             items: [...actions, { key: 'remove', label: '删除文件', danger: true }],
@@ -300,10 +299,11 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
               else if (key === 'remove') { setRemoveError(''); setRemoveTarget(file) }
               else void control(file.id, key)
             },
-          }}><AntButton size="small" aria-label={`${file.name} 操作`} icon={<Ellipsis size={15} />} /></Dropdown>
+          }}><AntButton type="text" shape="circle" size="small" className="attachment-more" aria-label={`${file.name} 操作`} icon={<Ellipsis size={15} />} /></Dropdown>
         </div>
       })}
     </div>
+    {editor}
     {error && <p role="alert">{error}</p>}
     {reference && <div className="resume-file-strip composer-reference-strip" aria-label="本轮简历引用">
       {reference.section ? <>
