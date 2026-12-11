@@ -3,13 +3,13 @@ import { Button as AntButton, Dropdown, Input, Popover, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
-import { ChevronDown, CirclePause, FileText, Play, Send, SlidersHorizontal, Square, UserRound, Ellipsis } from 'lucide-react'
+import { ChevronDown, FileText, Pause, Play, Send, SlidersHorizontal, UserRound, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
 import { rewriteRequest, type SuggestionAction } from '../resumes/rewriteApi'
 import { diffCharacters } from './rewriteDiff'
-import { skills, type Run, type Session, type Skill, type Slots } from './conversation'
+import { activeChatStates, skills, type ChatControl, type Session, type Skill, type Slots } from './conversation'
 
 function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
   return <article className={`message message-${role}`} aria-label={role === 'user' ? '用户消息' : '助手消息'}>
@@ -380,25 +380,27 @@ function RewriteReply({ message, settle, continueRewrite }: {
   </section>
 }
 
-const activeChatStates = new Set(['queued', 'waiting_input', 'running', 'paused'])
-
-function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refresh, onUpdate, openFile }: {
+function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initialEventId, refresh, onUpdate, openFile, onControl }: {
   sessionId: string
   run: string
   initialStatus: string
   initialGeneration: number
+  initialEventId: number
   refresh: () => Promise<void>
   onUpdate: () => void
+  onControl: (sessionId: string, control: ChatControl) => void
   openFile: (id: string) => void
 }) {
-  const [state, setState] = useState({ status: initialStatus, generation: initialGeneration, text: '', reason: '' })
+  const [state, setState] = useState({ status: initialStatus, generation: initialGeneration, text: '', reason: '', eventId: initialEventId })
   const [offline, setOffline] = useState(false)
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const commandKey = useRef<{ fingerprint: string; key: string }>()
-  const commandPending = useRef(false)
   const onOpenFile = useRef(openFile)
   onOpenFile.current = openFile
+  const controlHandler = useRef(onControl)
+  controlHandler.current = onControl
+  useEffect(() => {
+    controlHandler.current(sessionId, { id: run, status: state.status, generation: state.generation, eventId: state.eventId })
+  }, [run, sessionId, state.status, state.generation, state.eventId])
   const path = '/api/chat/' + encodeURIComponent(sessionId) + '/runs/' + encodeURIComponent(run)
 
   useEffect(() => {
@@ -421,7 +423,9 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
         status: string; generation: number; reason: string; delta?: string; attachment?: string
       }
       setState(previous => update.generation < previous.generation ? previous : {
-        status: update.status, generation: update.generation, reason: update.reason,
+        status: sequence >= previous.eventId ? update.status : previous.status,
+        generation: update.generation, reason: sequence >= previous.eventId ? update.reason : previous.reason,
+        eventId: Math.max(sequence, previous.eventId),
         text: (update.generation === previous.generation ? previous.text : '') + (update.delta ?? ''),
       })
       terminal = !activeChatStates.has(update.status)
@@ -435,31 +439,6 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
 
   useEffect(onUpdate, [onUpdate, state.text, state.status])
 
-  const command = async (action: 'pause' | 'resume' | 'stop') => {
-    if (commandPending.current) return
-    const fingerprint = action + ':' + state.generation
-    if (commandKey.current?.fingerprint !== fingerprint) {
-      commandKey.current = { fingerprint, key: crypto.randomUUID() }
-    }
-    commandPending.current = true
-    setBusy(true)
-    setError('')
-    try {
-      const response = await apiFetch(path + '/commands', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': commandKey.current.key },
-        body: JSON.stringify({ action, generation: state.generation }),
-      })
-      if (!response.ok) throw new Error(response.status === 409 ? '运行状态已变化，请等待同步。' : '命令提交失败，请重试。')
-      commandKey.current = undefined
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '命令提交失败，请重试。')
-    } finally {
-      commandPending.current = false
-      setBusy(false)
-    }
-  }
-
   const label = state.status === 'paused'
     ? state.reason === 'WORKER_RESTART' ? '服务重启已暂停，继续会重新生成' : '已暂停，继续会重新生成'
     : state.status === 'waiting_input' ? '等待附件解析完成…'
@@ -468,22 +447,17 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
     <div className="rewrite-reply-card" aria-label="问答执行状态">
       <span role="status">{offline ? '连接中断，正在重连…' : label}</span>
       {state.text && <AssistantReply text={state.text} streaming={state.status === 'running'} />}
-      {activeChatStates.has(state.status) && <div className="rewrite-suggestion-actions">
-        <Button disabled={busy} onClick={() => void command(state.status === 'paused' ? 'resume' : 'pause')}>
-          {state.status === 'paused' ? '继续' : '暂停'}
-        </Button>
-        <Button tone="quiet" disabled={busy} onClick={() => void command('stop')}>停止</Button>
-      </div>}
       {error && <p role="alert">{error}</p>}
     </div>
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat }: {
+export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
   refreshChat: () => Promise<void>
+  onControl: (sessionId: string, control: ChatControl) => void
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]
 }) {
   const viewport = useRef<HTMLDivElement>(null)
@@ -539,7 +513,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
           {message.role === 'user' && <RewritePrompt message={message} command={rewriteCommand} stream={rewriteStreams[message.rewrite_run ?? ""]} />}
           {message.chat_run && activeChatStates.has(message.chat_status ?? '') &&
             <ChatProgress sessionId={session.id} run={message.chat_run} initialStatus={message.chat_status!}
-              initialGeneration={message.chat_generation ?? 1} refresh={refreshChat} onUpdate={followOutput} openFile={openFile} />}
+              initialGeneration={message.chat_generation ?? 1} initialEventId={message.chat_event_id ?? 0} refresh={refreshChat} onUpdate={followOutput} openFile={openFile} onControl={onControl} />}
         </Fragment>)}
       </div>
     </div>
@@ -563,7 +537,8 @@ type ComposerProps = {
   shortcutIds?: ShortcutId[]
   instruction?: { text: string }
   consumeInstruction: () => void
-  run?: Run
+  run?: ChatControl
+  commandBusy?: boolean
   send: (text: string) => Promise<void>
   pause?: () => void
   resume?: () => void
@@ -572,10 +547,10 @@ type ComposerProps = {
 const slotFields = [
   { key: 'city', label: '城市', placeholder: '输入城市' },
   { key: 'salary', label: '月薪下限', placeholder: '不限', unit: 'K', max: 999 },
-  { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
+  { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 300 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, attachmentBusy, resumeImport, shortcutIds, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, attachmentBusy, resumeImport, shortcutIds, instruction, consumeInstruction, run, commandBusy, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
@@ -595,7 +570,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
     : key === 'salary' ? `月薪 ≥ ${slots.salary}K` : `通勤 ≤ ${slots.commute} 分钟`
   const summary = supportsSlots ? visibleFields.filter(({ key }) => slots[key].trim()).map(({ key }) => summarize(key)) : []
   const invalidField = visibleFields.find(field => 'max' in field && slotDraft[field.key] !== '' &&
-    (!/^\d+(\.\d+)?$/.test(slotDraft[field.key]) || Number(slotDraft[field.key]) > field.max))
+    (!(field.key === 'commute' ? /^\d+$/ : /^\d+(\.\d+)?$/).test(slotDraft[field.key]) || Number(slotDraft[field.key]) > field.max))
   const toggleSlots = (open: boolean) => {
     if (open) setSlotDraft(slots)
     setShowSlots(open)
@@ -607,7 +582,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   }
   const canSend = hasRewriteInstruction(draft, shortcutIds ?? [])
   const submit = async () => {
-    if (sending || run || attachmentBusy || !canSend) return
+    if (sending || run || commandBusy || attachmentBusy || !canSend) return
     setSending(true)
     setSendError('')
     try {
@@ -653,7 +628,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
           </AntButton>
         </Popover>, <>
       {summary.length > 0 && <p className="composer-filter-summary" aria-label="已选条件">{summary.join(' · ')}</p>}
-      <textarea className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={3} value={draft} onChange={event => setDraft(event.target.value)}
+      <textarea id="workspace-message-input" className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={3} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -664,10 +639,16 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
           <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
         </Dropdown>
-        {run ? <>
-          <Button onClick={run.status === 'running' ? pause : resume}>{run.status === 'running' ? <><CirclePause size={15} />暂停</> : <><Play size={15} />继续</>}</Button>
-          <IconButton label="停止生成" onClick={stop}><Square size={15} /></IconButton>
-        </> : <AntButton type="primary" htmlType="submit" icon={<Send size={15} />} disabled={!canSend || attachmentBusy} loading={sending}>发送</AntButton>}
+        {run && <Dropdown trigger={['click']} menu={{ items: [{ key: 'stop', label: '停止生成', danger: true }], onClick: stop }}>
+          <AntButton disabled={commandBusy} type="text" icon={<Ellipsis size={16} />} aria-label="更多运行操作" />
+        </Dropdown>}
+        <AntButton type="primary" htmlType={run ? 'button' : 'submit'}
+          icon={run ? run.status === 'paused' ? <Play size={16} /> : <Pause size={16} /> : <Send size={15} />}
+          aria-label={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
+          title={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
+          onClick={run ? run.status === 'paused' ? resume : pause : undefined}
+          disabled={!run && (!canSend || attachmentBusy)}
+          loading={sending || commandBusy} />
       </>)}
     </form>
   </div>

@@ -54,6 +54,40 @@ class ChatRuntimeTest(unittest.TestCase):
     def has_delta(self, run):
         return any("delta" in data for _, data in self.states(run))
 
+    def test_workspace_first_hop_and_decisions(self):
+        with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
+            request = {"tag_id": "commute_check", "text": "去这个岗位坐地铁多久？",
+                       "conditions": {"city": "张家口", "commute_max_minutes": 0}}
+            headers = key()
+            run = self.submit(client, request, headers=headers)
+            self.assertEqual(self.submit(client, request, headers=headers), run)
+            self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=headers,
+                                         json={**request, "text": "another"}).status_code, 409)
+            with app.db() as conn:
+                refs = json.loads(conn.execute("SELECT input_ref FROM nodes WHERE run_id=?", (run,)).fetchone()[0])
+                self.assertEqual(refs["tag_id"], "commute_check")
+                self.assertEqual(refs["conditions"], request["conditions"])
+                self.assertNotIn("task_context", refs)
+            for body in ({**request, "tag_id": "unknown"}, {**request, "conditions": {"salary_min_k": 8}},
+                         {**request, "conditions": {"commute_max_minutes": 301}}):
+                self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(), json=body).status_code, 422)
+            self.assertEqual(self.state(run, "needs_input")["action"]["decision"], "clarify")
+            switch = self.submit(client, {"tag_id": "resume_optimize", "text": "坐地铁到这家公司多久？"})
+            self.assertEqual(self.state(switch, "needs_input")["action"]["target_tag"], "commute_check")
+            path = f"/api/chat/chat/runs/{switch}/decision"
+            self.assertEqual(client.post(path.replace("/chat/chat/", "/chat/other/"), json={"action": "switch"}).status_code, 404)
+            accepted = client.post(path, json={"action": "switch"})
+            self.assertEqual(accepted.status_code, 200, accepted.text)
+            self.assertEqual(client.post(path, json={"action": "switch"}).json(), accepted.json())
+            self.assertEqual(client.post(path, json={"action": "dismiss"}).status_code, 409)
+            history = client.get("/api/chat/chat/messages").json()
+            self.assertIsNone(next(item for item in history if item["id"] == switch)["chat_action"])
+            off_topic = self.submit(client, {"tag_id": "commute_check", "text": "我今天吃啥了？"})
+            self.assertEqual(self.state(off_topic, "needs_input")["action"]["target_tag"], "free_chat")
+            self.submit(client, request)
+            self.assertEqual(client.post(f"/api/chat/chat/runs/{off_topic}/decision", json={"action": "switch"}).status_code, 409)
+            model.assert_not_called()
+
     def test_stream_replay_and_database_reply(self):
         release = False
         calls = []

@@ -3,6 +3,16 @@ import { jobs } from '../jobs/data.ts'
 
 export const skills = ['岗位筛选', '核对通勤', '简历优化', '面试准备', '自由对话'] as const
 export type Skill = typeof skills[number]
+export const workspaceTags = {
+  '岗位筛选': 'job_search', '核对通勤': 'commute_check', '简历优化': 'resume_optimize',
+  '面试准备': 'interview_prep', '自由对话': 'free_chat',
+} as const
+export type WorkspaceTag = typeof workspaceTags[Skill]
+export const activeChatStates = new Set(['queued', 'waiting_input', 'running', 'paused'])
+export type ChatControl = { id: string; status: string; generation: number; eventId?: number }
+export type WorkspaceAction =
+  | { decision: 'suggest_switch' | 'offer_free_chat'; target_tag: WorkspaceTag; title: string }
+  | { decision: 'clarify'; title: string; description: string }
 export type Slots = { city: string; salary: string; commute: string }
 export const defaultSlots: Slots = { city: '', salary: '', commute: '' }
 
@@ -36,7 +46,9 @@ export type Message = {
   chat_run?: string
   chat_status?: string
   chat_generation?: number
+  chat_event_id?: number
   chat_attachment_version?: number
+  chat_action?: WorkspaceAction | null
   rewrite_run?: string
   rewrite_status?: string
   rewrite_generation?: number

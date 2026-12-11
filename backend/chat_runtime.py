@@ -5,6 +5,7 @@ import logging
 import time
 import uuid
 from hashlib import sha256
+from contextlib import nullcontext
 from typing import Literal
 
 from fastapi import Depends, APIRouter, Header, HTTPException
@@ -14,6 +15,7 @@ from pydantic import BaseModel
 from chat import Turn, model_messages, respond, source_row
 from model_gateway import ModelGatewayError, stream_chat_completion
 from profiles import conversation_reply, interview_context
+from workspace_routing import CONDITION_KEYS, entry_action
 
 from access import Actor, current_user, owns_session, record_user_message, require_active, session_actor
 
@@ -40,8 +42,8 @@ def get_run(conn, run, session=None):
 def publish(conn, row, status, reason, **fields):
     data = {"run_id": row["id"], "trace_id": row["trace_id"], "generation": row["generation"],
             "status": status, "reason": reason, **fields}
-    conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (row["id"], json.dumps(data)))
-    return data
+    event = conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (row["id"], json.dumps(data)))
+    return {**data, "event_id": event.lastrowid}
 
 
 def transition(conn, row, status, reason, **fields):
@@ -58,21 +60,47 @@ def finish(conn, row, status, reason, reply, **fields):
     return transition(conn, row, status, reason, **fields)
 
 
-def accept(session, request, key, actor):
+def accept(session, request, key, actor, transaction=None):
     from app import db, replay
     text = request.text.strip()
     if not text:
         raise HTTPException(422, "请输入问题")
     scope = "chat_stream:" + session
-    fingerprint = sha256(request.model_dump_json().encode()).hexdigest()
-    with db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+    new_values = request.model_dump(exclude_none=True)
+    conditions = new_values.get("conditions", {})
+    if set(conditions) - CONDITION_KEYS.get(request.tag_id, set()):
+        raise HTTPException(422, "UNSUPPORTED_WORKSPACE_CONDITIONS")
+    # Preserve fingerprints of requests written before these optional fields existed.
+    omitted = {name for name in ("tag_id", "conditions") if getattr(request, name) is None}
+    fingerprint = sha256(request.model_dump_json(exclude=omitted).encode()).hexdigest()
+    with (db() if transaction is None else nullcontext(transaction)) as conn:
+        if transaction is None:
+            conn.execute("BEGIN IMMEDIATE")
         owns_session(conn, actor, session, create=True)
         existing = replay(conn, scope, str(key), fingerprint)
         if existing:
             return existing
         source = source_row(conn, session, request.attachment) if request.attachment else None
-        route, reason, reply, _ = respond(conn, session, request, allow_library=True)
+        requested_tag = request.tag_id
+        action = entry_action(requested_tag, text)
+        if requested_tag and request.attachment and (not source or source["removed"] or source["status"] in {"failed", "cancelled"}):
+            route, reason, reply = "clarify", "ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。"
+            action = None
+        elif action:
+            route, reason, reply = "clarify", "TAG_MISMATCH", action["title"]
+        elif requested_tag == "commute_check":
+            route, reason, reply = "commute_check", "COMMUTE_INPUT_REQUIRED", "当前工作台尚未接入路线查询。"
+            action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我出发地和目标岗位地址。"}
+        elif requested_tag == "job_search":
+            route, reason, reply = "job_search", "CONNECTOR_UNAVAILABLE", "岗位连接器尚未配置，本轮没有查询招聘平台。"
+        elif requested_tag == "resume_optimize" and not request.attachment:
+            route, reason, reply = "clarify", "ATTACHMENT_REQUIRED", "请在工作台选择本轮要优化的简历。"
+        elif requested_tag in {"resume_optimize", "interview_prep"} and not request.attachment:
+            route, reason, reply = "general_qa", None, None
+        else:
+            route, reason, reply, _ = respond(conn, session, request, allow_library=True, infer_route=requested_tag in {None, "free_chat"})
+        if requested_tag:
+            LOG.info("workspace_first_hop=%s session=%s", requested_tag, session)
         version = request.attachment_version
         if version is None and source:
             version = source["active_version"] or 0
@@ -84,6 +112,9 @@ def accept(session, request, key, actor):
             (refs["resume_id"], version),
         ).fetchone():
             route, reason, reply = "clarify", "VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。"
+        if requested_tag:
+            refs["tag_id"] = requested_tag
+            refs["conditions"] = conditions
         if route == "general_qa":
             refs["history"] = [entry[0] for entry in reversed(conn.execute(
                 """SELECT m.id FROM messages m JOIN runs r ON r.id=m.run_id
@@ -92,7 +123,7 @@ def accept(session, request, key, actor):
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, route, "queued", 1, "MESSAGE_ACCEPTED"))
         record_user_message(conn, actor, run, session, run, text, profile_sequence=True)
-        preference_reply = conversation_reply(conn, actor, run, text)
+        preference_reply = conversation_reply(conn, actor, run, text) if requested_tag in {None, "free_chat"} else None
         if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
             context = interview_context(conn, actor.id, text, refs["attachment"],
                                         source["generation"] if source else None, refs["version"])
@@ -115,8 +146,51 @@ def accept(session, request, key, actor):
         else:
             status = ("succeeded" if reason == "PREVIEW_AVAILABLE" else
                       "failed" if reason in {"CONNECTOR_UNAVAILABLE", "KNOWLEDGE_UNAVAILABLE"} else "needs_input")
-            result = finish(conn, row, status, reason, reply, attachment=request.attachment if status == "succeeded" else None)
+            result = finish(conn, row, status, reason, reply, **({"action": action} if action else {}), attachment=request.attachment if status == "succeeded" else None)
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, str(key), fingerprint, json.dumps(result)))
+        return result
+
+
+class Decision(BaseModel):
+    action: Literal["switch", "dismiss"]
+
+
+@router.post("/{session}/runs/{run}/decision")
+def decide(session: str, run: str, body: Decision, actor: Actor = Depends(current_user)):
+    from app import db, replay
+
+    scope = "chat_decision:" + run
+    fingerprint = body.action
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_session(conn, actor, session)
+        row = get_run(conn, run, session)
+        saved = replay(conn, scope, "decision", fingerprint)
+        if saved is not None:
+            return saved
+        latest = conn.execute(
+            "SELECT id,body FROM messages WHERE session_id=? AND role='user' ORDER BY rowid DESC LIMIT 1",
+            (session,),
+        ).fetchone()
+        event = conn.execute(
+            """SELECT json_extract(payload,'$.action') FROM events
+               WHERE run_id=? AND json_extract(payload,'$.action') IS NOT NULL ORDER BY id DESC LIMIT 1""",
+            (run,),
+        ).fetchone()
+        if row["status"] != "needs_input" or not latest or latest["id"] != run or not event:
+            raise HTTPException(409, "WORKSPACE_ACTION_EXPIRED")
+        if body.action == "switch":
+            refs = json.loads(row["input_ref"])
+            target = json.loads(event[0]).get("target_tag")
+            if not target:
+                raise HTTPException(409, "WORKSPACE_ACTION_EXPIRED")
+            request = Turn(text=latest["body"], tag_id=target, attachment=refs["attachment"],
+                           attachment_version=refs["version"], anchors=refs["anchors"])
+            result = {**accept(session, request, uuid.uuid4(), actor, transaction=conn), "tag_id": target}
+        else:
+            result = {"status": "dismissed"}
+        conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, "decision", fingerprint, json.dumps(result)))
         return result
 
 

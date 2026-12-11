@@ -5,7 +5,7 @@ import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphon
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
 import { Composer, Conversation } from '../features/chat/Chat'
-import { defaultSlots, initialSessions, restoreSessions, type Message, type Session, type Skill } from '../features/chat/conversation'
+import { activeChatStates, defaultSlots, initialSessions, restoreSessions, skills, workspaceTags, type ChatControl, type WorkspaceTag, type Message, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeGallery, type UploadHistoryItem } from '../features/resumes/ResumeGallery'
@@ -121,6 +121,30 @@ export function App({ signOut }: { signOut: () => void }) {
   const [requestedPreview, setRequestedPreview] = useState<{ id: string }>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
+  const [controls, setControls] = useState<Record<string, ChatControl>>({})
+  const [commandBusy, setCommandBusy] = useState(false)
+  const [decisionBusy, setDecisionBusy] = useState(false)
+  const operationPending = useRef(false)
+  const commandReplay = useRef<{ fingerprint: string; key: string }>()
+  const updateControl = useCallback((sessionId: string, control: ChatControl) => {
+    if (activeSession.current !== sessionId) return
+    setControls(current => {
+      const previous = current[control.id]
+      if (previous && (previous.generation > control.generation ||
+        (previous.generation === control.generation && ((previous.eventId ?? 0) >= (control.eventId ?? 0) || !activeChatStates.has(previous.status))))) return current
+      return { ...current, [control.id]: control }
+    })
+  }, [])
+  const activeRun = [...session.messages].reverse().flatMap((message): ChatControl[] => {
+    if (!message.chat_run) return []
+    const stored: ChatControl = { id: message.chat_run, status: message.chat_status ?? '',
+      generation: message.chat_generation ?? 1, eventId: message.chat_event_id }
+    const live = controls[message.chat_run]
+    const current = live && (live.eventId ?? 0) >= (stored.eventId ?? 0) ? live : stored
+    return activeChatStates.has(current.status) ? [current] : []
+  })[0]
+  const latestUser = [...session.messages].reverse().find(message => message.role === 'user')
+  const pendingAction = latestUser?.chat_action
   const pendingChat = useRef<{ fingerprint: string; key: string }>()
   const queued = applications.filter(item => item.status === '待投递').length
 
@@ -303,6 +327,14 @@ export function App({ signOut }: { signOut: () => void }) {
     setRequestedPreview(undefined)
     setSelected(id)
     setPage('workspace')
+    const cached = sessions.find(item => item.id === id)
+    if (!cached || id === session.id) return
+    void apiFetch(`/api/chat/${encodeURIComponent(id)}/messages`).then(async response => {
+      if (!response.ok) return
+      const messages: Message[] = await response.json()
+      setSessions(current => current.map(item => item.id === id && item.messages === cached.messages
+        ? { ...item, messages } : item))
+    }).catch(() => { if (activeSession.current === id) setChatError('会话暂时无法同步，可刷新重试。') })
   }
   const editHistoryResume = (item: UploadHistoryItem) => {
     setSessions(current => current.some(entry => entry.id === item.session_id) ? current
@@ -329,12 +361,59 @@ export function App({ signOut }: { signOut: () => void }) {
       selectSession(id)
     } catch (error) { setChatError(String(error)) }
   }
+  const runCommand = async (action: 'pause' | 'resume' | 'stop') => {
+    if (!activeRun || operationPending.current) return
+    const fingerprint = [session.id, activeRun.id, activeRun.generation, action].join(':')
+    if (commandReplay.current?.fingerprint !== fingerprint) {
+      commandReplay.current = { fingerprint, key: crypto.randomUUID() }
+    }
+    operationPending.current = true
+    setCommandBusy(true)
+    setChatError('')
+    try {
+      const response = await apiFetch(`/api/chat/${encodeURIComponent(session.id)}/runs/${activeRun.id}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': commandReplay.current.key },
+        body: JSON.stringify({ action, generation: activeRun.generation }),
+      })
+      if (!response.ok) {
+        if (response.status === 409) await refreshMessages()
+        throw new Error(response.status === 409 ? '运行状态已变化，请重试。' : '命令提交失败，请重试。')
+      }
+      const next = await response.json()
+      updateControl(session.id, { id: activeRun.id, status: next.status, generation: next.generation, eventId: next.event_id })
+      commandReplay.current = undefined
+    } catch (error) { if (activeSession.current === session.id) setChatError(String(error)) }
+    finally { operationPending.current = false; setCommandBusy(false) }
+  }
+  const decide = async (action: 'switch' | 'dismiss') => {
+    if (!latestUser?.chat_run || !pendingAction || operationPending.current) return
+    operationPending.current = true
+    setDecisionBusy(true)
+    setChatError('')
+    try {
+      const response = await apiFetch(`/api/chat/${encodeURIComponent(session.id)}/runs/${latestUser.chat_run}/decision`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+      })
+      if (!response.ok) {
+        if (response.status === 409) await refreshMessages()
+        throw new Error('操作未能完成，请重新确认。')
+      }
+      const result: { tag_id?: WorkspaceTag } = await response.json()
+      if (result.tag_id && activeSession.current === session.id) {
+        const nextSkill = skills.find(item => workspaceTags[item] === result.tag_id)
+        if (nextSkill) setSkill(nextSkill)
+      }
+      await refreshMessages()
+    } catch (error) { if (activeSession.current === session.id) setChatError(String(error)) }
+    finally { operationPending.current = false; setDecisionBusy(false) }
+  }
   const send = async (text: string) => {
-    if (sending) throw new Error('上一轮正在提交')
+    if (sending || activeRun || operationPending.current) throw new Error('上一轮正在处理')
     setChatError('')
     setSending(true)
     try {
-      if (resumeReference?.section) {
+      if (resumeReference?.section && (skill === '自由对话' || skill === '简历优化')) {
         const { section, id } = resumeReference
         const payload = { source_id: id, section_id: section.id, version: section.version, text, shortcut_ids: section.shortcutIds,
           confirmed: section.confirmed, parent_suggestion: section.parent,
@@ -345,12 +424,17 @@ export function App({ signOut }: { signOut: () => void }) {
         }
         await rewriteRequest<RewriteRun>(`${session.id}/runs`, payload, pendingChat.current.key)
         pendingChat.current = undefined
-        selectResumeReference(undefined)
+        if (activeSession.current === session.id) selectResumeReference(undefined)
         await refreshMessages()
         return
       }
       const url = `/api/chat/${encodeURIComponent(session.id)}/messages`
-      const payload = JSON.stringify({ text, attachment: resumeReference?.id, attachment_version: resumeReference?.attachmentVersion, anchors: resumeReference?.blocks.map(block => block.anchor) })
+      const conditions = {
+        ...((skill === '岗位筛选' || skill === '核对通勤') && slots.city ? { city: slots.city } : {}),
+        ...((skill === '岗位筛选' || skill === '核对通勤') && slots.commute ? { commute_max_minutes: Number(slots.commute) } : {}),
+        ...(skill === '岗位筛选' && slots.salary ? { salary_min_k: Number(slots.salary) } : {}),
+      }
+      const payload = JSON.stringify({ text, tag_id: workspaceTags[skill], conditions, attachment: resumeReference?.id, attachment_version: resumeReference?.attachmentVersion, anchors: resumeReference?.blocks.map(block => block.anchor) })
       const fingerprint = session.id + payload
       if (pendingChat.current?.fingerprint !== fingerprint) {
         pendingChat.current = { fingerprint, key: crypto.randomUUID() }
@@ -368,8 +452,8 @@ export function App({ signOut }: { signOut: () => void }) {
       setSessions(current => current.map(item => item.id === session.id ? {
         ...item, title: item.messages.length ? item.title : text.slice(0, 24), messages,
       } : item))
-      if (result.attachment) setRequestedPreview({ id: result.attachment })
-      selectResumeReference(undefined)
+      if (result.attachment && activeSession.current === session.id) setRequestedPreview({ id: result.attachment })
+      if (activeSession.current === session.id) selectResumeReference(undefined)
       pendingChat.current = undefined
     } finally {
       setSending(false)
@@ -418,8 +502,19 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError || '正在准备对话…'}
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
+          {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
+            <div><strong>{pendingAction.title}</strong>
+              <p>{pendingAction.decision === 'clarify' ? pendingAction.description : '切换后沿用刚才的问题。'}</p></div>
+            <div className="workspace-action-buttons">
+              {pendingAction.decision === 'clarify' ?
+                <AntButton type="primary" onClick={() => globalThis.document.getElementById('workspace-message-input')?.focus()}>填写地址</AntButton> : <>
+                  <AntButton disabled={decisionBusy} onClick={() => void decide('dismiss')}>保留当前模式</AntButton>
+                  <AntButton type="primary" loading={decisionBusy} onClick={() => void decide('switch')}>切换并继续</AntButton>
+                </>}
+            </div>
+          </section>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
             model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
               historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()} key={session.id} sessionId={session.id}
@@ -431,7 +526,8 @@ export function App({ signOut }: { signOut: () => void }) {
                 navigate('resumes')
                 setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })
               }} />} openModel={() => setModelOpen(true)}
-            send={send} />
+            run={activeRun} commandBusy={commandBusy || decisionBusy} send={send}
+            pause={() => void runCommand('pause')} resume={() => void runCommand('resume')} stop={() => void runCommand('stop')} />
         </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}

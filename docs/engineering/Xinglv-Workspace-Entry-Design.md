@@ -233,3 +233,19 @@ flowchart TD
 | 测试与研发验收 | 登记上面的用例 ID 和证据索引 | 先验证确定性第一跳，语义冲突单独投用 |
 
 **【现状】本轮验证记录。** 执行仓库分支比对、源文件与 SQL 读取，并以 `git diff --check` 校验本次规格改动。未运行应用测试、未进行数据库迁移。
+
+## 7. 本批实现和验收
+
+**【现状】** 本批从 `2209b37af822ed232d57014227700b7d11f1175a` 开发。普通流式发送携带稳定 Tag 和本轮条件，未传新字段的客户端兼容原请求。通勤条件统一为 0–300 整数分钟。受理快照保存在当前 `chat_input`，无迁移。
+
+本批用保守规则覆盖明确冲突和少数已登记的无关问法。通勤路线提供方、外部 embedding 与 `semantic-router` 尚未接入。地址提示为资料补充入口，当前没有实际路线结果。继续生成沿用后端已有语义，由新 generation 重新生成。
+
+待确认操作由 SSE 和历史查询提供。切换或关闭走 `POST /api/chat/{session}/runs/{run}/decision`，请求为 `{"action":"switch"}` 或 `{"action":"dismiss"}`。服务端核权，校验该建议仍为最后一轮，按原运行 ID 原子消费，重复同动作返回原响应。确认切换时以服务端记录复用原话和附件，不带源场景条件。
+
+| 用例 | 目录入口 |
+| --- | --- |
+| HOME-FIRST-HOP | `python backend/acceptance_catalog.py HOME-FIRST-HOP` |
+| HOME-PANEL-RUN-BROWSER | `python backend/acceptance_catalog.py HOME-PANEL-RUN-BROWSER` |
+| 回归 | `npm --prefix xinglv-frontend run check` 和 `python backend/acceptance_catalog.py BACKEND-REGRESSION` |
+
+浏览器用例使用真实 HTTP、SSE、Chromium 和临时 SQLite。模型流由可控夹具触发暂停、继续和完成，用于把 UI 验收与付费模型可用性分开。

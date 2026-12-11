@@ -67,8 +67,20 @@ with tempfile.TemporaryDirectory() as temp, httpx.Client(base_url=URL, timeout=1
         first, running = event(client, url + "/events", 0)
         assert running["status"] == "running"
     with server(database):
-        second, ready = event(client, url + "/events", first)
-        assert second > first and ready["status"] == "ready"
+        cursor = first
+        progress = []
+        for _ in range(25):
+            next_id, ready = event(client, url + "/events", cursor)
+            assert next_id > cursor, "Each replay event must advance the cursor"
+            cursor = next_id
+            if ready["status"] == "ready":
+                break
+            assert ready["status"] == "running" and ready["progress"]["stage"] == "parse_pages", ready
+            progress.append(ready["progress"]["completed"])
+        else:
+            raise AssertionError("Upload replay did not reach ready")
+        assert progress == sorted(set(progress)) and progress[-1:] == [1], progress
+        second = cursor
         pdf = client.get(url + "/pdf").raise_for_status().content
         assert pdf == fixture, "A valid PDF preview must serve the original uploaded bytes"
         with fitz.open(stream=pdf, filetype="pdf") as doc:

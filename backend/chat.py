@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 from model_gateway import ModelGatewayError, chat_completion, stream_chat_completion
 from profiles import conversation_reply, interview_context
 
+from workspace_routing import Conditions, Tag
+
 router = APIRouter(prefix="/api/chat")
 LOG = logging.getLogger("uvicorn.error")
 
@@ -22,6 +24,8 @@ class Turn(BaseModel):
     attachment: str | None = None
     anchors: list[str] = Field(default_factory=list, max_length=30)
     attachment_version: int | None = Field(default=None, ge=0)
+    tag_id: Tag | None = None
+    conditions: Conditions | None = None
 
 
 def source_row(conn, session, attachment, allow_library=True):
@@ -36,13 +40,13 @@ def source_row(conn, session, attachment, allow_library=True):
            (l.deleted=0 AND l.owner_user_id=(SELECT owner_user_id FROM sessions WHERE id=r.session_id)))""", (attachment, allow_library, session, session)).fetchone()
 
 
-def respond(conn, session_id, message, *, allow_library=False):
+def respond(conn, session_id, message, *, allow_library=False, infer_route=True):
     text = message.text
-    if re.search(r"找工作|搜.{0,6}岗位|筛.{0,8}(岗位|职位)|BOSS.{0,8}搜索", text, re.I):
+    if infer_route and re.search(r"找工作|搜.{0,6}岗位|筛.{0,8}(岗位|职位)|BOSS.{0,8}搜索", text, re.I):
         return "job_search", "CONNECTOR_UNAVAILABLE", "岗位连接器尚未配置，本轮没有查询招聘平台。", None
-    if re.search(r"(生成|写|制作|新建).{0,6}(一份|一个).{0,3}简历", text):
+    if infer_route and re.search(r"(生成|写|制作|新建).{0,6}(一份|一个).{0,3}简历", text):
         return "resume_generate", "NEED_CONFIRMED_FACTS", "请补充目标岗位、工作经历和可核验的项目成果。你也可以在简历库手动新建空白简历。", None
-    if re.search(r"知识库|站内资料", text):
+    if infer_route and re.search(r"知识库|站内资料", text):
         return "knowledge_qa", "KNOWLEDGE_UNAVAILABLE", "当前知识库检索服务尚未接入，暂时无法引用站内资料。", None
     if message.attachment:
         source = source_row(conn, session_id, message.attachment, allow_library)
@@ -157,6 +161,15 @@ def messages(session_id: str, actor: Actor = Depends(current_user)):
                       CASE WHEN chat_input.id IS NOT NULL THEN r.status END AS chat_status,
                       CASE WHEN chat_input.id IS NOT NULL THEN r.generation END AS chat_generation,
                       json_extract(chat_input.input_ref,'$.version') AS chat_attachment_version,
+                      CASE WHEN chat_input.id IS NOT NULL AND m.role='user'
+                        THEN (SELECT MAX(e.id) FROM events e WHERE e.run_id=r.id) END AS chat_event_id,
+                      CASE WHEN m.role='user' AND r.status='needs_input'
+                        AND m.rowid=(SELECT MAX(recent.rowid) FROM messages recent
+                                     WHERE recent.session_id=m.session_id AND recent.role='user')
+                        AND NOT EXISTS (SELECT 1 FROM commands WHERE scope='chat_decision:' || r.id AND key='decision')
+                      THEN (SELECT json_extract(e.payload,'$.action') FROM events e WHERE e.run_id=r.id
+                            AND json_extract(e.payload,'$.action') IS NOT NULL ORDER BY e.id DESC LIMIT 1)
+                      END AS chat_action,
                       j.jd_requested, j.jd_action, j.effective_mode AS rewrite_mode
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
@@ -169,7 +182,7 @@ def messages(session_id: str, actor: Actor = Depends(current_user)):
                  WHERE origin.id=source.session_id AND destination.id=m.session_id
                )
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
-        return [{**dict(row), "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
+        return [{**dict(row), "chat_action": json.loads(row["chat_action"]) if row["chat_action"] else None, "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
                  "review_findings": json.loads(row["review_findings"] or "[]"),
                  "metric_hints": json.loads(row["metric_hints"] or "[]"),
                  "paragraph_evidence": json.loads(row["paragraph_evidence"] or "[]")} for row in rows]
@@ -180,6 +193,8 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
     if stream:
         from chat_runtime import accept
         return accept(session_id, body, idempotency_key, actor)
+    if body.tag_id is not None or body.conditions is not None:
+        raise HTTPException(422, "WORKSPACE_ENTRY_REQUIRES_STREAM")
     from app import db, replay
     text = body.text.strip()
     if not text:

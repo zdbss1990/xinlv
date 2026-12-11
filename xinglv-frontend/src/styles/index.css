@@ -757,3 +757,20 @@
   padding-top: 8px;
   border-top: 1px solid var(--color-line);
 }
+
+.workspace-action-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 auto 8px;
+  width: calc(100% - 40px);
+  max-width: 900px;
+  padding: 12px 15px;
+  background: #f1f6ff;
+  border: 1px solid #d6e4fb;
+  border-radius: 10px;
+}
+.workspace-action-panel p { margin-top: 3px; color: var(--color-muted); }
+.workspace-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }

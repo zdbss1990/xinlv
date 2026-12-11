@@ -41,7 +41,7 @@ try {
   app.on('request',request => {
     if (request.method() !== 'POST') return
     if (request.url().endsWith('/runs')) posted.push(request.postDataJSON())
-    if (request.url().endsWith('/messages')) questions.push(request.postDataJSON())
+    if (new URL(request.url()).pathname.endsWith('/messages')) questions.push(request.postDataJSON())
   })
   await app.locator('input[accept=".pdf,.docx,.txt,.md"]').setInputFiles({name:'rewrite.pdf',buffer,mimeType:'application/pdf'})
   const attachment = app.getByRole('button',{name:'rewrite.pdf',exact:true})
@@ -131,6 +131,6 @@ try {
   assert.equal(await textarea.inputValue(),'保留这条手写消息')
   await chat.getByRole('button',{name:'发送',exact:true}).click()
   await app.getByText('普通问答测试回复。',{exact:true}).waitFor()
-  assert.deepEqual(questions.at(-1),{text:'保留这条手写消息'})
+  assert.deepEqual(questions.at(-1),{text:'保留这条手写消息',tag_id:'free_chat',conditions:{}})
   console.log('PASS: stale data, empty state, PDF fit, narrow drawer, compare/apply, next version, upload replacement and request payload')
 } finally { await browser.close() }
