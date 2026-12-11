@@ -81,7 +81,7 @@ with sync_playwright() as playwright:
                     expect(page.get_by_role("combobox", name="技能")).to_have_count(1)
                     composer.get_by_text("自由对话", exact=True).click()
                     page.get_by_text("核对通勤", exact=True).click()
-                    editor.fill("我今天吃啥了？")
+                    editor.fill("你多大了？")
                     send.click()
                     panel = page.get_by_role("region", name="待确认操作")
                     expect(panel.get_by_text("切换到自由对话？")).to_be_visible()

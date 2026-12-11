@@ -22,6 +22,12 @@ class Conditions(BaseModel):
     salary_min_k: float | None = Field(default=None, ge=0, le=999)
     commute_max_minutes: int | None = Field(default=None, ge=0, le=300, strict=True)
 
+# Match a whole standalone question so quoted interview prompts remain in their business mode.
+OFF_TOPIC_QUESTION = re.compile(
+    r"(?:我?(?:今天|中午|晚上)?吃(?:啥|什么)(?:了|好)?|"
+    r"(?:请问[，, ]*)?你(?:(?:今年|现在)[ ]*)?(?:多大(?:年纪)?(?:了)?|几岁(?:了)?|多少岁(?:了)?))[？?。！! ]*"
+)
+
 
 def entry_action(tag, text):
     if tag in (None, "free_chat"):
@@ -32,6 +38,6 @@ def entry_action(tag, text):
         return {"decision": "suggest_switch", "target_tag": "commute_check", "title": "切换到核对通勤？"}
     if resume and not commute and tag != "resume_optimize":
         return {"decision": "suggest_switch", "target_tag": "resume_optimize", "title": "切换到简历优化？"}
-    if re.fullmatch(r"(我)?(今天|中午|晚上)?吃(啥|什么)(了|好)?[？?。！!]*", text):
+    if OFF_TOPIC_QUESTION.fullmatch(text.strip()):
         return {"decision": "offer_free_chat", "target_tag": "free_chat", "title": "切换到自由对话？"}
     return None

@@ -88,6 +88,23 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertEqual(client.post(f"/api/chat/chat/runs/{off_topic}/decision", json={"action": "switch"}).status_code, 409)
             model.assert_not_called()
 
+    def test_workspace_age_question_offers_free_chat(self):
+        with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
+            for tag in ("commute_check", "resume_optimize", "job_search", "interview_prep"):
+                with self.subTest(tag=tag):
+                    run = self.submit(client, {"tag_id": tag, "text": "你多大了？"})
+                    action = self.state(run, "needs_input")["action"]
+                    self.assertEqual(action["decision"], "offer_free_chat")
+                    self.assertEqual(action["target_tag"], "free_chat")
+                    messages = client.get("/api/chat/chat/messages").json()
+                    self.assertEqual(next(m for m in messages if m["id"] == run)["chat_action"], action)
+            model.assert_not_called()
+
+    def test_interview_question_about_age_does_not_switch(self):
+        from workspace_routing import entry_action
+        self.assertIsNone(entry_action("interview_prep", "面试官问你多大了，该怎么回答？"))
+        self.assertIsNone(entry_action("free_chat", "你今年几岁？"))
+
     def test_stream_replay_and_database_reply(self):
         release = False
         calls = []

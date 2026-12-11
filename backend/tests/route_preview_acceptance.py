@@ -21,6 +21,7 @@ cases = [
     ("resume_optimize", "坐地铁到这家公司多久？", "suggest_switch", "commute_check"),
     ("commute_check", "去这个岗位坐地铁多久？", "continue", None),
     ("commute_check", "我今天吃啥了？", "offer_free_chat", "free_chat"),
+    ("resume_optimize", "你多大了？", "offer_free_chat", "free_chat"),
     ("commute_check", "帮我看看", "clarify", None),
     ("free_chat", "从我家坐地铁去这家公司要多久？", "suggest_switch", "commute_check"),
     ("free_chat", "面试时怎么介绍我的项目？", "suggest_switch", "interview_prep"),
