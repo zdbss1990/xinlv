@@ -171,17 +171,24 @@
   .text-button:hover:enabled { @apply text-brand; }
   .composer-shell { @apply mx-auto w-full shrink-0 px-5 pb-4 pt-2; max-width: 940px; }
   .composer { @apply rounded-xl border border-line bg-white p-2; }
-  .composer-chips, .composer-tools, .attachment-list, .filters { @apply flex flex-wrap items-center gap-1.5; }
-  .composer textarea { @apply my-1 block w-full resize-none border-0 px-2 py-1; }
+  .composer-tools, .attachment-list, .filters { @apply flex flex-wrap items-center gap-1.5; }
+  .composer textarea.composer-message-input {
+    @apply my-2 block w-full resize-none rounded-lg border border-line px-3 py-2;
+    min-height: 94px;
+    max-height: 224px;
+    field-sizing: content;
+    line-height: 22px;
+  }
+  .composer textarea.composer-message-input:focus-visible {
+    outline: 1px solid var(--color-brand);
+    outline-offset: 0;
+  }
   .composer-tools { @apply gap-2; }
   .composer-spacer { flex: 1; }
   .skill-control { @apply inline-flex items-center gap-0.5 rounded-md border border-line px-1.5; }
   .skill-control select { @apply border-0 bg-transparent py-0; min-height: 27px; }
   .chip { @apply inline-flex items-center overflow-hidden rounded-md bg-selected text-brand; font-size: 12px; }
   .chip > * { @apply px-2 py-1; }
-  .composer-chips { min-width: 0; overflow: visible; align-items: center; }
-  .composer-chips .chip { max-width: min(280px, 65vw); min-width: 0; }
-  .composer-chips .chip > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .composer-reference-strip { min-width: 0; flex-wrap: wrap; overflow: visible; align-items: center; row-gap: 6px; }
   .composer-reference-strip .ant-tag { display: inline-flex; align-items: center; max-width: min(100%, 280px); min-width: 0; margin-inline-end: 0; }
   .composer-reference-strip .composer-tag-label { display: inline-block; max-width: 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
@@ -273,11 +280,6 @@
   .button-danger:hover:enabled { background: #912018; }
 }
 
-.slot-token { min-height: 28px; background: #e8efff; color: #23395f; }
-.slot-token.slot-empty { background: #f5f7fb; border: 1px solid #d6e0ef; }
-.slot-token:focus-within { outline: 1px solid #7295ff; background: #edf3ff; }
-.slot-token input:not([type=file]) { border: 0; background: transparent; padding: 0 2px; min-height: 24px; color: inherit; outline: 0; }
-.slot-token span { padding-inline: 5px; }
 .skill-control .ant-select { min-width: 98px; height: 29px; }
 .skill-control .ant-select-selector { border: 0 !important; box-shadow: none !important; }
 .resume-card-list { display: grid; align-content: start; gap: 12px; }
@@ -645,10 +647,6 @@
   .resume-composer-actions { flex-wrap: nowrap; }
   .resume-composer-actions .ant-btn { flex-shrink: 0; white-space: nowrap; }
   .resume-composer-actions .skill-control { white-space: nowrap; flex-shrink: 0; }
-  .composer-conditions { flex-wrap: nowrap; }
-  .composer-conditions-toggle.ant-btn { display: none; }
-  .composer-conditions .slot-token { background: transparent; }
-  .composer-conditions .slot-token > .ant-btn { padding: 0 7px; }
   .resume-toolbar-files .resume-file-card { height: 38px; }
   .resume-toolbar-files .resume-file-name { flex: 1; min-width: 0; }
   .resume-toolbar-files .resume-file-name > span,
@@ -659,9 +657,6 @@
 
 @container (max-width: 560px) {
   .resume-composer-actions { flex-wrap: wrap; }
-  .composer-conditions-toggle.ant-btn { display: inline-flex; }
-  .composer-conditions { display: none; }
-  .composer-conditions.conditions-expanded { display: flex; flex: 1 0 100%; flex-wrap: wrap; }
 }
 
 @layer components {
@@ -728,4 +723,37 @@
     opacity: 1;
     pointer-events: auto;
   }
+}
+
+.composer-filter-summary {
+  margin: 7px 2px 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.composer-filter-count {
+  min-width: 19px;
+  padding-inline: 3px;
+  border-radius: 10px;
+  background: #edf3ff;
+  color: var(--color-brand);
+  font-size: 11px;
+}
+.composer-filter-panel {
+  display: grid;
+  gap: 12px;
+  width: min(320px, calc(100vw - 48px));
+}
+.composer-filter-field {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.composer-filter-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
 }

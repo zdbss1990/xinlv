@@ -1,9 +1,9 @@
 import { apiFetch } from '../../lib/api'
-import { Button as AntButton, Dropdown, Input, Tag } from 'antd'
+import { Button as AntButton, Dropdown, Input, Popover, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
-import { ChevronDown, CirclePause, FileText, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
+import { ChevronDown, CirclePause, FileText, Play, Send, SlidersHorizontal, Square, UserRound, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
@@ -580,7 +580,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
   const [showSlots, setShowSlots] = useState(false)
-  const [activeSlot, setActiveSlot] = useState<keyof Slots>()
+  const [slotDraft, setSlotDraft] = useState(slots)
   const messageInput = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (!instruction) return
@@ -590,19 +590,24 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   }, [instruction, consumeInstruction])
   const composing = useRef(false)
   const supportsSlots = skill === '岗位筛选' || skill === '核对通勤'
-  const toggleSlots = () => {
-    setShowSlots(!showSlots)
-    setActiveSlot(undefined)
+  const visibleFields = slotFields.filter(field => skill === '岗位筛选' || field.key !== 'salary')
+  const summarize = (key: keyof Slots) => key === 'city' ? slots.city.trim()
+    : key === 'salary' ? `月薪 ≥ ${slots.salary}K` : `通勤 ≤ ${slots.commute} 分钟`
+  const summary = supportsSlots ? visibleFields.filter(({ key }) => slots[key].trim()).map(({ key }) => summarize(key)) : []
+  const invalidField = visibleFields.find(field => 'max' in field && slotDraft[field.key] !== '' &&
+    (!/^\d+(\.\d+)?$/.test(slotDraft[field.key]) || Number(slotDraft[field.key]) > field.max))
+  const toggleSlots = (open: boolean) => {
+    if (open) setSlotDraft(slots)
+    setShowSlots(open)
+  }
+  const applySlots = () => {
+    if (invalidField) return
+    setSlots({ ...slotDraft, city: slotDraft.city.trim() })
+    setShowSlots(false)
   }
   const canSend = hasRewriteInstruction(draft, shortcutIds ?? [])
   const submit = async () => {
     if (sending || run || attachmentBusy || !canSend) return
-    if (!shortcutIds && supportsSlots && slotFields.some(field => 'max' in field && slots[field.key] &&
-      (Number(slots[field.key]) < 0 || Number(slots[field.key]) > field.max))) {
-      setShowSlots(true)
-      setActiveSlot(slotFields.find(field => 'max' in field && Number(slots[field.key]) > field.max)?.key)
-      return
-    }
     setSending(true)
     setSendError('')
     try {
@@ -616,51 +621,46 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
       {sendError && <p role="alert">{sendError}</p>}
       {sending && <p role="status">正在等待回复…</p>}
       {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
-        options={skills} onChange={value => setSkill(value as Skill)} /></div>, supportsSlots && <>
-        <AntButton className="composer-conditions-toggle" disabled={Boolean(run)} aria-expanded={showSlots} onClick={toggleSlots}>
-          {showSlots ? '收起条件' : '筛选条件'}
-        </AntButton>
-        <div className={`composer-chips composer-conditions ${showSlots ? 'conditions-expanded' : ''}`}>
-        {slotFields.map(field => {
-          const value = slots[field.key]
-          const label = field.key === 'city' ? value : field.key === 'salary' ? `月薪 ≥ ${value}K` : `通勤 ≤ ${value} 分钟`
-          return <span className={`chip slot-token ${value ? '' : 'slot-empty'}`} key={field.key}>
-            {activeSlot === field.key && !run ? <>
-              {field.key !== 'city' && <span>{field.key === 'salary' ? '月薪 ≥' : '通勤 ≤'}</span>}
-              <input autoFocus aria-label={field.label} placeholder={field.placeholder} value={value}
-                style={{ width: `${Math.max(3, value.length + 1)}em` }}
-                inputMode={field.key === 'city' ? 'text' : 'decimal'}
-                onChange={event => {
-                  const next = event.target.value
-                  if (!('max' in field) || (/^\d*(\.\d*)?$/.test(next) && next !== '.' && Number(next) <= field.max)) {
-                    setSlots({ ...slots, [field.key]: next })
-                  }
-                }}
-                onBlur={() => setActiveSlot(undefined)}
-                onKeyDown={event => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
-                  if (event.key === 'Enter' || event.key === 'Escape') {
-                    event.preventDefault()
-                    messageInput.current?.focus()
-                  }
-                }} />
-              {'unit' in field && <span>{field.unit}</span>}
-            </> : <AntButton disabled={Boolean(run)} onClick={() => setActiveSlot(field.key)}>
-              {value.trim() ? label : field.label}
-            </AntButton>}
-            {value && activeSlot !== field.key && !run && <button className="chip-remove" type="button" aria-label={`移除${field.label}`}
-              onClick={() => setSlots({ ...slots, [field.key]: '' })}><X size={12} /></button>}
-          </span>
-        })}
-        </div>
-      </>, <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
+        options={skills} onChange={value => { setShowSlots(false); setSkill(value as Skill) }} /></div>, supportsSlots &&
+        <Popover open={showSlots} onOpenChange={open => toggleSlots(open && !run)}
+          trigger="click" placement="rightTop" content={
+            <div className="composer-filter-panel" role="group" aria-label="编辑筛选条件" onKeyDown={event => {
+              if (event.key === 'Escape') setShowSlots(false)
+              if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) event.preventDefault()
+            }}>
+              {visibleFields.map(field => <label className="composer-filter-field" key={field.key}>
+                <span>{field.label}</span>
+                <Input value={slotDraft[field.key]} placeholder={field.placeholder} aria-label={field.label}
+                  inputMode={field.key === 'city' ? 'text' : 'decimal'} allowClear
+                  addonAfter={'unit' in field ? field.unit : undefined}
+                  status={invalidField?.key === field.key ? 'error' : undefined}
+                  onChange={event => setSlotDraft({ ...slotDraft, [field.key]: event.target.value })} />
+              </label>)}
+              {invalidField && 'max' in invalidField && <p role="alert">请输入 0 到 {invalidField.max} 之间的{invalidField.label}。</p>}
+              <div className="composer-filter-actions">
+                <AntButton onClick={() => setSlotDraft(current => {
+                  const cleared = { ...current }
+                  for (const field of visibleFields) cleared[field.key] = ''
+                  return cleared
+                })}>重置</AntButton>
+                <AntButton type="primary" disabled={Boolean(invalidField || run)} onClick={applySlots}>应用</AntButton>
+              </div>
+            </div>
+          }>
+          <AntButton disabled={Boolean(run)} aria-expanded={showSlots}>
+            筛选条件{summary.length > 0 && <span className="composer-filter-count">{summary.length}</span>}
+            <ChevronDown size={13} aria-hidden="true" />
+          </AntButton>
+        </Popover>, <>
+      {summary.length > 0 && <p className="composer-filter-summary" aria-label="已选条件">{summary.join(' · ')}</p>}
+      <textarea className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={3} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault()
             submit()
           }
-        }} />, <>
+        }} /></>, <>
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
           <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
         </Dropdown>
