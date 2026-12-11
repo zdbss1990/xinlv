@@ -1,3 +1,4 @@
+from access import Actor, current_user, owns_session, require_active, session_actor
 import asyncio
 import json
 import logging
@@ -7,7 +8,7 @@ import uuid
 from difflib import SequenceMatcher
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Header, HTTPException
+from fastapi import Depends, APIRouter, BackgroundTasks, Header, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -179,7 +180,7 @@ def bound(conn, row):
 
 def fail(conn, row, reason, message):
     checkpoint(conn, row, "failed", "failed", reason)
-    conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)",
+    conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)",
                  (uuid.uuid4().hex, row["session_id"], row["id"], "assistant", message))
 
 
@@ -972,7 +973,7 @@ def execute(run):
         audit(conn, row, "validate_candidate", "verified" if state == "pending" else state, time.monotonic(),
               decision=reason, checks=[finding["code"] for finding in findings])
         message_id = uuid.uuid4().hex
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (message_id, row["session_id"], run, "assistant", result.text))
+        conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)", (message_id, row["session_id"], run, "assistant", result.text))
         conn.execute("INSERT INTO rewrite_suggestions VALUES(?,?,?,?,?,NULL)",
                      (run, message_id, original, result.text, state))
         audit(conn, row, "publish_suggestion", "succeeded", time.monotonic(), suggestion_id=run)
@@ -984,9 +985,10 @@ def execute(run):
 
 
 @router.get("/{session}/sources/{source}")
-def document(session: str, source: str):
+def document(session: str, source: str, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        owns_session(conn, actor, session)
         _, linked, sections, blocks = load_document(conn, session, source)
         original_sections = group_blocks(blocks)
         indexed = {(s["id"], tuple(s["anchors"])): s for s in original_sections}
@@ -1004,9 +1006,10 @@ def document(session: str, source: str):
 
 
 @router.get("/{session}/sources/{source}/pdf/{version}")
-def version_pdf(session: str, source: str, version: int):
+def version_pdf(session: str, source: str, version: int, actor: Actor = Depends(current_user)):
     from app import db, PDF_LOCK
     with db() as conn:
+        owns_session(conn, actor, session)
         _, linked, _, _ = load_document(conn, session, source)
         stored = conn.execute("SELECT sections FROM rewrite_versions WHERE source_id=? AND version=?",
                               (source, version)).fetchone()
@@ -1022,7 +1025,7 @@ def version_pdf(session: str, source: str, version: int):
 
 
 @router.post("/{session}/runs", status_code=202)
-def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, idempotency_key: uuid.UUID = Header()):
+def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
     shortcut_ids = list(dict.fromkeys(body.shortcut_ids))
     if any(item not in SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION] for item in shortcut_ids):
@@ -1041,6 +1044,8 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
     )
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_session(conn, actor, session)
         existing = replay(conn, scope, key, fingerprint)
         if existing:
             return existing
@@ -1069,7 +1074,7 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
                      (run, body.source_id, body.section_id, section["title"], body.version, digest(section["text"]),
                       text, jd, body.parent_suggestion, json.dumps(shortcut_ids), template, mode))
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run, session, run, "user", text))
+        conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)", (run, session, run, "user", text))
         result = checkpoint(conn, run_row(conn, run), "queued", "bind_section", "ACCEPTED")
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
     background.add_task(execute, run)
@@ -1077,19 +1082,21 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
 
 
 @router.get("/{session}/runs/{run}")
-def run_snapshot(session: str, run: str):
+def run_snapshot(session: str, run: str, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        owns_session(conn, actor, session)
         row = run_row(conn, run, session)
         return {key: row[key] for key in ("id", "status", "reason", "generation", "trace_id", "effective_mode", "jd_requested", "jd_action")}
 
 
 @router.get("/{session}/runs/{run}/diagnostics")
-def run_diagnostics(session: str, run: str):
+def run_diagnostics(session: str, run: str, actor: Actor = Depends(current_user)):
     from app import db
     from fastapi.responses import JSONResponse
 
     with db() as conn:
+        owns_session(conn, actor, session)
         row = run_row(conn, run, session)
         attempts = conn.execute(
             "SELECT input_ref FROM nodes WHERE run_id=? AND name='rewrite_diagnostic' ORDER BY id", (run,)
@@ -1101,9 +1108,9 @@ def run_diagnostics(session: str, run: str):
 
 
 @router.get("/{session}/runs/{run}/events")
-def run_events(session: str, run: str, last_event_id: int = Header(default=0)):
+def run_events(session: str, run: str, last_event_id: int = Header(default=0), actor: Actor = Depends(current_user)):
     from app import db
-    run_snapshot(session, run)
+    run_snapshot(session, run, actor)
 
     async def stream():
         cursor = last_event_id
@@ -1111,6 +1118,8 @@ def run_events(session: str, run: str, last_event_id: int = Header(default=0)):
         while True:
             with db() as conn:
                 conn.execute("BEGIN")
+                if not session_actor(conn, actor.token_digest):
+                    return
                 rows = conn.execute("SELECT id,payload FROM events WHERE run_id=? AND id>? ORDER BY id LIMIT 100",
                                     (run, cursor)).fetchall()
                 status = run_row(conn, run, session)["status"]
@@ -1129,11 +1138,13 @@ def run_events(session: str, run: str, last_event_id: int = Header(default=0)):
 
 
 @router.post("/{session}/runs/{run}/commands")
-def run_command(session: str, run: str, body: RunCommand, background: BackgroundTasks, idempotency_key: uuid.UUID = Header()):
+def run_command(session: str, run: str, body: RunCommand, background: BackgroundTasks, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
     scope, key, fingerprint = "rewrite.run:" + run, str(idempotency_key), digest(body.model_dump_json())
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_session(conn, actor, session)
         row = run_row(conn, run, session)
         existing = replay(conn, scope, key, fingerprint)
         if existing:
@@ -1172,9 +1183,10 @@ def run_command(session: str, run: str, body: RunCommand, background: Background
 
 
 @router.get("/{session}/suggestions/{run}")
-def suggestion(session: str, run: str):
+def suggestion(session: str, run: str, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        owns_session(conn, actor, session)
         row = run_row(conn, run, session)
         _, linked, _, _ = load_document(conn, session, row["source_id"])
         value = conn.execute("SELECT * FROM rewrite_suggestions WHERE id=?", (run,)).fetchone()
@@ -1188,11 +1200,13 @@ def suggestion(session: str, run: str):
 
 
 @router.post("/{session}/suggestions/{run}/commands")
-def suggestion_command(session: str, run: str, body: SuggestionCommand, idempotency_key: uuid.UUID = Header()):
+def suggestion_command(session: str, run: str, body: SuggestionCommand, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
     scope, key, fingerprint = "rewrite.suggestion:" + run, str(idempotency_key), digest(body.model_dump_json())
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_session(conn, actor, session)
         row = run_row(conn, run, session)
         name, linked, sections, _ = load_document(conn, session, row["source_id"])
         existing = replay(conn, scope, key, fingerprint)
@@ -1253,7 +1267,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
         if state in {"applied", "undone"}:
             resume = linked["resume_id"] if linked else str(uuid.uuid4())
             content = "\n\n".join((section_item["title"] + "\n" if section_item.get("has_heading") else "") + section_item["text"] for section_item in sections)
-            version = write_version(conn, resume, version, name, content, exists=bool(linked))
+            version = write_version(conn, resume, version, name, content, exists=bool(linked), owner_user_id=actor.id)
             if not linked:
                 conn.execute("INSERT INTO rewrite_documents VALUES(?,?)", (row["source_id"], resume))
             conn.execute("INSERT INTO rewrite_versions VALUES(?,?,?)", (row["source_id"], version, json.dumps(sections)))

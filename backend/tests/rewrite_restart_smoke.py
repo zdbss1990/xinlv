@@ -10,6 +10,8 @@ from pathlib import Path
 import httpx
 
 os.chdir(Path(__file__).resolve().parents[1])
+sys.path.insert(0, os.getcwd())
+from account_fixtures import authenticate
 
 url = "http://127.0.0.1:18119"
 def key():
@@ -37,6 +39,7 @@ def server(path):
 with tempfile.TemporaryDirectory() as tmp, httpx.Client(base_url=url, timeout=10) as client:
     path = Path(tmp) / "restart.sqlite"
     with server(path):
+        authenticate(client, str(path))
         source = client.post("/api/uploads?session_id=restart", headers=key(),
                              files={"file": ("resume.txt", b"React original")}).raise_for_status().json()["id"]
         for _ in range(50):

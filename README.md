@@ -215,3 +215,25 @@ npm run db:reset
 **重要：当前上传的 PDF 原件保存在 SQLite 的 `artifacts.original` 中。清理后应用里的简历和历史记录会消失，但备份数据库仍保留这些原件和数据。此命令不会把 PDF 自动导出为可直接重新上传的文件，也不会删除备份。** 如需恢复旧数据，应先停止服务，再将备份文件恢复为当前 `XINGLV_DB` 指向的数据库文件；不要把备份文件放入 Git。
 
 取消操作：在确认提示输入除 `RESET` 以外的任何内容即可。没有数据库时脚本会直接退出，不会创建或删除文件。
+
+## 个人账号与研发验收
+
+用户体系技术规格见 [账号需求与 API 设计](docs/Account-Requirements-and-API-Design.md)。
+从 `backend/.env.example` 配置 Supabase 项目 URL 与 publishable/anon key 后，开发工作台可使用邮箱密码注册、登录和找回。正式部署先配置自定义发信并验证送达。生产环境配置自己的 `XINGLV_PUBLIC_ORIGIN` 与 `XINGLV_ALLOWED_HOSTS`，使用 HTTPS，代理保留原始站点 Host，可信反向代理配置才可提供客户端 IP。
+
+Supabase 邮件模板需指向行履站内入口，示例：
+
+- 验证邮箱：`{{ .SiteURL }}/?auth=verify#token_hash={{ .TokenHash }}`
+- 找回密码：`{{ .SiteURL }}/?auth=reset#token_hash={{ .TokenHash }}`
+
+邮件链接消费和密码更改只在用户提交后执行。密码重置结果不确定时保留未决状态，须与身份服务核对后再解除；首次真实上线前演练该恢复路径。不要把身份服务管理密钥或邮件凭据写进仓库。
+
+`npm run dev` 启动后，从工作台顶栏进入「研发验收」，也可在本地开发地址加 `?acceptance`。面板自带临时测试库，未配置真实外部依赖的用例显示未验证。命令行复用同一目录：
+
+```powershell
+.\.venv\Scripts\python.exe backend/acceptance_catalog.py accounts
+.\.venv\Scripts\python.exe backend/acceptance_catalog.py OWN-PDF
+.\.venv\Scripts\python.exe backend/acceptance_catalog.py all
+```
+
+浏览器检查需安装 Playwright 和 Chromium，或指定 `CHROMIUM_PATH`，然后运行 `BROWSER-ACCOUNT`。真实模型验证仅手动运行 `LIVE-MODEL`，使用临时账号、合成简历与实际配置的模型。生产运行不要设置开发验收开关。

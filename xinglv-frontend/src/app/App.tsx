@@ -1,3 +1,4 @@
+import { apiFetch } from '../lib/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
@@ -30,10 +31,11 @@ const restoreResumes = (saved: Resume[]) => Array.isArray(saved) ? saved.filter(
     sample.title === resume.title && sample.body === resume.body),
 ) : []
 
-export function App() {
-  const [sessions, setSessions, storageError] = useLocalState('sessions', initialSessions, restoreSessions)
-  const [restoredSessions] = useState(sessions)
-  const [selected, setSelected] = useLocalState('active-session', initialSessions[0].id)
+export function App({ signOut }: { signOut: () => void }) {
+  const [freshSession] = useState(() => [{ ...initialSessions[0], id: crypto.randomUUID() }])
+  const [sessions, setSessions, storageError] = useLocalState('sessions', freshSession, restoreSessions)
+  const [restoredSessions] = useState(() => sessions.filter(item => item.id !== freshSession[0].id))
+  const [selected, setSelected] = useLocalState<string>('active-session', freshSession[0].id)
   const [applications, setApplications] = useLocalState<Application[]>('applications', [])
   const [profile, setProfile] = useState(defaultProfile)
   const [page, setPage] = useState<Page>('workspace')
@@ -45,7 +47,7 @@ export function App() {
   const [savedResumes, setSavedResumes] = useState<Resume[]>([])
   useEffect(() => {
     const abort = new AbortController()
-    void fetch('/api/resumes', { signal: abort.signal }).then(response => {
+    void apiFetch('/api/resumes', { signal: abort.signal }).then(response => {
       if (!response.ok) throw new Error('无法加载正式简历库')
       return response.json() as Promise<Resume[]>
     }).then(setSavedResumes).catch(error => {
@@ -55,7 +57,7 @@ export function App() {
   }, [])
   const resumeLibrary = [...savedResumes, ...resumes.filter(item => !savedResumes.some(saved => saved.id === item.id))]
   const persistResume = async (resume: Resume) => {
-    const response = await fetch(`/api/resumes/${encodeURIComponent(resume.id)}`, {
+    const response = await apiFetch(`/api/resumes/${encodeURIComponent(resume.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
       body: JSON.stringify({ title: resume.title, body: resume.body, version: resume.version ?? 0 }),
@@ -67,7 +69,7 @@ export function App() {
   }
   const removeResume = async (resume: Resume) => {
     if (resume.version) {
-      const response = await fetch(`/api/resumes/${encodeURIComponent(resume.id)}?version=${resume.version}`, { method: 'DELETE' })
+      const response = await apiFetch(`/api/resumes/${encodeURIComponent(resume.id)}?version=${resume.version}`, { method: 'DELETE' })
       if (!response.ok) throw new Error((await response.json()).detail)
       setSavedResumes(current => current.filter(item => item.id !== resume.id))
     }
@@ -89,6 +91,23 @@ export function App() {
   const [skill, setSkill] = useState<Skill>('自由对话')
   const [slots, setSlots] = useState(defaultSlots)
   const session = sessions.find(item => item.id === selected) ?? sessions[0]
+  const [initialSessionError, setInitialSessionError] = useState('')
+  const [initialSessionRetry, setInitialSessionRetry] = useState(0)
+  const bootstrapping = session.id === freshSession[0].id
+  useEffect(() => {
+    if (!bootstrapping) return
+    const abort = new AbortController()
+    setInitialSessionError('')
+    void apiFetch('/api/sessions', {method: 'POST', signal: abort.signal,
+      headers: {'Idempotency-Key': freshSession[0].id}}).then(async response => {
+      if (!response.ok) throw new Error('无法加载新对话。')
+      const {session_id: id} = await response.json() as {session_id: string}
+      if (abort.signal.aborted) return
+      setSessions(current => current.map(item => item.id === freshSession[0].id ? { ...item, id } : item))
+      setSelected(current => current === freshSession[0].id ? id : current)
+    }).catch(error => { if (!abort.signal.aborted) setInitialSessionError(String(error)) })
+    return () => abort.abort()
+  }, [bootstrapping, freshSession, initialSessionRetry, setSelected, setSessions])
   const [resumeInstruction, setResumeInstruction] = useState<{ text: string }>()
   const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
   const [resumeReference, selectResumeReference] = useState<ResumeReference>()
@@ -108,12 +127,13 @@ export function App() {
     for (const cached of restoredSessions) {
       const id = encodeURIComponent(cached.id)
       void Promise.all([
-        fetch(`/api/chat/${id}/messages`, { signal: abort.signal }),
-        fetch(`/api/sessions/${id}/uploads`, { signal: abort.signal }),
+        apiFetch(`/api/chat/${id}/messages`, { signal: abort.signal }),
+        apiFetch(`/api/sessions/${id}/uploads`, { signal: abort.signal }),
       ]).then(async ([history, attachments]) => {
-        if (!history.ok || !attachments.ok) throw new Error('无法同步会话记录')
-        const messages = await history.json() as Message[]
-        const uploads: unknown[] = await attachments.json()
+        const missing = history.status === 404 && attachments.status === 404
+        if (!missing && (!history.ok || !attachments.ok)) throw new Error('无法同步会话记录')
+        const messages = missing ? [] : await history.json() as Message[]
+        const uploads: unknown[] = missing ? [] : await attachments.json()
         if (!Array.isArray(messages) || !Array.isArray(uploads) || abort.signal.aborted) return
         if (!messages.length && !uploads.length) sessionStorage.removeItem(`preview:${cached.id}`)
         setSessions(current => {
@@ -122,15 +142,15 @@ export function App() {
             if (messages.length || uploads.length) return [{ ...item, messages }]
             return []
           })
-          return remains.length ? remains : initialSessions
+          return remains.length ? remains : freshSession
         })
       }).catch(error => { if (!abort.signal.aborted) setChatError(String(error)) })
     }
     return () => abort.abort()
-  }, [restoredSessions, setSessions])
+  }, [freshSession, restoredSessions, setSessions])
 
   const refreshMessages = useCallback(async () => {
-    const response = await fetch(`/api/chat/${encodeURIComponent(session.id)}/messages`)
+    const response = await apiFetch(`/api/chat/${encodeURIComponent(session.id)}/messages`)
     if (!response.ok) throw new Error('无法读取会话记录')
     const messages = await response.json() as Message[]
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
@@ -181,7 +201,7 @@ export function App() {
   }, [liveRewrites, session.id, refreshMessages])
 
   const refreshAfterSuggestion = async () => {
-    await Promise.all([refreshMessages(), fetch('/api/resumes').then(async response => {
+    await Promise.all([refreshMessages(), apiFetch('/api/resumes').then(async response => {
       if (!response.ok) throw new Error('无法刷新正式简历库')
       setSavedResumes(await response.json() as Resume[])
     })])
@@ -296,10 +316,15 @@ export function App() {
     selectResumeReference(resumeReference?.id === item.id ? undefined : resumeReference)
     void refreshAfterSuggestion().catch(cause => setImportError(String(cause)))
   }
-  const newSession = () => {
-    const id = crypto.randomUUID()
-    setSessions(current => [{ id, title: '新对话', messages: [] }, ...current])
-    selectSession(id)
+  const newSession = async () => {
+    setChatError('')
+    try {
+      const response = await apiFetch('/api/sessions', {method: 'POST', headers: {'Idempotency-Key': crypto.randomUUID()}})
+      if (!response.ok) throw new Error('无法新建对话，请重试。')
+      const {session_id: id} = await response.json() as {session_id: string}
+      setSessions(current => [{ id, title: '新对话', messages: [] }, ...current])
+      selectSession(id)
+    } catch (error) { setChatError(String(error)) }
   }
   const send = async (text: string, files: string[]) => {
     if (sending) throw new Error('上一轮正在提交')
@@ -328,14 +353,14 @@ export function App() {
       if (pendingChat.current?.fingerprint !== fingerprint) {
         pendingChat.current = { fingerprint, key: crypto.randomUUID() }
       }
-      const response = await fetch(url + "?stream=true", {
+      const response = await apiFetch(url + "?stream=true", {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': pendingChat.current.key },
         body: payload,
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.detail)
-      const history = await fetch(url)
+      const history = await apiFetch(url)
       if (!history.ok) throw new Error('消息已提交，会话读取失败')
       const messages: Message[] = await history.json()
       setSessions(current => current.map(item => item.id === session.id ? {
@@ -374,6 +399,8 @@ export function App() {
     <main className="workspace flex min-h-0 min-w-0 flex-col">
       <header className="topbar flex items-center justify-end gap-3">
         <Button tone="quiet" aria-expanded={drawer === 'resume'} onClick={() => toggle('resume')}><FileText size={17} />我的简历</Button>
+        {import.meta.env.DEV && <a className="qa-link" href="?acceptance">研发验收</a>}
+        <Button tone="quiet" onClick={signOut}>退出登录</Button>
         <span className="top-separator" aria-hidden="true" />
         <Button tone="quiet" aria-expanded={drawer === 'queue'} onClick={() => toggle('queue')}><ClipboardList size={17} />待投清单<span className="count">{queued}</span></Button>
       </header>
@@ -385,7 +412,10 @@ export function App() {
       {importError && <p className="storage-alert" role="alert">{importError} <Button tone="quiet" onClick={() => setImportError('')}>关闭</Button></p>}
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
-        {page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
+        {page === 'workspace' && bootstrapping ? <div className="storage-alert" role="status">
+          {initialSessionError || '正在准备对话…'}
+          {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
+        </div> : page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
           <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import app
-from fastapi.testclient import TestClient
+from account_fixtures import TestClient
 from rewrite import Candidate
 
 

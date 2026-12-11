@@ -317,11 +317,14 @@ def load_document(conn, session, source):
         raise HTTPException(404, "SOURCE_UNAVAILABLE")
     blocks = json.loads(row["blocks"] or "[]")
     linked = conn.execute("""
-      SELECT d.resume_id, r.active_version, r.deleted, v.sections
+      SELECT d.resume_id, r.active_version, r.deleted, v.sections, r.owner_user_id
       FROM rewrite_documents d JOIN resume_library r ON r.id=d.resume_id
       LEFT JOIN rewrite_versions v ON v.source_id=d.source_id AND v.version=r.active_version
       WHERE d.source_id=?
     """, (source,)).fetchone()
+    if linked and not conn.execute("SELECT 1 FROM sessions WHERE id=? AND owner_user_id IS ?",
+                                   (session, linked["owner_user_id"])).fetchone():
+        raise HTTPException(404, "SOURCE_UNAVAILABLE")
     if linked and linked["deleted"]:
         raise HTTPException(410, "RESUME_DELETED")
     if linked and linked["sections"] is None:

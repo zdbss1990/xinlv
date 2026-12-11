@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api'
 import { useEffect, useState } from 'react'
 import { Button, Modal } from '../../components/ui'
 
@@ -20,7 +21,7 @@ export function ModelDialog({ profile, close, save }: {
 
   useEffect(() => {
     const abort = new AbortController()
-    void fetch('/api/models/status', { signal: abort.signal }).then(async response => {
+    void apiFetch('/api/models/status', { signal: abort.signal }).then(async response => {
       if (!response.ok) throw new Error('无法读取服务端模型状态')
       const value = await response.json() as ModelStatus
       if (abort.signal.aborted) return
@@ -36,7 +37,7 @@ export function ModelDialog({ profile, close, save }: {
     else setTesting(true)
     setFeedback(tools ? '正在验证 Function Calling…' : '正在向 DeepSeek 发起真实连接测试…')
     try {
-      const response = await fetch(tools ? '/api/models/test-tools' : '/api/models/test', { method: 'POST' })
+      const response = await apiFetch(tools ? '/api/models/test-tools' : '/api/models/test', { method: 'POST' })
       const result = await response.json() as TestResult
       if (result.success) {
         setStatus(current => current ? { ...current, connected: true } : current)

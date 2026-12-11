@@ -1,8 +1,9 @@
+from access import Actor, current_user, require_active
 import re
 import time
 import uuid
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import Depends, APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/resumes")
@@ -15,19 +16,19 @@ class SaveResume(BaseModel):
 
 
 @router.get("")
-def list_resumes():
+def list_resumes(actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
         rows = conn.execute("""
           SELECT r.id,v.title,v.body,v.version FROM resume_library r
           JOIN resume_versions v ON v.resume_id=r.id AND v.version=r.active_version
-          WHERE r.deleted=0 ORDER BY v.created DESC
-        """)
+          WHERE r.deleted=0 AND r.owner_user_id=? ORDER BY v.created DESC
+        """, (actor.id,))
         return [dict(row) for row in rows]
 
 
 @router.put("/{resume_id}")
-def save_resume(resume_id: str, body: SaveResume, idempotency_key: uuid.UUID = Header()):
+def save_resume(resume_id: str, body: SaveResume, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
     import hashlib
     import json
@@ -35,28 +36,31 @@ def save_resume(resume_id: str, body: SaveResume, idempotency_key: uuid.UUID = H
     title, content = body.title.strip(), body.body.strip()
     if not title or not content:
         raise HTTPException(422, "请填写简历名称和正文")
-    scope = "resume.save:" + resume_id
+    scope = "resume.save:" + actor.id + ":" + resume_id
     fingerprint = hashlib.sha256(body.model_dump_json().encode()).hexdigest()
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        row = conn.execute("SELECT * FROM resume_library WHERE id=?", (resume_id,)).fetchone()
+        if row and row["owner_user_id"] != actor.id:
+            raise HTTPException(404, "RESOURCE_UNAVAILABLE")
         existing = replay(conn, scope, str(idempotency_key), fingerprint)
         if existing is not None:
             return existing
-        row = conn.execute("SELECT * FROM resume_library WHERE id=?", (resume_id,)).fetchone()
         if row and row["deleted"]:
             raise HTTPException(410, "该简历已删除")
         if (row["active_version"] if row else 0) != body.version:
             raise HTTPException(409, "简历版本已变化，请重新打开后保存")
-        version = write_version(conn, resume_id, body.version, title, content, exists=row is not None)
+        version = write_version(conn, resume_id, body.version, title, content, exists=row is not None, owner_user_id=actor.id)
         result = {"id": resume_id, "title": title, "body": content, "version": version}
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, str(idempotency_key), fingerprint, json.dumps(result)))
         return result
 
 
-def write_version(conn, resume_id, base_version, title, content, *, exists):
+def write_version(conn, resume_id, base_version, title, content, *, exists, owner_user_id):
     version = base_version + 1
     if not exists:
-        conn.execute("INSERT INTO resume_library(id,active_version) VALUES(?,?)", (resume_id, version))
+        conn.execute("INSERT INTO resume_library(id,active_version,owner_user_id) VALUES(?,?,?)", (resume_id, version, owner_user_id))
     conn.execute("INSERT INTO resume_versions VALUES(?,?,?,?,?)", (resume_id, version, title, content, time.time()))
     conn.execute("DELETE FROM resume_search WHERE resume_id=?", (resume_id,))
     ordinal = 0
@@ -84,8 +88,12 @@ def mark_resume_deleted(conn, resume_id, version):
 
 
 @router.delete("/{resume_id}")
-def delete_resume(resume_id: str, version: int):
+def delete_resume(resume_id: str, version: int, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        if not conn.execute("SELECT 1 FROM resume_library WHERE id=? AND owner_user_id=?", (resume_id, actor.id)).fetchone():
+            raise HTTPException(404, "RESOURCE_UNAVAILABLE")
         mark_resume_deleted(conn, resume_id, version)
     return {"deleted": True}

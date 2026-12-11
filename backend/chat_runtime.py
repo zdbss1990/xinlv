@@ -7,12 +7,15 @@ import uuid
 from hashlib import sha256
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import Depends, APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from chat import Turn, model_messages, respond
 from model_gateway import ModelGatewayError, stream_chat_completion
+from profiles import conversation_reply, interview_context
+
+from access import Actor, current_user, owns_session, record_user_message, require_active, session_actor
 
 router = APIRouter(prefix="/api/chat")
 LOG = logging.getLogger("uvicorn.error")
@@ -50,20 +53,21 @@ def transition(conn, row, status, reason, **fields):
 
 
 def finish(conn, row, status, reason, reply, **fields):
-    conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)",
+    conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)",
                  (uuid.uuid4().hex, row["session_id"], row["id"], "assistant", reply))
     return transition(conn, row, status, reason, **fields)
 
 
 def source_row(conn, session, attachment):
-    return conn.execute("""SELECT r.status,r.removed,r.name,a.blocks,d.resume_id,l.active_version,l.deleted
+    return conn.execute("""SELECT r.status,r.removed,r.name,r.generation,a.blocks,d.resume_id,l.active_version,l.deleted
            FROM artifacts a JOIN runs r ON r.id=a.run_id
            LEFT JOIN rewrite_documents d ON d.source_id=a.run_id
            LEFT JOIN resume_library l ON l.id=d.resume_id
-           WHERE r.session_id=? AND r.id=?""", (session, attachment)).fetchone()
+           WHERE r.session_id=? AND r.id=? AND (d.resume_id IS NULL OR
+           l.owner_user_id=(SELECT owner_user_id FROM sessions WHERE id=r.session_id))""", (session, attachment)).fetchone()
 
 
-def accept(session, request, key):
+def accept(session, request, key, actor):
     from app import db, replay
     text = request.text.strip()
     if not text:
@@ -72,6 +76,7 @@ def accept(session, request, key):
     fingerprint = sha256(request.model_dump_json().encode()).hexdigest()
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        owns_session(conn, actor, session, create=True)
         existing = replay(conn, scope, str(key), fingerprint)
         if existing:
             return existing
@@ -94,16 +99,25 @@ def accept(session, request, key):
                    WHERE m.session_id=? AND r.name='general_qa' AND r.status='succeeded'
                    ORDER BY m.rowid DESC LIMIT 20""", (session,)).fetchall())]
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
-        conn.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)", (session, time.time()))
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, route, "queued", 1, "MESSAGE_ACCEPTED"))
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run, session, run, "user", text))
+        record_user_message(conn, actor, run, session, run, text, profile_sequence=True)
+        preference_reply = conversation_reply(conn, actor, run, text)
+        if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
+            context = interview_context(conn, actor.id, text, refs["attachment"],
+                                        source["generation"] if source else None, refs["version"])
+            if context:
+                refs.pop("history", None)
+                refs["task_context"] = context
+                conn.execute("UPDATE runs SET name='interview_plan' WHERE id=?", (run,))
         conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,1,'chat_input',?,'bound',0,'MESSAGE_ACCEPTED')",
                      (run, json.dumps(refs)))
         if source and not source["removed"]:
             conn.execute("INSERT INTO message_files(message_id,source_id,filename) VALUES(?,?,?)",
                          (run, request.attachment, source["name"]))
         row = get_run(conn, run)
-        if reason == "ATTACHMENT_NOT_READY":
+        if preference_reply:
+            result = finish(conn, row, "succeeded", "PROFILE_UPDATED", preference_reply)
+        elif reason == "ATTACHMENT_NOT_READY":
             result = transition(conn, row, "waiting_input", reason)
         elif reason is None or (version and reason in {"ANCHOR_UNAVAILABLE", "TEXT_UNAVAILABLE"}):
             result = transition(conn, row, "queued", "MESSAGE_ACCEPTED")
@@ -150,12 +164,17 @@ def evidence_for(conn, source, refs):
 def build_input(conn, row):
     refs = json.loads(row["input_ref"])
     text = conn.execute("SELECT body FROM messages WHERE id=?", (row["id"],)).fetchone()[0]
+    context = refs.get("task_context")
+    if context:
+        text += "\n本次面试计划参数：" + json.dumps(context["parameters"], ensure_ascii=False)
     if refs["attachment"]:
         source = source_row(conn, row["session_id"], refs["attachment"])
         if not source or source["removed"] or source["status"] in {"failed", "cancelled"}:
             raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。")
         if source["status"] != "ready":
             return None
+        if context and source["generation"] != context["resources"]["resume"]["generation"]:
+            raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "附件版本已变化，请重新选择。")
         if row["name"] == "clarify":
             turn = Turn(text=text, attachment=refs["attachment"], anchors=refs["anchors"])
             _, reason, reply, _ = respond(conn, row["session_id"], turn)
@@ -265,13 +284,15 @@ async def supervise():
 
 
 @router.post("/{session}/runs/{run}/commands")
-def command(session: str, run: str, body: Command, idempotency_key: uuid.UUID = Header()):
+def command(session: str, run: str, body: Command, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
     scope = "chat_run:" + run
     fingerprint = sha256(body.model_dump_json().encode()).hexdigest()
     key = str(idempotency_key)
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_session(conn, actor, session)
         row = get_run(conn, run, session)
         existing = replay(conn, scope, key, fingerprint)
         if existing:
@@ -298,9 +319,10 @@ def command(session: str, run: str, body: Command, idempotency_key: uuid.UUID = 
 
 
 @router.get("/{session}/runs/{run}/events")
-def events(session: str, run: str, last_event_id: int = Header(default=0)):
+def events(session: str, run: str, last_event_id: int = Header(default=0), actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        owns_session(conn, actor, session)
         get_run(conn, run, session)
 
     async def stream():
@@ -309,6 +331,8 @@ def events(session: str, run: str, last_event_id: int = Header(default=0)):
         while True:
             with db() as conn:
                 conn.execute("BEGIN")
+                if not session_actor(conn, actor.token_digest):
+                    return
                 row = get_run(conn, run, session)
                 events = conn.execute("SELECT id,payload FROM events WHERE run_id=? AND id>? ORDER BY id LIMIT 100",
                                       (run, cursor)).fetchall()

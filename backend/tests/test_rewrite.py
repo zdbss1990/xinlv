@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import fitz
-from fastapi.testclient import TestClient
+from account_fixtures import TestClient
 
 import app
 from rewrite import Candidate, CandidateTextStreamer, assemble_candidate, editable_units, semantic_pdf_text, same_structure, structure_mismatch

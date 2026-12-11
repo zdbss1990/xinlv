@@ -32,7 +32,7 @@ const [backend, web] = [
     program: python,
     args: ['-u', '-m', 'uvicorn', '--app-dir', 'backend', 'app:app', '--host', '127.0.0.1', '--port', apiPort],
     cwd: root,
-    env: backendEnv,
+    env: { XINGLV_ENV: "development", XINGLV_ACCEPTANCE: "1", ...backendEnv },
   },
   {
     name: 'Vite',

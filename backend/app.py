@@ -1,3 +1,4 @@
+from access import Actor, current_user, owns_session, owns_run, require_active, session_actor
 import asyncio
 import hashlib
 import json
@@ -19,7 +20,10 @@ from chat import router as chat_router
 from chat_runtime import recover as recover_chat, router as chat_runtime_router, supervise as supervise_chat
 from rewrite import router as rewrite_router, execute as execute_rewrite
 from models import router as models_router
-from fastapi import BackgroundTasks, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, BackgroundTasks, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from accounts import router as account_router
+from profiles import router as profile_router
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -146,17 +150,19 @@ async def lifespan(_app):
             conn.executescript(Path(__file__).with_name("006.sql").read_text())
         if conn.execute("PRAGMA user_version").fetchone()[0] < 7:
             conn.executescript(Path(__file__).with_name("007.sql").read_text())
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 8:
+            conn.executescript(Path(__file__).with_name("008.sql").read_text())
         queued_rewrites = [row[0] for row in conn.execute(
-            "SELECT id FROM runs WHERE name='resume_section_rewrite' AND status='queued'")]
+            "SELECT r.id FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.name='resume_section_rewrite' AND r.status='queued'")]
         interrupted = conn.execute("SELECT id FROM runs WHERE status='running' AND id IN (SELECT run_id FROM artifacts)").fetchall()
         for row in interrupted:
             conn.execute("UPDATE runs SET status='paused',generation=generation+1,reason='WORKER_RESTART' WHERE id=?", (row["id"],))
             publish(conn, row["id"])
         recover_chat(conn)
-        for row in conn.execute("SELECT id,session_id,trace_id FROM runs WHERE status='running' AND id NOT IN (SELECT run_id FROM artifacts)").fetchall():
+        for row in conn.execute("SELECT r.id,r.session_id,r.trace_id FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.status='running' AND r.id NOT IN (SELECT run_id FROM artifacts)").fetchall():
             result = {"run_id": row["id"], "trace_id": row["trace_id"], "status": "failed", "reason": "WORKER_RESTART"}
             conn.execute("UPDATE runs SET status='failed',reason='WORKER_RESTART' WHERE id=?", (row["id"],))
-            conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (uuid.uuid4().hex, row["session_id"], row["id"],
+            conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)", (uuid.uuid4().hex, row["session_id"], row["id"],
                                                                     "assistant", "服务已重启，本轮任务中断。请重新发送。"))
             conn.execute("INSERT INTO checkpoints VALUES(?,1,'failed')", (row["id"],))
             conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (row["id"], json.dumps(result)))
@@ -172,12 +178,17 @@ async def lifespan(_app):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(account_router)
+app.include_router(profile_router)
+if os.getenv("XINGLV_ENV") in {"development", "test"} and os.getenv("XINGLV_ACCEPTANCE") == "1":
+    from acceptance_api import router as acceptance_router
+    app.include_router(acceptance_router)
 app.include_router(resume_router)
 app.include_router(chat_router)
 app.include_router(chat_runtime_router)
 app.include_router(rewrite_router)
 app.include_router(models_router)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("XINGLV_ALLOWED_HOSTS", "127.0.0.1,localhost,testserver").split(","))
 
 
 def replay(conn, scope, key, fingerprint):
@@ -190,7 +201,7 @@ def replay(conn, scope, key, fingerprint):
 
 @app.post("/api/uploads")
 def upload(background: BackgroundTasks, session_id: str, file: UploadFile = File(...),
-           idempotency_key: uuid.UUID = Header()):
+           idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     data = file.file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "PDF 最大 15 MB")
@@ -210,13 +221,13 @@ def upload(background: BackgroundTasks, session_id: str, file: UploadFile = File
     digest = hashlib.sha256(filename.encode() + b"\0" + data).hexdigest()
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        owns_session(conn, actor, session_id, create=True)
         scope = "upload:" + session_id
         key = str(idempotency_key)
         existing = replay(conn, scope, key, digest)
         if existing:
             return existing
         run_id, trace_id = uuid.uuid4().hex, uuid.uuid4().hex
-        conn.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)", (session_id, time.time()))
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)",
                      (run_id, session_id, trace_id, filename, "running", 1, "UPLOAD_ACCEPTED"))
         conn.execute("INSERT INTO artifacts(run_id,original,format) VALUES(?,?,?)", (run_id, data, file_format))
@@ -228,14 +239,15 @@ def upload(background: BackgroundTasks, session_id: str, file: UploadFile = File
 
 
 @app.get("/api/sessions/{session_id}/uploads")
-def uploads(session_id: str):
+def uploads(session_id: str, actor: Actor = Depends(current_user)):
     with db() as conn:
+        owns_session(conn, actor, session_id)
         return [snapshot(conn, row["id"]) for row in conn.execute(
             "SELECT id FROM runs WHERE session_id=? AND removed=0 AND id IN (SELECT run_id FROM artifacts) ORDER BY rowid DESC", (session_id,))]
 
 
 @app.get("/api/uploads")
-def upload_history(session_id: list[str] = Query()):
+def upload_history(session_id: list[str] = Query(), actor: Actor = Depends(current_user)):
     with db() as conn:
         return [dict(row) for row in conn.execute("""
             SELECT r.id, r.session_id, r.name, r.status, a.format,
@@ -243,23 +255,26 @@ def upload_history(session_id: list[str] = Query()):
                    COALESCE(l.active_version, 0) AS version
             FROM runs r JOIN artifacts a ON a.run_id=r.id
             JOIN audit u ON u.run_id=r.id AND u.action='upload'
+            JOIN sessions s ON s.id=r.session_id AND s.owner_user_id=?
             LEFT JOIN rewrite_documents d ON d.source_id=r.id
             LEFT JOIN resume_library l ON l.id=d.resume_id
             WHERE r.removed=0 AND COALESCE(l.deleted, 0)=0
               AND r.session_id IN (SELECT value FROM json_each(?))
             ORDER BY u.at DESC, r.id
-        """, (json.dumps(session_id),))]
+        """, (actor.id, json.dumps(session_id)))]
 
 
 @app.get("/api/uploads/{run_id}")
-def get_upload(run_id: str):
+def get_upload(run_id: str, actor: Actor = Depends(current_user)):
     with db() as conn:
+        owns_run(conn, actor, run_id)
         return snapshot(conn, run_id)
 
 
 @app.get("/api/uploads/{run_id}/pdf")
-def pdf(run_id: str):
+def pdf(run_id: str, actor: Actor = Depends(current_user)):
     with db() as conn:
+        owns_run(conn, actor, run_id)
         row = conn.execute("""SELECT CASE WHEN format='pdf' AND reason!='PDF_REPAIRED_VERIFY_PAGES'
                                      THEN original ELSE preview END AS preview
                               FROM artifacts JOIN runs ON id=run_id
@@ -270,8 +285,9 @@ def pdf(run_id: str):
 
 
 @app.get("/api/uploads/{run_id}/draft")
-def draft(run_id: str):
+def draft(run_id: str, actor: Actor = Depends(current_user)):
     with db() as conn:
+        owns_run(conn, actor, run_id)
         row = conn.execute("""SELECT blocks FROM artifacts JOIN runs ON id=run_id
                               WHERE id=? AND status='ready' AND removed=0""", (run_id,)).fetchone()
         if row is None:
@@ -285,9 +301,11 @@ class Command(BaseModel):
 
 
 @app.post("/api/uploads/{run_id}/commands")
-def command(run_id: str, body: Command, background: BackgroundTasks, idempotency_key: uuid.UUID = Header()):
+def command(run_id: str, body: Command, background: BackgroundTasks, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        require_active(conn, actor)
+        owns_run(conn, actor, run_id)
         key = str(idempotency_key)
         fingerprint = body.action if body.expected_version is None else body.model_dump_json()
         existing = replay(conn, run_id, key, fingerprint)
@@ -301,9 +319,11 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
             raise HTTPException(409, "当前状态不支持此操作")
         if action == "remove" and body.expected_version is not None:
             linked = conn.execute("""
-                SELECT l.id, l.active_version, l.deleted FROM rewrite_documents d
+                SELECT l.id, l.active_version, l.deleted, l.owner_user_id FROM rewrite_documents d
                 JOIN resume_library l ON l.id=d.resume_id WHERE d.source_id=?
             """, (run_id,)).fetchone()
+            if linked and linked["owner_user_id"] != actor.id:
+                raise HTTPException(404, "RESOURCE_UNAVAILABLE")
             if (linked["active_version"] if linked else 0) != body.expected_version or (linked and linked["deleted"]):
                 raise HTTPException(409, "简历版本已变化，请刷新后再删除")
             if linked:
@@ -322,6 +342,14 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
     if action == "resume":
         background.add_task(process, run_id, generation)
     return result
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_errors(_request, error):
+    return JSONResponse({"detail": "INVALID_INPUT", "fields": [
+        {"field": ".".join(str(part) for part in item["loc"]), "message": item["msg"]}
+        for item in error.errors()
+    ]}, status_code=422)
 
 
 @app.middleware("http")
@@ -344,6 +372,8 @@ async def request_observability(request: Request, call_next):
             status_code=500,
             content={"detail": "INTERNAL_SERVER_ERROR", "trace_id": trace_id},
         )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
     response.headers["X-Request-ID"] = trace_id
     elapsed_ms = int((time.monotonic() - started) * 1000)
     level = logging.ERROR if response.status_code >= 500 else logging.WARNING if response.status_code >= 400 else logging.INFO
@@ -360,14 +390,17 @@ async def request_observability(request: Request, call_next):
 
 
 @app.get("/api/uploads/{run_id}/events")
-def events(run_id: str, last_event_id: int = Header(default=0)):
+def events(run_id: str, last_event_id: int = Header(default=0), actor: Actor = Depends(current_user)):
     with db() as conn:
+        owns_run(conn, actor, run_id)
         snapshot(conn, run_id)
 
     async def stream():
         cursor = last_event_id
         while True:
             with db() as conn:
+                if not session_actor(conn, actor.token_digest):
+                    return
                 rows = conn.execute("SELECT id,payload FROM events WHERE run_id=? AND id>? ORDER BY id LIMIT 100",
                                     (run_id, cursor)).fetchall()
             for row in rows:

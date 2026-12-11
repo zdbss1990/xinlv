@@ -1,8 +1,10 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from access import current_user
 
 from model_gateway import ModelGatewayError, status, test_connection, test_tool_calling
 
-router = APIRouter(prefix="/api/models")
+router = APIRouter(prefix="/api/models", dependencies=[Depends(current_user)])
 
 
 @router.get("/status")

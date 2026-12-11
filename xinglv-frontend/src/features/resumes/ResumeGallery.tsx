@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api'
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown } from 'antd'
 import type { RenderTask } from 'pdfjs-dist'
@@ -73,7 +74,7 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
     let timer: ReturnType<typeof setTimeout>
     async function load() {
       try {
-        const response = await fetch('/api/uploads?' + historyQuery, { signal: controller.signal })
+        const response = await apiFetch('/api/uploads?' + historyQuery, { signal: controller.signal })
         if (!response.ok) throw new Error('无法加载上传历史，请刷新后重试。')
         const history: UploadHistoryItem[] = await response.json()
         if (controller.signal.aborted) return
@@ -138,7 +139,7 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
           setDeleting(true)
           setDeleteError('')
           try {
-            const response = await fetch(`/api/uploads/${encodeURIComponent(target.id)}/commands`, {
+            const response = await apiFetch(`/api/uploads/${encodeURIComponent(target.id)}/commands`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
               body: JSON.stringify({ action: 'remove', expected_version: target.version }),

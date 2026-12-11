@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from account_fixtures import TestClient
 
 import app
 from resumes import write_version
@@ -154,12 +154,12 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertIn("original facts", calls[0])
             with app.db() as conn:
-                write_version(conn, "resume", 0, "sample", "formal v1", exists=False)
+                write_version(conn, "resume", 0, "sample", "formal v1", exists=False, owner_user_id="fixture-user")
                 conn.execute("INSERT INTO rewrite_documents VALUES(?,?)", (source, "resume"))
             first = self.submit(client, {**payload, "anchors": []})
             wait_until(lambda: len(calls) == 2)
             with app.db() as conn:
-                write_version(conn, "resume", 1, "sample", "formal v2", exists=True)
+                write_version(conn, "resume", 1, "sample", "formal v2", exists=True, owner_user_id="fixture-user")
             self.assertEqual(self.command(client, first, "pause").status_code, 200)
             self.assertEqual(self.command(client, first, "resume").status_code, 200)
             wait_until(lambda: len(calls) == 3)

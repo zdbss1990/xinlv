@@ -1,3 +1,4 @@
+import { apiFetch, invalidateApiSession, mutationHeaders } from '../../lib/api'
 import { useEffect, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Dropdown, Progress, Tag, Tooltip } from 'antd'
@@ -16,7 +17,7 @@ type Draft = { source_id: string; blocks: ResumeBlock[] }
 const endpoint = '/api/uploads'
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, options)
+  const response = await apiFetch(url, options)
   const raw = await response.text()
   let data: unknown
   try { data = JSON.parse(raw) as unknown }
@@ -34,12 +35,15 @@ export function uploadFile(file: File, sessionId: string, progress: (percent: nu
   return new Promise<Upload>((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${endpoint}?session_id=${encodeURIComponent(sessionId)}`)
+    const authHeaders = mutationHeaders()
+    for (const [header, value] of Object.entries(authHeaders)) xhr.setRequestHeader(header, value)
     xhr.setRequestHeader('Idempotency-Key', crypto.randomUUID())
     xhr.responseType = 'json'
     xhr.upload.onprogress = event => {
       if (event.lengthComputable && event.total) progress(Math.round(event.loaded / event.total * 100))
     }
     xhr.onload = () => {
+      invalidateApiSession(xhr.status, authHeaders["X-CSRF-Token"])
       if (xhr.status >= 200 && xhr.status < 300 && xhr.response) resolve(xhr.response)
       else reject(new Error(typeof xhr.response?.detail === 'string' ? xhr.response.detail : '上传失败，请重试。'))
     }

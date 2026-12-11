@@ -1,5 +1,6 @@
 """Run against the local FastAPI and Vite servers."""
 import json
+import sys
 import os
 from pathlib import Path
 import tempfile
@@ -7,6 +8,10 @@ import tempfile
 import fitz
 from playwright.sync_api import sync_playwright
 
+email, password = os.getenv("XINGLV_TEST_EMAIL"), os.getenv("XINGLV_TEST_PASSWORD")
+if not email or not password:
+    print("未验证：需要隔离测试环境的 XINGLV_TEST_EMAIL、XINGLV_TEST_PASSWORD。")
+    sys.exit(77)
 root = Path(__file__).resolve().parents[2]
 extension = root / "Xinglv-Chrome-Extension"
 with tempfile.TemporaryDirectory() as profile, sync_playwright() as playwright:
@@ -19,7 +24,11 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as playwright:
     worker = workers[0] if workers else context.wait_for_event("serviceworker", timeout=10000)
     print("EXTENSION_SERVICE_WORKER", worker.url)
     page = context.pages[0]
-    page.goto("http://127.0.0.1:5173")
+    page.goto(os.getenv("XINGLV_TEST_URL", "http://127.0.0.1:5173"))
+    page.get_by_label("邮箱", exact=True).fill(email)
+    page.get_by_label("密码", exact=True).fill(password)
+    page.get_by_role("button", name="登录", exact=True).click()
+    page.get_by_role("button", name="退出登录", exact=True).wait_for()
     with fitz.open() as pdf:
         pdf.new_page().insert_text((50, 50), "PDF smoke test")
         fixture = pdf.tobytes()

@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     plugins: [react(), tailwindcss()],
     server: {
-      proxy: { '/api': { target: `http://127.0.0.1:${backendPort}`, changeOrigin: true } },
+      proxy: { '/api': { target: `http://127.0.0.1:${backendPort}`, changeOrigin: false } },
     },
   }
 })

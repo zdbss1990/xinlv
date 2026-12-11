@@ -10,7 +10,7 @@ from zipfile import ZipFile
 from unittest.mock import patch
 
 import fitz
-from fastapi.testclient import TestClient
+from account_fixtures import TestClient
 
 import app
 

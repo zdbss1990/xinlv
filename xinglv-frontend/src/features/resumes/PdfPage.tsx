@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api'
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Input, Popover, Tag } from 'antd'
 import { getDocument, GlobalWorkerOptions, type RenderTask, type PDFDocumentProxy } from 'pdfjs-dist'
@@ -13,7 +14,7 @@ const standardFonts = import.meta.glob<string>('/node_modules/pdfjs-dist/standar
 
 async function loadPdfAsset(url: string | undefined) {
   if (!url) throw new Error('PDF font asset is unavailable.')
-  const response = await fetch(url)
+  const response = await apiFetch(url)
   if (!response.ok) throw new Error('PDF font asset could not be loaded.')
   return new Uint8Array(await response.arrayBuffer())
 }

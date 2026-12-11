@@ -1,3 +1,4 @@
+import { signInTestAccount } from './account-browser-fixture.mjs'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 
@@ -11,6 +12,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(12_000)
   await page.goto(process.env.XINGLV_TEST_URL ?? 'http://127.0.0.1:5173/')
+  await signInTestAccount(page)
   await page.getByRole('button', { name: '新建对话' }).click()
   const mainInput = page.getByRole('textbox', { name: '输入求职需求' })
   const send = page.getByRole('button', { name: '发送', exact: true })

@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api'
 import { Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
@@ -444,7 +445,7 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, refres
     setBusy(true)
     setError('')
     try {
-      const response = await fetch(path + '/commands', {
+      const response = await apiFetch(path + '/commands', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': commandKey.current.key },
         body: JSON.stringify({ action, generation: state.generation }),

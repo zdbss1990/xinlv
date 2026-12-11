@@ -1,3 +1,4 @@
+from access import Actor, current_user, owns_session, record_user_message
 import hashlib
 import json
 import logging
@@ -6,10 +7,11 @@ import re
 import time
 import uuid
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import Depends, APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from model_gateway import ModelGatewayError, chat_completion, stream_chat_completion
+from profiles import conversation_reply, interview_context
 
 router = APIRouter(prefix="/api/chat")
 LOG = logging.getLogger("uvicorn.error")
@@ -52,7 +54,7 @@ def respond(conn, session_id, message):
         if not blocks:
             return "clarify", "TEXT_UNAVAILABLE", "这份简历可预览，正文暂不可读。请粘贴想讨论的段落。", None
         return "resume_qa", None, None, "\n".join(block["text"] for block in blocks)
-    if re.search(r"这份简历|我的简历|预览.{0,4}简历|优化.{0,4}简历", text):
+    if re.search(r"这份简历|我的简历|刚上传.{0,3}简历|刚才.{0,5}简历|预览.{0,4}简历|优化.{0,4}简历", text):
         return "clarify", "ATTACHMENT_REQUIRED", "请在工作台选择本轮要使用的简历附件。", None
     return "general_qa", None, None, None
 
@@ -107,9 +109,10 @@ def model_reply(history, text, evidence):
 
 
 @router.get("/{session_id}/messages")
-def messages(session_id: str):
+def messages(session_id: str, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
+        owns_session(conn, actor, session_id)
         rows = conn.execute(
             """SELECT m.id,m.role,m.body AS text,
                       s.id AS suggestion_id,s.state AS suggestion_state, s.applied_version, s.before_text, j.source_id AS rewrite_source_id,
@@ -162,10 +165,10 @@ def messages(session_id: str):
 
 
 @router.post("/{session_id}/messages")
-def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), stream: bool = False):
+def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), stream: bool = False, actor: Actor = Depends(current_user)):
     if stream:
         from chat_runtime import accept
-        return accept(session_id, body, idempotency_key)
+        return accept(session_id, body, idempotency_key, actor)
     from app import db, replay
     text = body.text.strip()
     if not text:
@@ -177,6 +180,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
     trace_id, run_id, reply_id = uuid.uuid4().hex, uuid.uuid4().hex, uuid.uuid4().hex
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        owns_session(conn, actor, session_id, create=True)
         existing = replay(conn, scope, key, fingerprint)
         if existing:
             return existing
@@ -184,10 +188,13 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
         history = [dict(row) for row in reversed(conn.execute(
             "SELECT m.role,m.body AS content FROM messages m JOIN runs r ON r.id=m.run_id WHERE m.session_id=? AND r.name='general_qa' AND r.status='succeeded' ORDER BY m.rowid DESC LIMIT 20",
             (session_id,)).fetchall())] if route == "general_qa" else []
-        conn.execute("INSERT OR IGNORE INTO sessions VALUES(?,?)", (session_id, time.time()))
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)",
                      (run_id, session_id, trace_id, route, "running", 1, "MESSAGE_ACCEPTED"))
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (run_id, session_id, run_id, "user", text))
+        record_user_message(conn, actor, run_id, session_id, run_id, text, profile_sequence=True)
+        preference_reply = conversation_reply(conn, actor, run_id, text)
+        if preference_reply:
+            reason, reply = "PROFILE_UPDATED", preference_reply
+        context = interview_context(conn, actor.id, text, body.attachment, None, body.attachment_version) if reason is None else None
         if body.attachment:
             conn.execute("""INSERT INTO message_files(message_id,source_id,filename)
                             SELECT ?,a.run_id,r.name FROM artifacts a JOIN runs r ON r.id=a.run_id
@@ -198,9 +205,12 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
         conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (run_id, json.dumps(result)))
 
     if reason is None:
+        if context:
+            history = []
+            text += "\n本次面试计划参数：" + json.dumps(context["parameters"], ensure_ascii=False)
         reason, reply = model_reply(history, text, evidence)
     status = ("failed" if reason in {"MODEL_FAILED", "MODEL_UNCONFIGURED", "CONNECTOR_UNAVAILABLE", "KNOWLEDGE_UNAVAILABLE"}
-              else "succeeded" if reason in {"MODEL_REPLIED", "PREVIEW_AVAILABLE"} else "needs_input")
+              else "succeeded" if reason in {"MODEL_REPLIED", "PREVIEW_AVAILABLE", "PROFILE_UPDATED"} else "needs_input")
     elapsed = int((time.monotonic() - started) * 1000)
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -212,7 +222,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
         refs = {"message_id": run_id, "attachment_id": body.attachment, "anchors": body.anchors}
         conn.execute("""INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason)
           VALUES(?,1,?,?,?,?,?)""", (run_id, route, json.dumps(refs), status, elapsed, reason))
-        conn.execute("INSERT INTO messages VALUES(?,?,?,?,?)", (reply_id, session_id, run_id, "assistant", reply))
+        conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)", (reply_id, session_id, run_id, "assistant", reply))
         conn.execute("INSERT INTO checkpoints VALUES(?,1,?)", (run_id, status))
         result = {"run_id": run_id, "trace_id": trace_id, "status": status, "reason": reason,
                   "attachment": body.attachment if reason == "PREVIEW_AVAILABLE" else None}

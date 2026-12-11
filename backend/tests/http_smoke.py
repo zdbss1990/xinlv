@@ -14,6 +14,9 @@ from contextlib import contextmanager
 import fitz
 import httpx
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from account_fixtures import authenticate
+
 URL = "http://127.0.0.1:18080"
 
 
@@ -57,6 +60,7 @@ with tempfile.TemporaryDirectory() as temp, httpx.Client(base_url=URL, timeout=1
         doc.new_page().insert_text((50, 50), "Xinglv HTTP smoke test")
         fixture = doc.tobytes()
     with server(database):
+        authenticate(client, database)
         created = client.post("/api/uploads?session_id=smoke", files={"file": ("smoke.pdf", fixture)},
                               headers={"Idempotency-Key": str(uuid.uuid4())}).raise_for_status().json()
         url = f"/api/uploads/{created['id']}"

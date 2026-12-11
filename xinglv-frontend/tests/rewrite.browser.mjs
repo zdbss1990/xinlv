@@ -1,3 +1,4 @@
+import { signInTestAccount } from './account-browser-fixture.mjs'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 
@@ -21,10 +22,12 @@ try {
     localStorage.setItem('xinglv.v1.model', JSON.stringify({provider:'DeepSeek'}))
   })
   await app.goto(process.env.XINGLV_TEST_URL ?? 'http://127.0.0.1:5173/')
+  await signInTestAccount(app)
   await app.getByRole('button',{name:'新对话',exact:true}).waitFor()
   assert.equal(await app.getByText('已清空的对话').count(),0)
   assert.equal(await app.getByText('已清空的消息').count(),0)
-  assert.equal(await app.evaluate(() => sessionStorage.getItem('preview:cleared')),null)
+  // The account workspace ignores unowned local history and its old preview pointer.
+  assert.equal(await app.evaluate(() => sessionStorage.getItem('preview:cleared')),'old-file')
   assert.equal(await app.evaluate(() => JSON.parse(localStorage.getItem('xinglv.v1.resumes'))[0].id),'local-draft')
   assert.equal(await app.evaluate(() => JSON.parse(localStorage.getItem('xinglv.v1.model')).provider),'DeepSeek')
   const drawer = app.getByRole('complementary',{name:'我的简历'})

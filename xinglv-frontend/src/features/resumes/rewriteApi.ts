@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api'
 import type { ShortcutId } from './rewriteShortcuts'
 import type { ResumeChunk, ResumeSection } from './PdfPage'
 
@@ -25,7 +26,7 @@ export function subscribeRewrite(
 
 
 export async function rewriteRequest<T>(path: string, payload?: object, key?: string): Promise<T> {
-  const response = await fetch(`/api/rewrite/${path}`, payload ? {
+  const response = await apiFetch(`/api/rewrite/${path}`, payload ? {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key ?? crypto.randomUUID() },
     body: JSON.stringify(payload),

@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
+
+export const StorageAccount = createContext('public')
 
 export function useLocalState<T>(key: string, initial: T, normalize?: (value: T) => T) {
+  const namespace = useContext(StorageAccount)
+  key = namespace + '.' + key
   const [storageError, setStorageError] = useState(false)
   const [value, setValue] = useState<T>(() => {
     try {
