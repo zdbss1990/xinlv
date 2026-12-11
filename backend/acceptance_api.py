@@ -113,8 +113,12 @@ def route_preview(body: RoutePreview, request: Request):
     try:
         return preview_route(body.tag_id, body.text)
     except ValueError as error:
+        if str(error) == "ROUTING_MODEL_DIRECTORY_MISSING":
+            raise HTTPException(503, "ROUTING_PREVIEW_ENCODER_UNAVAILABLE") from None
         if str(error) != "INVALID_ROUTE_PREVIEW_INPUT":
             raise
         raise HTTPException(422, str(error)) from None
     except ImportError:
         raise HTTPException(503, "ROUTING_PREVIEW_DEPENDENCY_MISSING") from None
+    except (OSError, RuntimeError):
+        raise HTTPException(503, "ROUTING_PREVIEW_ENCODER_UNAVAILABLE") from None

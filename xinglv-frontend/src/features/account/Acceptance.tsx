@@ -16,6 +16,7 @@ const decisionLabels: Record<string, string> = {
 }
 type RoutePreviewResult = {
   first_hop: string; decision: string; suggested_tag?: string; encoder: string; threshold: number; min_margin: number
+  current_tag_score?: number | null
   candidates: { tag: string; score: number; example: string | null }[]
 }
 
@@ -34,7 +35,12 @@ function RoutePreview() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tag_id: tag, text }),
       })
-      if (response.status === 503) throw new Error('需要在后端环境安装 backend/requirements-routing.txt。')
+      if (response.status === 503) {
+        const { detail } = await response.json()
+        throw new Error(detail === 'ROUTING_PREVIEW_DEPENDENCY_MISSING'
+          ? '需要在后端环境安装 backend/requirements-routing.txt。'
+          : '本地分流编码器不可用，请检查模型目录和依赖。')
+      }
       if (!response.ok) throw new Error('分流试跑失败，请确认场景和输入。')
       setResult(await response.json())
     } catch (cause) { setError(String(cause)) }
@@ -55,7 +61,7 @@ function RoutePreview() {
     {result && <div aria-live="polite">
       <p>第一跳 · {routeLabels[result.first_hop]}</p>
       <p>建议 · {decisionLabels[result.decision]}{result.suggested_tag ? ` · ${routeLabels[result.suggested_tag]}` : ''}</p>
-      <p>本地字符匹配 · 最低分 {result.threshold} · 最小分差 {result.min_margin}</p>
+      <p>{result.encoder === 'local-embedding' ? '本地语义向量' : '本地字符向量'} · 当前模式得分 {result.current_tag_score?.toFixed(3) ?? '—'} · 最低分 {result.threshold} · 最小分差 {result.min_margin}</p>
       <ul>{result.candidates.map(candidate => <li key={candidate.tag}>
         {routeLabels[candidate.tag]} · {candidate.score.toFixed(3)}{candidate.example ? ` · ${candidate.example}` : ''}
       </li>)}</ul>

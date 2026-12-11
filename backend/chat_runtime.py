@@ -15,7 +15,8 @@ from pydantic import BaseModel
 from chat import Turn, model_messages, respond, source_row
 from model_gateway import ModelGatewayError, stream_chat_completion
 from profiles import conversation_reply, interview_context
-from workspace_routing import CONDITION_KEYS, entry_action
+from workspace_routing import CONDITION_KEYS
+from workspace_route_preview import score_route
 
 from access import Actor, current_user, owns_session, record_user_message, require_active, session_actor
 
@@ -60,7 +61,7 @@ def finish(conn, row, status, reason, reply, **fields):
     return transition(conn, row, status, reason, **fields)
 
 
-def accept(session, request, key, actor, transaction=None):
+def accept(session, request, key, actor, transaction=None, *, confirmed_switch=False):
     from app import db, replay
     text = request.text.strip()
     if not text:
@@ -70,6 +71,14 @@ def accept(session, request, key, actor, transaction=None):
     conditions = new_values.get("conditions", {})
     if set(conditions) - CONDITION_KEYS.get(request.tag_id, set()):
         raise HTTPException(422, "UNSUPPORTED_WORKSPACE_CONDITIONS")
+    requested_tag = request.tag_id
+    route_score = None
+    if requested_tag not in {None, "free_chat"} and not confirmed_switch:
+        try:
+            route_score = score_route(requested_tag, text)
+        except (ImportError, OSError, RuntimeError, ValueError):
+            LOG.exception("workspace_router_unavailable")
+            route_score = {"decision": "unavailable"}
     # Preserve fingerprints of requests written before these optional fields existed.
     omitted = {name for name in ("tag_id", "conditions") if getattr(request, name) is None}
     fingerprint = sha256(request.model_dump_json(exclude=omitted).encode()).hexdigest()
@@ -81,13 +90,21 @@ def accept(session, request, key, actor, transaction=None):
         if existing:
             return existing
         source = source_row(conn, session, request.attachment) if request.attachment else None
-        requested_tag = request.tag_id
-        action = entry_action(requested_tag, text)
+        action = None
         if requested_tag and request.attachment and (not source or source["removed"] or source["status"] in {"failed", "cancelled"}):
             route, reason, reply = "clarify", "ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。"
             action = None
-        elif action:
+        elif route_score and route_score["decision"] in {"suggest_switch", "offer_free_chat"}:
+            target = route_score["suggested_tag"]
+            labels = {"free_chat": "自由对话", "commute_check": "核对通勤", "resume_optimize": "简历优化",
+                      "interview_prep": "面试准备", "job_search": "岗位筛选"}
+            action = {"decision": route_score["decision"], "target_tag": target, "title": f"切换到{labels[target]}？"}
             route, reason, reply = "clarify", "TAG_MISMATCH", action["title"]
+        elif route_score and route_score["decision"] in {"clarify", "unavailable"}:
+            route, reason = "clarify", "WORKSPACE_INTENT_UNCLEAR"
+            reply = ("目前无法检查这条消息是否适合当前模式。请稍后重试或切换到自由对话。"
+                     if route_score["decision"] == "unavailable" else "这句话的目标还不明确，请补充你想完成的任务。")
+            action = {"decision": "clarify", "title": "请明确本轮任务", "description": reply, "button_label": "补充需求"}
         elif requested_tag == "commute_check":
             route, reason, reply = "commute_check", "COMMUTE_INPUT_REQUIRED", "当前工作台尚未接入路线查询。"
             action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我出发地和目标岗位地址。"}
@@ -115,6 +132,8 @@ def accept(session, request, key, actor, transaction=None):
         if requested_tag:
             refs["tag_id"] = requested_tag
             refs["conditions"] = conditions
+            if route_score:
+                refs["routing"] = route_score
         if route == "general_qa":
             refs["history"] = [entry[0] for entry in reversed(conn.execute(
                 """SELECT m.id FROM messages m JOIN runs r ON r.id=m.run_id
@@ -187,7 +206,7 @@ def decide(session: str, run: str, body: Decision, actor: Actor = Depends(curren
                 raise HTTPException(409, "WORKSPACE_ACTION_EXPIRED")
             request = Turn(text=latest["body"], tag_id=target, attachment=refs["attachment"],
                            attachment_version=refs["version"], anchors=refs["anchors"])
-            result = {**accept(session, request, uuid.uuid4(), actor, transaction=conn), "tag_id": target}
+            result = {**accept(session, request, uuid.uuid4(), actor, transaction=conn, confirmed_switch=True), "tag_id": target}
         else:
             result = {"status": "dismissed"}
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, "decision", fingerprint, json.dumps(result)))

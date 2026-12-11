@@ -509,7 +509,7 @@ export function App({ signOut }: { signOut: () => void }) {
               <p>{pendingAction.decision === 'clarify' ? pendingAction.description : '切换后沿用刚才的问题。'}</p></div>
             <div className="workspace-action-buttons">
               {pendingAction.decision === 'clarify' ?
-                <AntButton type="primary" onClick={() => globalThis.document.getElementById('workspace-message-input')?.focus()}>填写地址</AntButton> : <>
+                <AntButton type="primary" onClick={() => globalThis.document.getElementById('workspace-message-input')?.focus()}>{pendingAction.button_label ?? '填写地址'}</AntButton> : <>
                   <AntButton disabled={decisionBusy} onClick={() => void decide('dismiss')}>保留当前模式</AntButton>
                   <AntButton type="primary" loading={decisionBusy} onClick={() => void decide('switch')}>切换并继续</AntButton>
                 </>}

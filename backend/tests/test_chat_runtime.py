@@ -100,10 +100,18 @@ class ChatRuntimeTest(unittest.TestCase):
                     self.assertEqual(next(m for m in messages if m["id"] == run)["chat_action"], action)
             model.assert_not_called()
 
-    def test_interview_question_about_age_does_not_switch(self):
-        from workspace_routing import entry_action
-        self.assertIsNone(entry_action("interview_prep", "面试官问你多大了，该怎么回答？"))
-        self.assertIsNone(entry_action("free_chat", "你今年几岁？"))
+    def test_router_uses_scores_and_leaves_ambiguous_requests_unstarted(self):
+        from workspace_route_preview import score_route
+
+        outcome = score_route("resume_optimize", "面试时怎么介绍我的项目？")
+        self.assertEqual(outcome["suggested_tag"], "interview_prep")
+        self.assertIsNotNone(outcome["current_tag_score"])
+        with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
+            run = self.submit(client, {"tag_id": "commute_check", "text": "有用吗"})
+            action = self.state(run, "needs_input")["action"]
+            self.assertEqual(action["button_label"], "补充需求")
+            self.assertNotIn("地址", action["description"])
+            model.assert_not_called()
 
     def test_stream_replay_and_database_reply(self):
         release = False

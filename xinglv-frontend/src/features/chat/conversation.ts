@@ -12,7 +12,7 @@ export const activeChatStates = new Set(['queued', 'waiting_input', 'running', '
 export type ChatControl = { id: string; status: string; generation: number; eventId?: number }
 export type WorkspaceAction =
   | { decision: 'suggest_switch' | 'offer_free_chat'; target_tag: WorkspaceTag; title: string }
-  | { decision: 'clarify'; title: string; description: string }
+  | { decision: 'clarify'; title: string; description: string; button_label?: string }
 export type Slots = { city: string; salary: string; commute: string }
 export const defaultSlots: Slots = { city: '', salary: '', commute: '' }
 
