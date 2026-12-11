@@ -774,3 +774,9 @@
 }
 .workspace-action-panel p { margin-top: 3px; color: var(--color-muted); }
 .workspace-action-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+
+.qa-route-preview { margin-bottom: 16px; }
+.qa-route-preview form { display: flex; gap: 8px; flex-wrap: wrap; margin-block: 10px; }
+.qa-route-preview form .ant-select { min-width: 140px; }
+.qa-route-preview form .ant-input { flex: 1 1 230px; }
+.qa-route-preview ul { padding-inline-start: 18px; }

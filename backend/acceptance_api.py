@@ -98,3 +98,23 @@ def view(run_id: str, request: Request):
         if not run:
             raise HTTPException(404, "ACCEPTANCE_RUN_UNAVAILABLE")
         return {**run, "cases": {key: dict(value) for key, value in run["cases"].items()}}
+
+
+class RoutePreview(BaseModel):
+    tag_id: str = Field(max_length=32)
+    text: str = Field(min_length=1, max_length=500)
+
+
+@router.post("/route-preview")
+def route_preview(body: RoutePreview, request: Request):
+    local(request)
+    check_origin(request)
+    from workspace_route_preview import preview_route
+    try:
+        return preview_route(body.tag_id, body.text)
+    except ValueError as error:
+        if str(error) != "INVALID_ROUTE_PREVIEW_INPUT":
+            raise
+        raise HTTPException(422, str(error)) from None
+    except ImportError:
+        raise HTTPException(503, "ROUTING_PREVIEW_DEPENDENCY_MISSING") from None

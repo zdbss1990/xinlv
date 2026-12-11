@@ -1,10 +1,67 @@
 import { useEffect, useState } from 'react'
+import { Button, Input, Select } from 'antd'
 import { apiFetch } from '../../lib/api'
 
 type Entry = { status: string; actual?: string; log?: string; run_id?: string }
 type Case = { id: string; title: string; specs: string[]; modules: string[]; expected: string; files: string[]; group: string }
 type Board = { cases: Case[]; groups: string[]; active: string | null; running: Record<string, Entry>; latest: Record<string, Entry> }
 const labels: Record<string, string> = { queued: '待跑', running: '运行中', passed: '通过', failed: '失败', unverified: '未验证', stale: '需重测' }
+
+const routeLabels: Record<string, string> = {
+  free_chat: '自由对话', commute_check: '核对通勤', resume_optimize: '简历优化',
+  job_search: '岗位筛选', interview_prep: '面试准备', outside_scope: '非求职问题',
+}
+const decisionLabels: Record<string, string> = {
+  continue: '保留当前入口', suggest_switch: '建议切换', offer_free_chat: '建议切到自由对话', clarify: '需要澄清',
+}
+type RoutePreviewResult = {
+  first_hop: string; decision: string; suggested_tag?: string; encoder: string; threshold: number; min_margin: number
+  candidates: { tag: string; score: number; example: string | null }[]
+}
+
+function RoutePreview() {
+  const [tag, setTag] = useState('resume_optimize')
+  const [text, setText] = useState('坐地铁到这家公司多久？')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<RoutePreviewResult>()
+  const [error, setError] = useState('')
+  const preview = async () => {
+    setBusy(true)
+    setError('')
+    setResult(undefined)
+    try {
+      const response = await apiFetch('/api/_acceptance/route-preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tag_id: tag, text }),
+      })
+      if (response.status === 503) throw new Error('需要在后端环境安装 backend/requirements-routing.txt。')
+      if (!response.ok) throw new Error('分流试跑失败，请确认场景和输入。')
+      setResult(await response.json())
+    } catch (cause) { setError(String(cause)) }
+    finally { setBusy(false) }
+  }
+  return <section className="qa-detail qa-route-preview" aria-label="分流试跑">
+    <h2>分流试跑</h2>
+    <p>只检查入口与意图，使用本地文本相似度，不发送对话。</p>
+    <form onSubmit={event => { event.preventDefault(); if (!busy && text.trim()) void preview() }}>
+      <Select aria-label="已选场景" value={tag} onChange={value => { setTag(value); setResult(undefined) }}
+        options={Object.entries(routeLabels).filter(([value]) => value !== 'outside_scope')
+          .map(([value, label]) => ({ value, label }))} disabled={busy} />
+      <Input aria-label="要试跑的原话" value={text} maxLength={500} disabled={busy}
+        onChange={event => { setText(event.target.value); setResult(undefined) }} />
+      <Button type="primary" htmlType="submit" loading={busy} disabled={!text.trim()}>试跑分流</Button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {result && <div aria-live="polite">
+      <p>第一跳 · {routeLabels[result.first_hop]}</p>
+      <p>建议 · {decisionLabels[result.decision]}{result.suggested_tag ? ` · ${routeLabels[result.suggested_tag]}` : ''}</p>
+      <p>本地字符匹配 · 最低分 {result.threshold} · 最小分差 {result.min_margin}</p>
+      <ul>{result.candidates.map(candidate => <li key={candidate.tag}>
+        {routeLabels[candidate.tag]} · {candidate.score.toFixed(3)}{candidate.example ? ` · ${candidate.example}` : ''}
+      </li>)}</ul>
+    </div>}
+  </section>
+}
 
 export default function Acceptance() {
   const [board, setBoard] = useState<Board>()
@@ -53,6 +110,7 @@ export default function Acceptance() {
     <header><div><h1>研发验收</h1><p>本地测试</p></div><a href={location.pathname}>返回工作台</a></header>
     {error && <p role="alert">{error}</p>}
     {board && <>
+      <RoutePreview />
       <div className="qa-controls">
         <button disabled={disabled} onClick={() => void run('all')}>运行全量回归</button>
         <select aria-label="测试组" value={group} onChange={event => setGroup(event.target.value)}>

@@ -1,0 +1,2 @@
+# Optional dependency for the local routing preview in 研发验收.
+semantic-router==1.4.0

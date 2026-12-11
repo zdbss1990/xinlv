@@ -66,4 +66,5 @@ class AcceptanceTest(unittest.TestCase):
 from fastapi.testclient import TestClient
 from app import app
 assert TestClient(app).post('/api/_acceptance/runs',json={'target':'OWN-PDF'}).status_code == 404
+assert TestClient(app).post('/api/_acceptance/route-preview',json={'tag_id':'free_chat','text':'hi'}).status_code == 404
 """], env={**os.environ, "XINGLV_ENV": "production", "XINGLV_ACCEPTANCE": "1"}, check=True)

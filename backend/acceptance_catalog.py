@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "xinglv-frontend"
 PYTHON = sys.executable
-BACKEND_PATHS = ("backend/*.py", "backend/*.sql", "backend/requirements.txt", "backend/tests/*")
+BACKEND_PATHS = ("backend/*.py", "backend/*.sql", "backend/requirements*.txt", "backend/tests/*")
 FRONTEND_PATHS = ("xinglv-frontend/src/*", "xinglv-frontend/tests/*", "xinglv-frontend/package*.json",
                   "xinglv-frontend/*config*")
 
@@ -81,6 +81,10 @@ CASES = {c.id: c for c in (
          (PYTHON, "-m", "unittest", "discover", "-s", "tests", "-p", "test_chat_runtime.py", "-v"),
          BACKEND, ("backend/tests/test_chat_runtime.py",), "入口快照、冲突确认、历史失效、幂等及运行命令通过",
          BACKEND_PATHS, "backend"),
+    Case("HOME-ROUTE-PREVIEW", ("HOME-ROUTE-01", "HOME-CONFLICT-01"), ("工作台", "分流"),
+         "语义路由独立试跑", (PYTHON, "tests/route_preview_acceptance.py"), BACKEND,
+         ("backend/tests/route_preview_acceptance.py", "backend/workspace_route_preview.py"),
+         "输出首页入口、候选分数和是否建议切换；无聊天生成", BACKEND_PATHS, "backend"),
     Case("HOME-PANEL-RUN-BROWSER", ("HOME-PANEL-01", "HOME-RUN-01"), ("工作台", "浏览器"),
          "工作台确认面板和主按钮三态", (PYTHON, "tests/workspace_browser.py"), BACKEND,
          ("backend/tests/workspace_browser.py",), "模式切换、真正暂停与继续和刷新恢复",
@@ -108,7 +112,7 @@ def fingerprints(cases):
     """Hash only checked-in source boundaries plus new files under those boundaries."""
     candidates = list((ROOT / "backend").glob("*.py")) + list((ROOT / "backend").glob("*.sql"))
     candidates += [p for p in (BACKEND / "tests").glob("*") if p.is_file()]
-    candidates.append(BACKEND / "requirements.txt")
+    candidates += list(BACKEND.glob("requirements*.txt"))
     candidates += [p for p in (FRONTEND / "src").rglob("*") if p.is_file()]
     candidates += [p for p in (FRONTEND / "tests").rglob("*") if p.is_file()]
     candidates += list(FRONTEND.glob("package*.json")) + list(FRONTEND.glob("*config*"))
