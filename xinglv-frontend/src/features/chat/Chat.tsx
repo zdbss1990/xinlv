@@ -1,9 +1,9 @@
 import { apiFetch } from '../../lib/api'
-import { Dropdown, Input, Tag } from 'antd'
+import { Button as AntButton, Dropdown, Input, Tag } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
-import { ChevronDown, CirclePause, FileText, Paperclip, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
+import { ChevronDown, CirclePause, FileText, Play, Send, SlidersHorizontal, Square, UserRound, X, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
@@ -501,7 +501,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
       setShowLatest(!follow.current)
     }}>
       <div className="conversation-inner">
-        {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1><p>从筛选职位、优化简历或准备面试开始。</p></div>}
+        {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1></div>}
         {session.messages.map(message => <Fragment key={message.id}><MessageRow role={message.role}>
           {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
           {message.role === 'user' && <div className="message-references">
@@ -558,12 +558,13 @@ type ComposerProps = {
   setSlots: (value: Slots) => void
   model: string
   openModel: () => void
-  resumeImport: (toolbar: ReactNode) => ReactNode
+  attachmentBusy: boolean
+  resumeImport: (toolbar: ReactNode, conditions: ReactNode) => ReactNode
   shortcutIds?: ShortcutId[]
   instruction?: { text: string }
   consumeInstruction: () => void
   run?: Run
-  send: (text: string, attachments: string[]) => Promise<void>
+  send: (text: string) => Promise<void>
   pause?: () => void
   resume?: () => void
   stop?: () => void
@@ -574,14 +575,12 @@ const slotFields = [
   { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 600 },
 ] as const
 
-export function Composer({ skill, setSkill, slots, setSlots, model, openModel, resumeImport, shortcutIds, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
+export function Composer({ skill, setSkill, slots, setSlots, model, openModel, attachmentBusy, resumeImport, shortcutIds, instruction, consumeInstruction, run, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState('')
-  const [files, setFiles] = useState<string[]>([])
   const [showSlots, setShowSlots] = useState(false)
   const [activeSlot, setActiveSlot] = useState<keyof Slots>()
-  const fileInput = useRef<HTMLInputElement>(null)
   const messageInput = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (!instruction) return
@@ -590,7 +589,6 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
     messageInput.current?.focus()
   }, [instruction, consumeInstruction])
   const composing = useRef(false)
-  const conditionsButton = useRef<HTMLButtonElement>(null)
   const supportsSlots = skill === '岗位筛选' || skill === '核对通勤'
   const toggleSlots = () => {
     setShowSlots(!showSlots)
@@ -598,7 +596,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
   }
   const canSend = hasRewriteInstruction(draft, shortcutIds ?? [])
   const submit = async () => {
-    if (sending || run || !canSend) return
+    if (sending || run || attachmentBusy || !canSend) return
     if (!shortcutIds && supportsSlots && slotFields.some(field => 'max' in field && slots[field.key] &&
       (Number(slots[field.key]) < 0 || Number(slots[field.key]) > field.max))) {
       setShowSlots(true)
@@ -608,9 +606,8 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
     setSending(true)
     setSendError('')
     try {
-      await send(draft.trim(), files)
+      await send(draft.trim())
       setDraft('')
-      setFiles([])
     } catch (error) { setSendError(String(error)) }
     finally { setSending(false) }
   }
@@ -619,9 +616,12 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
       {sendError && <p role="alert">{sendError}</p>}
       {sending && <p role="status">正在等待回复…</p>}
       {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
-        options={skills} onChange={value => setSkill(value as Skill)} /></div>)}
-      <div className="composer-chips">
-        {supportsSlots && slotFields.filter(({ key }) => showSlots || slots[key].trim()).map(field => {
+        options={skills} onChange={value => setSkill(value as Skill)} /></div>, supportsSlots && <>
+        <AntButton className="composer-conditions-toggle" disabled={Boolean(run)} aria-expanded={showSlots} onClick={toggleSlots}>
+          {showSlots ? '收起条件' : '筛选条件'}
+        </AntButton>
+        <div className={`composer-chips composer-conditions ${showSlots ? 'conditions-expanded' : ''}`}>
+        {slotFields.map(field => {
           const value = slots[field.key]
           const label = field.key === 'city' ? value : field.key === 'salary' ? `月薪 ≥ ${value}K` : `通勤 ≤ ${value} 分钟`
           return <span className={`chip slot-token ${value ? '' : 'slot-empty'}`} key={field.key}>
@@ -645,17 +645,15 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
                   }
                 }} />
               {'unit' in field && <span>{field.unit}</span>}
-            </> : <button type="button" disabled={Boolean(run)} onClick={() => setActiveSlot(field.key)}>
-              {value.trim() ? label : `＋ ${field.label}`}
-            </button>}
+            </> : <AntButton disabled={Boolean(run)} onClick={() => setActiveSlot(field.key)}>
+              {value.trim() ? label : field.label}
+            </AntButton>}
             {value && activeSlot !== field.key && !run && <button className="chip-remove" type="button" aria-label={`移除${field.label}`}
               onClick={() => setSlots({ ...slots, [field.key]: '' })}><X size={12} /></button>}
           </span>
         })}
-        {supportsSlots && <button className="button button-quiet" type="button" ref={conditionsButton} disabled={Boolean(run)}
-          aria-expanded={showSlots} onClick={toggleSlots}>{showSlots ? '收起条件' : '＋ 筛选条件'}</button>}
-        {files.map(name => <Chip key={name} onRemove={() => setFiles(files.filter(item => item !== name))}>{name}</Chip>)}
-      </div>
+        </div>
+      </>)}
       <textarea ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={2} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
@@ -665,20 +663,14 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, r
           }
         }} />
       <div className="composer-tools">
-        <IconButton label="添加附件" onClick={() => fileInput.current?.click()}><Paperclip size={16} /></IconButton>
-        <input hidden ref={fileInput} type="file" multiple onChange={event => {
-          const names = Array.from(event.target.files ?? [], file => file.name)
-          setFiles(current => [...new Set([...current, ...names])])
-          event.target.value = ''
-        }} />
         <div className="composer-spacer" />
         <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
-          <Button tone="quiet" aria-label="模型菜单">{model}<ChevronDown size={14} /></Button>
+          <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
         </Dropdown>
         {run ? <>
           <Button onClick={run.status === 'running' ? pause : resume}>{run.status === 'running' ? <><CirclePause size={15} />暂停</> : <><Play size={15} />继续</>}</Button>
           <IconButton label="停止生成" onClick={stop}><Square size={15} /></IconButton>
-        </> : <Button tone="primary" type="submit" aria-label="发送" disabled={!canSend || sending}><Send size={16} /></Button>}
+        </> : <AntButton type="primary" htmlType="submit" icon={<Send size={15} />} disabled={!canSend || attachmentBusy} loading={sending}>发送</AntButton>}
       </div>
     </form>
   </div>

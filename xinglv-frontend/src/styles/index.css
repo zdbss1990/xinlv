@@ -625,3 +625,41 @@
 .qa-detail { margin-top: 20px; border: 1px solid #d5e0f1; border-radius: 10px; background: #fff; padding: 18px; }
 .qa-detail h2 { font-size: 18px; font-weight: 600; }
 .qa-detail pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f5ff; padding: 12px; }
+
+@layer components {
+  .chat-layout-empty {
+    justify-content: center;
+    overflow: auto;
+  }
+  .chat-layout-empty .conversation { flex: 0 0 auto; }
+  .chat-layout-empty .conversation-inner { padding-block: 0 16px; }
+  .chat-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin: 0;
+  }
+  .chat-empty h1 { margin: 0; font-size: clamp(17px, 2vw, 23px); }
+  .composer { container-type: inline-size; }
+  .resume-composer-actions { flex-wrap: nowrap; }
+  .resume-composer-actions .ant-btn { flex-shrink: 0; white-space: nowrap; }
+  .resume-composer-actions .skill-control { white-space: nowrap; flex-shrink: 0; }
+  .composer-conditions { flex-wrap: nowrap; }
+  .composer-conditions-toggle.ant-btn { display: none; }
+  .composer-conditions .slot-token { background: transparent; }
+  .composer-conditions .slot-token > .ant-btn { padding: 0 7px; }
+  .resume-toolbar-files .resume-file-card { height: 38px; }
+  .resume-toolbar-files .resume-file-name { flex: 1; min-width: 0; }
+  .resume-toolbar-files .resume-file-name > span,
+  .resume-library-picker .ant-btn > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .resume-library-picker { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+  .resume-library-picker .ant-btn { justify-content: flex-start; min-width: 0; }
+}
+
+@container (max-width: 560px) {
+  .resume-composer-actions { flex-wrap: wrap; }
+  .composer-conditions-toggle.ant-btn { display: inline-flex; }
+  .composer-conditions { display: none; }
+  .composer-conditions.conditions-expanded { display: flex; flex: 1 0 100%; flex-wrap: wrap; }
+}

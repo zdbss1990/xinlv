@@ -1,18 +1,20 @@
 import { apiFetch, invalidateApiSession, mutationHeaders } from '../../lib/api'
 import { useEffect, useState, type RefObject, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Dropdown, Progress, Tag, Tooltip } from 'antd'
-import { Ellipsis, FileText, Upload as UploadIcon } from 'lucide-react'
-import { Button, IconButton } from '../../components/ui'
+import { Button as AntButton, Dropdown, Modal, Progress, Tag, Tooltip } from 'antd'
+import { Ellipsis, FileText, Paperclip, X } from 'lucide-react'
+import { Button } from '../../components/ui'
 import { rewriteRequest, type RewriteDocument } from './rewriteApi'
 import { PdfPage, type ResumeBlock, type ResumeSection } from './PdfPage'
+import { DeleteResumeDialog } from './DeleteResumeDialog'
+import type { UploadHistoryItem } from './ResumeGallery'
 import { AssistantReply } from '../chat/Chat'
 
 import { rewriteShortcuts, type ShortcutId } from './rewriteShortcuts'
 
 export type ResumeReference = { id: string; name: string; blocks: ResumeBlock[]; attachmentVersion?: number; section?: { id: string; title: string; version: number; confirmed: boolean; parent?: string; fitToPdf?: boolean; shortcutIds: ShortcutId[] } }
 
-type Upload = { id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
+type Upload = { session_id?: string; id: string; name: string; status: string; reason: string; trace_id: string; removed: number; has_pdf: number }
 type Draft = { source_id: string; blocks: ResumeBlock[] }
 const endpoint = '/api/uploads'
 
@@ -61,7 +63,7 @@ function previewHeader(name: string, version?: number) {
   </div>
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -70,6 +72,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   requestedPreview?: { id: string }
   revision: number
   toolbar: ReactNode
+  conditions: ReactNode
+  historyQuery: string
+  setAttachmentBusy: (busy: boolean) => void
   input: RefObject<HTMLInputElement>
   previewContainer: HTMLDivElement | null
   openDrawer: () => void
@@ -80,12 +85,25 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const [pendingUpload, setPendingUpload] = useState<string>()
   const [listing, setListing] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [draft, setDraft] = useState<Draft>()
-  const [open, setOpen] = useState(() => sessionStorage.getItem(`preview:${sessionId}`) ?? '')
+  const [open, setOpen] = useState('')
+  const [library, setLibrary] = useState<UploadHistoryItem[]>()
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [libraryError, setLibraryError] = useState('')
+  const [replacement, setReplacement] = useState<() => void>()
+  const [removeTarget, setRemoveTarget] = useState<Upload>()
+  const [removing, setRemoving] = useState(false)
+  const [removeError, setRemoveError] = useState('')
   const [error, setError] = useState('')
   const [uploading, setUploading] = useState<{ name: string; percent: number }>()
   const active = uploads.filter(file => ['running', 'paused'].includes(file.status)).map(file => file.id).join(',')
   const selected = uploads.find(file => file.id === open && file.status === 'ready')
-  const currentFile = selected ?? uploads.find(file => file.status === 'ready')
+  const currentFile = selected ?? uploads.find(file => file.id === reference?.id)
+  const selectedSession = selected?.session_id ?? sessionId
+  const busy = Boolean(uploading || pendingUpload)
+  useEffect(() => {
+    setAttachmentBusy(busy)
+    return () => setAttachmentBusy(false)
+  }, [busy, setAttachmentBusy])
   const incoming = uploads.find(file => file.id === pendingUpload)
   useEffect(() => {
     if (!selected) return
@@ -98,11 +116,11 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   useEffect(() => {
     if (!selected) return
     let active = true
-    void rewriteRequest<RewriteDocument>(`${sessionId}/sources/${selected.id}`).then(data => {
+    void rewriteRequest<RewriteDocument>(`${selectedSession}/sources/${selected.id}`).then(data => {
       if (active) setRewriteDocument(data)
     }).catch(cause => { if (active) setError(String(cause)) })
     return () => { active = false }
-  }, [selected?.id, sessionId, revision])
+  }, [selected?.id, selectedSession, revision])
   const update = (file: Upload) => setUploads(current => file.removed ? current.filter(item => item.id !== file.id)
     : current.some(item => item.id === file.id) ? current.map(item => item.id === file.id ? file : item) : [file, ...current])
   useEffect(() => {
@@ -137,8 +155,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     setPendingUpload(undefined)
     if (!incoming) return
     if (incoming.status === 'ready') {
-      if (reference?.id !== incoming.id) selectReference(undefined)
-      show(incoming.id)
+      selectReference({ id: incoming.id, name: incoming.name, blocks: [] })
     } else {
       setError(incoming.status === 'cancelled' ? '已停止导入简历。' : '简历处理失败，请检查文件后重试。')
     }
@@ -147,10 +164,15 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (previewContainer && !open && currentFile) show(currentFile.id)
   }, [previewContainer, open, currentFile?.id])
   useEffect(() => {
-    if (selected) openDrawer()
-  }, [selected?.id, openDrawer])
+    if (selected && requestedPreview?.id === selected.id) openDrawer()
+  }, [selected?.id, openDrawer, requestedPreview])
   useEffect(() => {
-    if (requestedPreview) show(requestedPreview.id)
+    if (!requestedPreview) return
+    let mounted = true
+    void request<Upload>(`${endpoint}/${requestedPreview.id}`).then(file => {
+      if (mounted) { update(file); show(file.id) }
+    }).catch(cause => { if (mounted) setError(String(cause)) })
+    return () => { mounted = false }
   }, [requestedPreview])
   const send = async (file: File) => {
     setError('')
@@ -172,6 +194,41 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       }))
     } catch (cause) { setError(String(cause)) }
   }
+  const choose = (action: () => void, id?: string) => {
+    if (reference && reference.id !== id) setReplacement(() => action)
+    else action()
+  }
+  const openLibrary = async () => {
+    setLibraryOpen(true)
+    setLibrary(undefined)
+    setLibraryError('')
+    try {
+      setLibrary((await request<UploadHistoryItem[]>(`${endpoint}?${historyQuery}`)).filter(file => file.status === 'ready'))
+    } catch { setLibraryError('无法加载简历，请关闭后重试。') }
+  }
+  const bind = (item: UploadHistoryItem) => {
+    setLibraryOpen(false)
+    choose(() => {
+      update({ ...item, removed: 0, reason: '', trace_id: '' })
+      selectReference({ id: item.id, name: item.name, blocks: [], attachmentVersion: item.version })
+    }, item.id)
+  }
+  const remove = async () => {
+    if (!removeTarget || removing) return
+    setRemoving(true)
+    setRemoveError('')
+    try {
+      const file = await request<Upload>(`${endpoint}/${removeTarget.id}/commands`, {
+        method: 'POST', body: JSON.stringify({ action: 'remove' }),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+      })
+      update(file)
+      if (reference?.id === file.id) selectReference(undefined)
+      if (open === file.id) show('')
+      setRemoveTarget(undefined)
+    } catch (cause) { setRemoveError(String(cause)) }
+    finally { setRemoving(false) }
+  }
   const sectionTitle = reference?.section?.title ?? ''
   const titleCharacters = Array.from(sectionTitle)
   const shortSectionTitle = titleCharacters.length > 18 ? `${titleCharacters.slice(0, 18).join('')}…` : sectionTitle
@@ -180,11 +237,18 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     <input hidden ref={input} type="file" accept=".pdf,.docx,.txt,.md" onChange={event => {
       const file = event.currentTarget.files?.[0]
       event.currentTarget.value = ''
-      if (file) void send(file)
+      if (file && !uploading && !pendingUpload) choose(() => void send(file))
     }} />
     <div className="resume-composer-toolbar">
     <div className="resume-composer-actions">{toolbar}
-    <Button className="resume-import-button" disabled={Boolean(uploading || pendingUpload)} onClick={() => input.current?.click()}><UploadIcon size={15} />导入简历</Button></div>
+      <Dropdown trigger={['click']} menu={{
+        items: [{ key: 'upload', label: '上传文件' }, { key: 'library', label: '从我的简历选择' }],
+        onClick: ({ key }) => { if (key === 'upload') input.current?.click(); else void openLibrary() },
+      }}>
+        <AntButton disabled={Boolean(uploading || pendingUpload)} icon={<Paperclip size={15} />}>添加附件</AntButton>
+      </Dropdown>
+      {conditions}
+    </div>
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card" role="status">
         <FileText size={19} aria-hidden="true" />
@@ -193,15 +257,11 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           <Progress percent={uploading.percent} size="small" style={{ margin: 0 }} />
         </div>
       </div>}
-      {uploads.filter(file => file.id === currentFile?.id || file.id === pendingUpload).map(file => {
+      {uploads.filter(file => file.id === pendingUpload || file.id === reference?.id).map(file => {
         const previewing = open === file.id && Boolean(previewContainer)
-        const wholeFile = reference?.id === file.id && !reference.blocks.length
-        const referenceAction = { key: 'reference', label: wholeFile ? '取消整份引用' : '引用整份简历' }
-        const actions = file.status === 'ready' ? [
-          { key: 'preview', label: previewing ? '关闭预览' : '打开预览' },
-          referenceAction,
-        ] : file.status === 'running' ? [referenceAction, { key: 'pause', label: '暂停' }, { key: 'stop', label: '停止' }]
-          : file.status === 'paused' ? [referenceAction, { key: 'resume', label: '继续' }, { key: 'stop', label: '停止' }] : []
+        const actions = file.status === 'ready' ? [{ key: 'preview', label: previewing ? '关闭预览' : '打开预览' }]
+          : file.status === 'running' ? [{ key: 'pause', label: '暂停' }, { key: 'stop', label: '停止' }]
+          : file.status === 'paused' ? [{ key: 'resume', label: '继续' }, { key: 'stop', label: '停止' }] : []
         const status = ({ running: '解析中', paused: '已暂停', ready: '可预览', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
         const detail = ({
           PDF_REPAIRED_VERIFY_PAGES: '文件已修复，请核对页数。',
@@ -211,23 +271,19 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         } as Record<string, string>)[file.reason] || (file.status === 'failed' ? '文件损坏、受保护或暂时无法转换。' : status)
         return <div key={file.id} className="resume-file-card">
           <FileText size={19} aria-hidden="true" />
-          <Tooltip title={file.name}><button type="button" className="resume-file-name"
-            disabled={file.status !== 'ready'} onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</button></Tooltip>
-          <Tooltip title={detail}><span className="shrink-0 text-muted">{status}</span></Tooltip>
+          <Tooltip title={file.name}><AntButton size="small" className="resume-file-name"
+            disabled={file.status !== 'ready'} onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
+          {file.status !== 'ready' && <Tooltip title={detail}><span className="shrink-0 text-muted">{status}</span></Tooltip>}
+          {reference?.id === file.id && <AntButton size="small" aria-label={`从本条消息移除 ${file.name}`}
+            icon={<X size={13} />} onClick={() => selectReference(undefined)} />}
           <Dropdown trigger={['click']} menu={{
-            items: [...actions, { key: 'remove', label: '移除', danger: true }],
+            items: [...actions, { key: 'remove', label: '删除文件', danger: true }],
             onClick: ({ key }) => {
               if (key === 'preview') (previewing ? closeDrawer() : show(file.id))
-              else if (key === 'reference') selectReference(wholeFile ? undefined : { id: file.id, name: file.name, blocks: [],
-                attachmentVersion: rewriteDocument?.source_id === file.id ? rewriteDocument.version : undefined })
-              else if (key === 'remove') {
-                if (!window.confirm(`移除「${file.name}」？`)) return
-                if (reference?.id === file.id) selectReference(undefined)
-                if (open === file.id) show('')
-                void control(file.id, key)
-              } else void control(file.id, key)
+              else if (key === 'remove') { setRemoveError(''); setRemoveTarget(file) }
+              else void control(file.id, key)
             },
-          }}><IconButton label={`${file.name} 操作`}><Ellipsis size={15} /></IconButton></Dropdown>
+          }}><AntButton size="small" aria-label={`${file.name} 操作`} icon={<Ellipsis size={15} />} /></Dropdown>
         </div>
       })}
     </div>
@@ -252,10 +308,23 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           const blocks = reference.blocks.filter(item => item.anchor !== block.anchor)
           selectReference(blocks.length ? { ...reference, blocks } : undefined)
         }}><span className="composer-tag-label" title={block.text}>{`P${block.page} · ${block.text.trim().replace(/\s+/g, ' ').slice(0, 120)}`}</span></Tag>)
-        : <Tag closable title={reference.name} onClose={event => { event.preventDefault(); selectReference(undefined) }}>
-          <span className="composer-tag-label">{`整份简历 · ${reference.name}${reference.attachmentVersion ? ' · v' + reference.attachmentVersion : ''}`}</span>
-        </Tag>}
+        : null}
     </div>}
+    <Modal title="从我的简历选择" open={libraryOpen} onCancel={() => setLibraryOpen(false)}
+      footer={<AntButton onClick={() => setLibraryOpen(false)}>取消</AntButton>}>
+      {libraryError ? <p role="alert">{libraryError}</p> : !library ? <p role="status">正在加载简历…</p>
+        : library.length === 0 ? <p>暂无可用简历，请上传文件。</p>
+        : <div className="resume-library-picker">{library.map(item =>
+          <AntButton key={item.id} title={item.name} icon={<FileText size={15} />} onClick={() => bind(item)}>
+            {item.name} · {item.version ? `v${item.version}` : '原版'}
+          </AntButton>)}</div>}
+    </Modal>
+    <Modal title="替换本条消息里的简历？" open={Boolean(replacement)} okText="确认替换" cancelText="取消"
+      onCancel={() => setReplacement(undefined)} onOk={() => { replacement?.(); setReplacement(undefined) }}>
+      <p>替换当前引用的「{reference?.name}」。原文件仍保存在我的简历中。</p>
+    </Modal>
+    {removeTarget && <DeleteResumeDialog name={removeTarget.name} pending={removing} error={removeError}
+      confirm={() => void remove()} close={() => setRemoveTarget(undefined)} />}
     {previewContainer && createPortal(selected ? <div className="resume-preview">
       {!selected.has_pdf && previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
       {error && <p role="alert">{error}</p>}
@@ -263,13 +332,13 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         <p className="text-xs">部分页面没有可提取的文字，只能预览这些页面。</p>}
       {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         versionUrl={rewriteDocument?.source_id === selected.id && rewriteDocument.sections.some(section => section.native_replacement)
-          ? `/api/rewrite/${encodeURIComponent(sessionId)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
+          ? `/api/rewrite/${encodeURIComponent(selectedSession)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
           : undefined}
         header={previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
         revision={rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined}
-        sections={rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
-        originalSections={rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
-        chunks={rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
+        sections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
+        originalSections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
+        chunks={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
         active={reference?.id === selected.id ? reference.section?.id : undefined}
         referenceForChat={section => {
           const blocks = (section.anchors ?? []).map(anchor => ({ anchor, text: section.title, page: section.page }))
@@ -288,7 +357,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         }} /> : rewriteDocument?.source_id === selected.id ? rewriteDocument.sections.map(section =>
           <section key={section.id}><h4>{section.title}</h4><AssistantReply text={section.text} /></section>)
           : draft?.source_id === selected.id && <AssistantReply text={draft.blocks.map(block => block.text).join('\n')} />}
-      {!selected.has_pdf && draft?.source_id === selected.id && (draft.blocks.length ?
+      {!selected.has_pdf && selectedSession === sessionId && draft?.source_id === selected.id && (draft.blocks.length ?
         <Button onClick={() => editDraft(selected.name, draft.blocks.map(block => block.text).join('\n'))}>编辑提取文本</Button> :
         <p>当前工件未提取到正文，可以在简历模块手动补录。</p>)}
     </div> : <div className="resume-preview-state">

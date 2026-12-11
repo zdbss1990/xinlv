@@ -1,9 +1,10 @@
+import { DeleteResumeDialog } from './DeleteResumeDialog'
 import { apiFetch } from '../../lib/api'
 import { useEffect, useRef, useState } from 'react'
 import { Dropdown } from 'antd'
 import type { RenderTask } from 'pdfjs-dist'
 import { Ellipsis, Pencil, Trash2, Upload } from 'lucide-react'
-import { Button, Empty, IconButton, Modal, PageTitle } from '../../components/ui'
+import { Button, Empty, IconButton, PageTitle } from '../../components/ui'
 import { openResumePdf } from './PdfPage'
 import { uploadFile } from './UploadPreview'
 
@@ -130,12 +131,8 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
         </footer>
       </article>)}
     </section>
-    {target && <Modal title="确认删除简历" description={`删除「${target.name}」后无法恢复。`}
-      close={() => { if (!deleting) setTarget(undefined) }}>
-      <div className="resume-delete-actions">
-        {deleteError && <p role="alert">{deleteError}</p>}
-        <Button autoFocus disabled={deleting} onClick={() => setTarget(undefined)}>取消</Button>
-        <Button className="button-danger" disabled={deleting} onClick={async () => {
+    {target && <DeleteResumeDialog name={target.name} pending={deleting} error={deleteError}
+      close={() => setTarget(undefined)} confirm={async () => {
           setDeleting(true)
           setDeleteError('')
           try {
@@ -151,8 +148,6 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
             setTarget(undefined)
           } catch (cause) { setDeleteError(String(cause)) }
           finally { setDeleting(false) }
-        }}>确认删除</Button>
-      </div>
-    </Modal>}
+        }} />}
   </section>
 }

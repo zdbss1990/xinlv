@@ -95,6 +95,27 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(self.client.get(src + "/pdf").status_code, 401, "Step 5 expected old Cookie revoked")
         print("OWN-PDF 5/5 Logout stopped the existing SSE and old Cookie → 401")
 
+    def test_workspace_library_attachment_uses_owner_and_explicit_selection(self):
+        self.registered_client(self.client, "library-owner")
+        self.registered_client(self.b, "library-other")
+        response = self.client.post("/api/uploads?session_id=original-chat",
+                                    files={"file": ("private.txt", b"Private resume evidence")}, headers=command())
+        self.assertEqual(response.status_code, 200, response.text)
+        source = response.json()["id"]
+        url = "/api/chat/new-chat/messages?stream=true"
+        sent = self.client.post(url, json={"text": "预览这份简历", "attachment": source}, headers=command())
+        self.assertEqual(sent.json()["reason"], "PREVIEW_AVAILABLE", sent.text)
+        self.assertEqual(sent.json()["attachment"], source)
+        history = self.client.get("/api/chat/new-chat/messages").json()
+        self.assertEqual(history[0]["file_name"], "private.txt")
+        self.assertTrue(history[0]["file_available"])
+        unbound = self.client.post(url, json={"text": "预览这份简历"}, headers=command())
+        self.assertEqual(unbound.json()["reason"], "ATTACHMENT_REQUIRED", unbound.text)
+        blocked = self.b.post("/api/chat/other-chat/messages?stream=true",
+                              json={"text": "预览这份简历", "attachment": source}, headers=command())
+        self.assertEqual(blocked.json()["reason"], "ATTACHMENT_UNAVAILABLE", blocked.text)
+        self.assertFalse(self.b.get("/api/chat/other-chat/messages").json()[0]["file_name"])
+
     def test_parallel_registration_normalizes_username(self):
         barrier = threading.Barrier(2, timeout=5)
         real_hash = accounts.PASSWORDS.hash

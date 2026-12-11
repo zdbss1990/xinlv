@@ -1,3 +1,4 @@
+import { Button as AntButton } from 'antd'
 import { apiFetch } from '../lib/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphones, House, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
@@ -110,6 +111,7 @@ export function App({ signOut }: { signOut: () => void }) {
   }, [bootstrapping, freshSession, initialSessionRetry, setSelected, setSessions])
   const [resumeInstruction, setResumeInstruction] = useState<{ text: string }>()
   const clearResumeInstruction = useCallback(() => setResumeInstruction(undefined), [])
+  const [attachmentBusy, setAttachmentBusy] = useState(false)
   const [resumeReference, selectResumeReference] = useState<ResumeReference>()
   const [sidebarExpanded, setSidebarExpanded] = useState(false)
   const [previewRevision, setPreviewRevision] = useState(0)
@@ -295,6 +297,7 @@ export function App({ signOut }: { signOut: () => void }) {
   const addLearning = (task: LearningTask) => setTasks(current => current.some(item => item.title === task.title) ? current : [...current, task])
   const selectSession = (id: string) => {
     setSlots(defaultSlots)
+    setAttachmentBusy(false)
     selectResumeReference(undefined)
     clearResumeInstruction()
     setRequestedPreview(undefined)
@@ -326,9 +329,8 @@ export function App({ signOut }: { signOut: () => void }) {
       selectSession(id)
     } catch (error) { setChatError(String(error)) }
   }
-  const send = async (text: string, files: string[]) => {
+  const send = async (text: string) => {
     if (sending) throw new Error('上一轮正在提交')
-    if (files.length) throw new Error('请通过「导入简历」上传后，点击「用于下一条消息」。')
     setChatError('')
     setSending(true)
     try {
@@ -398,11 +400,11 @@ export function App({ signOut }: { signOut: () => void }) {
     </aside>
     <main className="workspace flex min-h-0 min-w-0 flex-col">
       <header className="topbar flex items-center justify-end gap-3">
-        <Button tone="quiet" aria-expanded={drawer === 'resume'} onClick={() => toggle('resume')}><FileText size={17} />我的简历</Button>
-        {import.meta.env.DEV && <a className="qa-link" href="?acceptance">研发验收</a>}
-        <Button tone="quiet" onClick={signOut}>退出登录</Button>
+        <AntButton size="small" icon={<FileText size={15} />} aria-expanded={drawer === 'resume'} onClick={() => toggle('resume')}>我的简历</AntButton>
+        {import.meta.env.DEV && <AntButton size="small" href="?acceptance">研发验收</AntButton>}
+        <AntButton size="small" onClick={signOut}>退出登录</AntButton>
         <span className="top-separator" aria-hidden="true" />
-        <Button tone="quiet" aria-expanded={drawer === 'queue'} onClick={() => toggle('queue')}><ClipboardList size={17} />待投清单<span className="count">{queued}</span></Button>
+        <AntButton size="small" icon={<ClipboardList size={15} />} aria-expanded={drawer === 'queue'} onClick={() => toggle('queue')}>待投清单<span className="count">{queued}</span></AntButton>
       </header>
       <input hidden ref={resumeFile} aria-label="选择简历文件" type="file" accept=".txt,.md,text/plain,text/markdown" onChange={event => {
         const file = event.currentTarget.files?.[0]
@@ -415,12 +417,13 @@ export function App({ signOut }: { signOut: () => void }) {
         {page === 'workspace' && bootstrapping ? <div className="storage-alert" role="status">
           {initialSessionError || '正在准备对话…'}
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
-        </div> : page === 'workspace' ? <div className="chat-layout flex min-h-0 min-w-0 flex-col">
+        </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
           <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={toolbar => <UploadPreview toolbar={toolbar} key={session.id} sessionId={session.id}
-              input={workspaceResumeFile} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
+            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions) => <UploadPreview toolbar={toolbar} conditions={conditions}
+              historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()} key={session.id} sessionId={session.id}
+              input={workspaceResumeFile} setAttachmentBusy={setAttachmentBusy} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
               addInstruction={text => setResumeInstruction({ text })} revision={previewRevision}
               requestedPreview={requestedPreview}

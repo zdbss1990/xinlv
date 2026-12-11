@@ -1,7 +1,8 @@
+import { DeleteResumeDialog } from './DeleteResumeDialog'
 import { useState } from 'react'
 import { FileText, Trash2 } from 'lucide-react'
 import { Card } from 'antd'
-import { Button, Empty, IconButton, Modal, PageTitle } from '../../components/ui'
+import { Button, Empty, IconButton, PageTitle } from '../../components/ui'
 
 export type Resume = { id: string; title: string; body: string; version?: number }
 export const exampleResumes: Resume[] = [
@@ -55,11 +56,8 @@ export function Resumes({ resumes, save, remove, initialDraft, importResume }: {
           <article className="resume-paper"><h2>{resume.title}</h2><p>{resume.body}</p></article></> : <Empty>{resumes.length ? '请选择简历。' : '新建或导入简历后可在这里预览。'}</Empty>}
       </section>
     </div>
-    {pendingDelete && <Modal title="确认删除简历" description={`删除「${pendingDelete.title}」后无法恢复。`} close={() => setPendingDelete(undefined)}>
-      <div className="resume-delete-actions">
-        {mutationError && <p role="alert">{mutationError}</p>}
-        <Button autoFocus onClick={() => setPendingDelete(undefined)}>取消</Button>
-        <Button className="button-danger" disabled={pending} onClick={async () => {
+    {pendingDelete && <DeleteResumeDialog name={pendingDelete.title} pending={pending} error={mutationError}
+      close={() => setPendingDelete(undefined)} confirm={async () => {
           setPending(true)
           setMutationError('')
           try { await remove(pendingDelete) }
@@ -71,8 +69,6 @@ export function Resumes({ resumes, save, remove, initialDraft, importResume }: {
             setSelected((resumes[index + 1] ?? resumes[index - 1])?.id)
           }
           setPendingDelete(undefined)
-        }}>确认删除</Button>
-      </div>
-    </Modal>}
+        }} />}
   </section>
 }

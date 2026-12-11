@@ -11,7 +11,7 @@ from fastapi import Depends, APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from chat import Turn, model_messages, respond
+from chat import Turn, model_messages, respond, source_row
 from model_gateway import ModelGatewayError, stream_chat_completion
 from profiles import conversation_reply, interview_context
 
@@ -58,15 +58,6 @@ def finish(conn, row, status, reason, reply, **fields):
     return transition(conn, row, status, reason, **fields)
 
 
-def source_row(conn, session, attachment):
-    return conn.execute("""SELECT r.status,r.removed,r.name,r.generation,a.blocks,d.resume_id,l.active_version,l.deleted
-           FROM artifacts a JOIN runs r ON r.id=a.run_id
-           LEFT JOIN rewrite_documents d ON d.source_id=a.run_id
-           LEFT JOIN resume_library l ON l.id=d.resume_id
-           WHERE r.session_id=? AND r.id=? AND (d.resume_id IS NULL OR
-           l.owner_user_id=(SELECT owner_user_id FROM sessions WHERE id=r.session_id))""", (session, attachment)).fetchone()
-
-
 def accept(session, request, key, actor):
     from app import db, replay
     text = request.text.strip()
@@ -81,7 +72,7 @@ def accept(session, request, key, actor):
         if existing:
             return existing
         source = source_row(conn, session, request.attachment) if request.attachment else None
-        route, reason, reply, _ = respond(conn, session, request)
+        route, reason, reply, _ = respond(conn, session, request, allow_library=True)
         version = request.attachment_version
         if version is None and source:
             version = source["active_version"] or 0
@@ -177,12 +168,10 @@ def build_input(conn, row):
             raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "附件版本已变化，请重新选择。")
         if row["name"] == "clarify":
             turn = Turn(text=text, attachment=refs["attachment"], anchors=refs["anchors"])
-            _, reason, reply, _ = respond(conn, row["session_id"], turn)
+            _, reason, reply, _ = respond(conn, row["session_id"], turn, allow_library=True)
             if reason == "PREVIEW_AVAILABLE":
                 finish(conn, row, "succeeded", reason, reply, attachment=refs["attachment"])
                 return None
-            if reason == "PATCH_UNAVAILABLE":
-                raise ModelGatewayError(reason, reply)
         return model_messages([], text, evidence_for(conn, source, refs))
     history = []
     for message_id in refs.get("history", []):
