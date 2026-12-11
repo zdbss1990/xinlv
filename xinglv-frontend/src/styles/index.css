@@ -605,7 +605,8 @@
 .account-password { display: block; position: relative; }
 .account-password input { padding-right: 58px; }
 .account-password button { position: absolute; right: 10px; top: 11px; font-size: 12px; }
-.account-dialog .account-forgot { display: block; margin: -4px 0 12px auto; }
+.account-dialog input[aria-invalid="true"] { border-color: #c53030; }
+.account-field-error { display: block; color: #b42318; font-size: 12px; font-weight: 400; margin-top: 6px; }
 .account-dialog .account-primary { display: block; margin-top: 16px; background: #1954ed; color: #fff; width: 100%; border-radius: 8px; padding: 11px; font-weight: 600; }
 .account-footer { text-align: center; margin-top: 19px; }
 .account-message { margin: 10px 0; color: #41516f; overflow-wrap: anywhere; }

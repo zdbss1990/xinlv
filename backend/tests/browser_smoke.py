@@ -8,9 +8,9 @@ import tempfile
 import fitz
 from playwright.sync_api import sync_playwright
 
-email, password = os.getenv("XINGLV_TEST_EMAIL"), os.getenv("XINGLV_TEST_PASSWORD")
-if not email or not password:
-    print("未验证：需要隔离测试环境的 XINGLV_TEST_EMAIL、XINGLV_TEST_PASSWORD。")
+username, password = os.getenv("XINGLV_TEST_USERNAME"), os.getenv("XINGLV_TEST_PASSWORD")
+if not username or not password:
+    print("未验证：需要隔离测试环境的 XINGLV_TEST_USERNAME、XINGLV_TEST_PASSWORD。")
     sys.exit(77)
 root = Path(__file__).resolve().parents[2]
 extension = root / "Xinglv-Chrome-Extension"
@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as profile, sync_playwright() as playwright:
     print("EXTENSION_SERVICE_WORKER", worker.url)
     page = context.pages[0]
     page.goto(os.getenv("XINGLV_TEST_URL", "http://127.0.0.1:5173"))
-    page.get_by_label("邮箱", exact=True).fill(email)
+    page.get_by_label("用户名", exact=True).fill(username)
     page.get_by_label("密码", exact=True).fill(password)
     page.get_by_role("button", name="登录", exact=True).click()
     page.get_by_role("button", name="退出登录", exact=True).wait_for()

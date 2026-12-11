@@ -1,4 +1,4 @@
-"""Run real Chromium/Vite/FastAPI with an isolated identity fixture and SQLite."""
+"""Run real Chromium/Vite/FastAPI with local username authentication and an isolated SQLite database."""
 import os
 import shutil
 import socket
@@ -16,9 +16,7 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.update(XINGLV_ENV="test", XINGLV_ACCEPTANCE="1")
-import accounts
 import app
-from test_accounts import TestIdentity
 from access import COOKIE
 
 try:
@@ -38,8 +36,8 @@ def free_socket():
     return sock
 
 
-def sign_in(page, email):
-    page.get_by_label("邮箱").fill(email)
+def sign_in(page, username):
+    page.get_by_label("用户名", exact=True).fill(username)
     page.get_by_label("密码", exact=True).fill("example-password")
     page.get_by_role("button", name="登录", exact=True).click()
     page.get_by_role("button", name="退出登录", exact=True).wait_for()
@@ -55,16 +53,12 @@ with sync_playwright() as p:
         print("未验证：未安装 Chromium。可设置 CHROMIUM_PATH 或安装 Playwright Chromium。")
         raise SystemExit(77)
     with tempfile.TemporaryDirectory(prefix="xinglv-browser-") as temp:
-        provider = TestIdentity()
-        provider.register("browser-a@example.test", "example-password")
-        provider.register("browser-b@example.test", "example-password")
         with free_socket() as backend_socket, free_socket() as web_socket:
             api_port, web_port = backend_socket.getsockname()[1], web_socket.getsockname()[1]
             web_socket.close()
             url = f"http://127.0.0.1:{web_port}"
             backend = uvicorn.Server(uvicorn.Config(app.app, log_level="warning"))
-            with patch.object(app, "DATABASE", str(Path(temp) / "browser.sqlite3")), \
-                 patch.object(accounts, "identity_provider", return_value=provider):
+            with patch.object(app, "DATABASE", str(Path(temp) / "browser.sqlite3")):
                 thread = threading.Thread(target=backend.run, kwargs={"sockets": [backend_socket]}, daemon=True)
                 thread.start()
                 web = subprocess.Popen(["node", str(vite), "--host", "127.0.0.1", "--port", str(web_port), "--strictPort"],
@@ -90,9 +84,14 @@ with sync_playwright() as p:
                         page.get_by_role("dialog", name="登录行履").wait_for()
                         assert not private_calls, f"Expected no private requests before login, got {private_calls}"
                         page.get_by_role("button", name="注册", exact=True).click()
-                        page.get_by_label("确认密码").wait_for()
-                        page.get_by_role("button", name="返回登录", exact=True).click()
-                        sign_in(page, "browser-a@example.test")
+                        def fill_registration(tab, name):
+                            tab.locator("#account-username").fill(name)
+                            tab.get_by_label("密码", exact=True).fill("example-password")
+                            tab.get_by_label("确认密码").fill("example-password")
+                            tab.get_by_role("button", name="注册", exact=True).click()
+
+                        fill_registration(page, "browser-a")
+                        page.get_by_role("button", name="退出登录", exact=True).wait_for()
                         print("AUTH-01 Chromium: 未登录仅弹窗，注册表单可切换，登录后进入工作台。")
                         with fitz.open() as pdf:
                             pdf.new_page().insert_text((50, 60), "Private browser test")
@@ -108,7 +107,15 @@ with sync_playwright() as p:
                         assert a.request.get(url + path).body() == original
                         other = b.new_page()
                         other.goto(url)
-                        sign_in(other, "browser-b@example.test")
+                        other.get_by_role("button", name="注册", exact=True).click()
+                        fill_registration(other, "BROWSER-A")
+                        other.locator("#account-username-error").get_by_text("已注册", exact=True).wait_for()
+                        assert other.locator("#account-username").get_attribute("aria-invalid") == "true"
+                        fill_registration(other, "browser-b")
+                        other.get_by_role("button", name="退出登录", exact=True).wait_for()
+                        other.get_by_role("button", name="退出登录", exact=True).click()
+                        sign_in(other, "browser-b")
+                        print("AUTH-02 Chromium: 大小写重复用户名在输入框下显示「已注册」。")
                         assert b.request.get(url + path).status == 404
                         stale = next(c["value"] for c in a.cookies() if c["name"] == COOKIE)
                         page.get_by_role("button", name="退出登录", exact=True).click()

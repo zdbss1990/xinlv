@@ -1,53 +1,50 @@
 # 行履 To C 账号与结构化用户档案技术设计
 
-基线：`zdbss1990/xinlv` 的 `workspace-integration`，`69f3f523e6c06e446b899659f4585e557a927d28`。本文是实施前契约，SQL、路由、字段和流程均为拟议内容，除非明确标为现状。
+基线：`zdbss1990/xinlv` 的 `workspace-integration`，`69f3f523e6c06e446b899659f4585e557a927d28`。既有账号实现基线为 `b340d12`。本版首选本地用户名和密码，取代 v8 的邮箱身份方案。
 
 ## 1. 现状、范围与选型
 
 | 领域 | 基线现状 | 首版拟新增或调整 |
 | --- | --- | --- |
-| 账户入口 | 已有[登录稿](images/account-login-modal.png)与[注册稿](images/account-registration-modal.png)。工作台尚无账户认证路由 | 未登录默认显示邮箱和密码弹窗，支持邮箱验证、登录、退出、验证邮件重发和找回密码。注册提交后先显示查收邮件，验证成功再进入 |
-| 数据库 | `backend/001.sql` 至 `007.sql`；`backend/app.py` 启动时按 `user_version` 应用迁移，连接启用外键，启动启用 WAL | 保留 SQLite。拟新增 `008.sql`，迁移脚本及路由在后续实现 |
+| 账户入口 | [原登录稿](images/account-login-modal.png)和[原注册稿](images/account-registration-modal.png)提供样式参考 | 复用弹窗，改为用户名与密码。注册成功立即登录，用户名重复时在字段下显示「已注册」 |
+| 数据库 | React、FastAPI 与 SQLite，已有关联账号、会话、档案和归属的 v8 迁移 | v9 单独新增本地凭据表，保留 v8 普通业务记录和历史身份数据 |
 | 资源归属 | 已有聊天会话级附件校验，缺用户级归属；上传历史按客户端传入的会话 ID 集合查询 | 通过登录主体做资源和操作鉴权。账号与聊天会话分别建模 |
 | 档案与长期偏好 | 无持久化的用户结构化档案 | 用户可通过对话查看、修改或清除记忆。首版沿用对话界面和现有设置入口，无需新增档案卡页面 |
 | Chrome 扩展 | 独立扩展及本地能力 | 保留安装检测。账号绑定与手机号、短信、团队角色均暂缓 |
 | 本期边界 | 已有会话、Run 和 SSE | 只定义与账号、资料归属和上下文输入有关的边界。会话摘要、滑动窗口、向量记忆和后续 Agent 工作流另议 |
 
-身份服务候选为 **Supabase Auth**，负责邮箱账号唯一性、密码存储和验证、发信和一次性邮箱凭据。FastAPI 通过适配器调用服务，维护行履用户、网页会话、资源归属和长期设置。应用库不保存供应商令牌、密码或邮件凭据。验证或重置所需供应商授权只在该请求内存中使用。当前 SQLite 与身份服务存储独立。测试邮件可使用受支持的测试地址，对外发信需验证自定义 SMTP 和送达。
+FastAPI 在同站 API 下验证本地用户名和密码，不依赖外部身份或发信服务。用户名去掉首尾空格后只允许 3–32 位英文大小写字母、数字、下划线和连字符，入库时转小写并唯一。密码采用 Argon2id，注册与密码登录保留 SQLite 原子限流和进程级密码计算并发上限。
 
-站内采用同源 API，生产环境通过 HTTPS 下发 `__Host-xinglv_session`，属性为 `Path=/; Secure; HttpOnly; SameSite=Lax`，不设 Domain。会话值为服务端生成的 32 字节随机数，库里存摘要。状态变更请求校验 Origin，使用 JSON 和同源自定义请求头，Cookie 鉴权的变更加校验绑定会话的 CSRF 值。匿名表单和邮箱回调提交也执行 Origin 检查，回跳采用固定站内地址。邮件凭据通过 URL fragment 进入页面，前端读取后立即清除地址栏，不使用请求查询参数传递。敏感响应设置 `Cache-Control: no-store`。邮箱链接进入站内页面后，由用户点击确认或提交新密码触发 POST，GET 页面加载不消耗凭据。邮件链接页设 `Referrer-Policy: no-referrer`，不加载第三方资源，隐藏并清理地址栏令牌，不记录凭据、邮箱链接参数或 Cookie。相同邮箱不作为跨身份服务合并账户的凭证。
+站内采用同源 API，生产环境通过 HTTPS 下发 `__Host-xinglv_session`，属性为 `Path=/; Secure; HttpOnly; SameSite=Lax`，不设 Domain。会话值为服务端生成的 32 字节随机数，库里存摘要。状态变更请求校验 Origin，使用 JSON 和同源自定义请求头，Cookie 鉴权的变更加校验绑定会话的 CSRF 值。匿名注册和登录同样检查 Origin。敏感响应设置 `Cache-Control: no-store`。密码、凭据哈希和 Cookie 不进入业务日志。
 
-参考：[邮箱密码与恢复](https://supabase.com/docs/guides/auth/passwords) · [发信限制](https://supabase.com/docs/guides/auth/auth-smtp) · [OWASP 会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) · [OWASP 资源鉴权](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+参考：[OWASP 密码存储](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) · [OWASP 会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) · [OWASP 资源鉴权](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
 ## 2. SQLite 逐表逐字段
 
 时间统一为 UTC Unix 秒，示例使用整数。下表中「无」指必须由写入方显式提供，「NULL」表示允许为空。个人数据和凭据派生值不进通用日志。注销事务和个人资料法定保留期限另行定稿，账号注销前先撤销会话和业务访问。
 
-### 2.1 `users` 与 `user_identities`
+### 2.1 `users` 与 `local_credentials`
 
-账号模块。前者是资源归属的根。后者由服务方主体唯一映射到本地账户，账号删除时级联清理身份。业务资源归属引用采用 RESTRICT，删除账号前需先按产品策略处理个人资源。
+账号模块。`users` 是归属主体，`local_credentials` 是本地认证凭据。历史 `user_identities`、重置字段和恢复表保留供迁移追溯，本版不再从这些表取得登录身份。业务资源归属引用采用 RESTRICT。
 
 | 表名 | 字段 | SQLite 类型 | 空值／默认 | 约束与索引 | 来源、修改者、读写时机 | 敏感性／清理 | 示例 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | users | id | TEXT | 非空／无 | PK | 后端首次验证身份时生成，每次鉴权读取 | 私有标识，账号清理末尾删除 | `u_01` |
 | users | status | TEXT | 非空／active | active 或 disabled | 账号服务创建或停用，每次鉴权读取 | 私有状态，随账号删除 | `active` |
-| users | session_epoch | INTEGER | 非空／0 | ≥0 | 认证服务在密码重置开始时递增，签发和鉴权读取 | 内部状态，随账号删除 | `2` |
-| users | reset_state | TEXT | 非空／idle | idle、pending 或 unknown | 密码恢复服务条件更新，登录／签发检查 | 内部状态，随账号删除 | `idle` |
-| users | reset_operation_id | TEXT | 可空／NULL | 与 reset_state 一致，指向当前操作的逻辑引用 | 恢复事务领取时写，确认结果后清除 | 私有操作标识，以恢复审计策略保留 | `rop_01` |
+| users | session_epoch | INTEGER | 非空／0 | ≥0 | 新会话保存并核对当前代次，后续需要整体撤销时可递增 | 内部状态，随账号删除 | `0` |
 | users | profile_seq | INTEGER | 非空／0 | ≥0 | 档案服务在接受显式设置或接收用户消息时分配顺序 | 内部状态，随账号删除 | `41` |
 | users | created_at | INTEGER | 非空／无 | ≥0 | 后端创建时写，支持账户展示 | 私有元数据，随账号删除 | `1797000000` |
-| user_identities | provider | TEXT | 非空／无 | 联合 PK，非空字符串 | 由后端配置确定，验证与登录后读取 | 内部标识，随账号级联 | `supabase` |
-| user_identities | provider_subject | TEXT | 非空／无 | 联合 PK，非空字符串 | 经验证的供应商响应写入，用于映射 | 私有标识，随账号级联 | `sub_ab12` |
-| user_identities | user_id | TEXT | 非空／无 | FK → users，UNIQUE(user_id, provider) | 首次验证映射时写，只允许后端维护 | 私有标识，随账号级联 | `u_01` |
-| user_identities | email | TEXT | 非空／无 | 非空字符串，用于显示及本地预读索引 | 来自已验证响应，登录时同步变更 | 个人信息，随账号级联 | `user@example.com` |
-| user_identities | email_lookup | TEXT | 非空／无 | INDEX(provider, email_lookup) | 同供应商规则规范化，用于登录前读取会话代次 | 个人信息，随账号级联 | `user@example.com` |
-| user_identities | verified_at | INTEGER | 非空／无 | ≥0 | 首次观察到供应商确认邮箱已验证时写，邮箱更新则重设 | 私有元数据，随账号级联 | `1797000000` |
 
-`email_lookup` 只用于登录前记录已有本地账号及代次。登录后仍按供应商主体核对关联。如果登录前没有可靠匹配，供应商返回的主体却已关联旧账号，要求重新发起登录并刷新代次，避免跨过正在发生的重置。首登的本地创建事务按主体唯一约束取得同一个账号。
+| local_credentials | user_id | TEXT | 非空／无 | PK、FK → users | 后端注册时在同事务绑定 | 私有标识，随账号级联删除 | `u_01` |
+| local_credentials | username | TEXT | 非空／无 | UNIQUE，3–32 位小写 ASCII 字母、数字、下划线和连字符 | 注册时规范化写入，登录精确查询 | 登录标识，随账号级联删除 | `demo_user` |
+| local_credentials | password_hash | TEXT | 非空／无 | 非空 | 后端哈希后保存，登录验证时读取 | 凭据派生值，不返回或记录，随账号删除 | `$argon2id$…` |
+| local_credentials | created_at | INTEGER | 非空／无 | ≥0 | 注册时后端写入 | 私有元数据，随账号删除 | `1797000000` |
 
-### 2.2 `auth_sessions`、`auth_recoveries`、`auth_request_limits`
+v8 邮箱账号和资料继续绑定原 `user_id`；未绑定本地凭据的历史账号不受理新登录，其旧 Cookie 无法访问私有业务。新注册不认领历史身份或资源。
 
-均属认证模块。会话撤销、过期和代次检查在查询时生效。恢复表只记已尝试的本地操作，验证邮箱链接主要由供应商单次消费，因此无需本地邮箱凭据表。恢复结果不确定时保留状态，不按普通过期记录删除。会话和恢复随账号级联，限流桶按窗口后台清理。
+### 2.2 `auth_sessions` 与 `auth_request_limits`
+
+会话撤销、过期、用户状态和代次在读取时核对。注册与登录按来源 IP 和规范化用户名原子计数；过期桶清理。v8 的 `auth_recoveries` 保留历史数据，本版不读写。
 
 | 表名 | 字段 | SQLite 类型 | 空值／默认 | 约束与索引 | 来源、修改者、读写时机 | 敏感性／清理 | 示例 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -56,16 +53,11 @@
 | auth_sessions | session_epoch | INTEGER | 非空／无 | ≥0 | 签发时复制当前代次，鉴权比对 | 内部状态，随会话删除 | `2` |
 | auth_sessions | created_at | INTEGER | 非空／无 | ≥0 | 后端签发时写 | 私有元数据，随会话删除 | `1797000000` |
 | auth_sessions | expires_at | INTEGER | 非空／无 | > created_at，INDEX | 签发时计算，鉴权与清理读取 | 私有元数据，随会话删除 | `1797604800` |
-| auth_sessions | revoked_at | INTEGER | 可空／NULL | ≥ created_at | 退出或重置时写，鉴权读取 | 私有元数据，随会话删除 | `NULL` |
-| auth_recoveries | operation_id | TEXT | 非空／无 | PK | 后端领取重置操作时生成，结果对账读取 | 私有标识，终态按保留期清除 | `rop_01` |
-| auth_recoveries | user_id | TEXT | 非空／无 | FK → users，INDEX(user_id, state) | 供应商验证恢复凭据后取得主体并映射，在领取时写 | 私有标识，随账号删除 | `u_01` |
-| auth_recoveries | state | TEXT | 非空／pending | pending、succeeded、failed 或 unknown | 后端领取后按供应商确证更新，异常恢复读取 | 内部状态，未决时保留 | `unknown` |
-| auth_recoveries | started_at | INTEGER | 非空／无 | ≥0 | 领取时写，监控未决耗时 | 私有元数据，随操作清理 | `1797000000` |
-| auth_recoveries | updated_at | INTEGER | 非空／无 | ≥ started_at | 状态变更时写，处理未决和清理 | 私有元数据，随操作清理 | `1797000008` |
+| auth_sessions | revoked_at | INTEGER | 可空／NULL | ≥ created_at | 退出时写，鉴权读取 | 私有元数据，随会话删除 | `NULL` |
 | auth_settings | key | TEXT | 非空／无 | PK | 后端服务生成或查密钥时用。固定为 rate_secret 或 profile_hmac | 内部配置键，随数据库安全归档 | `rate_secret` |
 | auth_settings | value | TEXT | 非空／无 | 单键唯一由主键保障 | SQLite 随机值，限流和幂等摘要使用，运行时不输出 | 密钥，只由后端读取并随数据库保护 | 64 位十六进制值 |
-| auth_request_limits | action | TEXT | 非空／无 | 联合 PK，枚举 | FastAPI 确认当前动作后写 | 内部元数据，窗口到期清理 | `password_forgot` |
-| auth_request_limits | subject_digest | TEXT | 非空／无 | 联合 PK，长度 64 | 以服务端密钥分别对规范化邮箱、可信来源 IP 做 HMAC，校验并计数 | 可关联的派生信息，窗口到期清理 | 64 位十六进制摘要 |
+| auth_request_limits | action | TEXT | 非空／无 | 联合 PK，枚举 | FastAPI 确认当前动作后写 | 内部元数据，窗口到期清理 | `register` |
+| auth_request_limits | subject_digest | TEXT | 非空／无 | 联合 PK，长度 64 | 以服务端密钥分别对规范化用户名、可信来源 IP 做 HMAC，校验并计数 | 可关联的派生信息，窗口到期清理 | 64 位十六进制摘要 |
 | auth_request_limits | window_start | INTEGER | 非空／无 | 联合 PK，INDEX 用于清理 | 服务端算窗口开始，限流时读写 | 内部元数据，窗口到期清理 | `1797000000` |
 | auth_request_limits | attempt_count | INTEGER | 非空／1 | ≥1 | 服务端事务内原子增加 | 内部元数据，窗口到期清理 | `2` |
 
@@ -118,9 +110,9 @@
 
 岗位筛选的长期条件可用来回显待确认值。未经本次选择的城市、薪资、通勤不静默成为硬筛条件，以适配当前空词槽的产品语义。主目标岗位可以作为面试计划的方向默认值。个人档案不会授予文档访问权限，也不会替代本轮选择简历版本或 JD。
 
-### 2.6 拟议 SQLite DDL
+### 2.6 SQLite DDL
 
-以下是当前实现的 `008.sql`，基于现有 `007.sql`。执行端须已打开 `foreign_keys`。下列 ALTER 只加可空归属，旧数据后续按可信映射核对。
+以下先保留历史 `008.sql`，用于说明从 v7 升级所需的结构。邮箱相关表与列属于历史结构。执行端须已打开 `foreign_keys`。下列 ALTER 只加可空归属，旧数据后续按可信映射核对。
 
 ```sql
 BEGIN IMMEDIATE;
@@ -225,7 +217,22 @@ PRAGMA user_version=8;
 COMMIT;
 ```
 
-`reset_operation_id` 与恢复记录的同主体关系由领取和完成事务验证，完成时限定 `users.id` 与 `reset_operation_id` 同时匹配，避免旧恢复操作解锁新操作。
+当前本地账号迁移 `009.sql`：
+
+```sql
+BEGIN IMMEDIATE;
+
+CREATE TABLE local_credentials (
+  user_id TEXT NOT NULL PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  username TEXT NOT NULL UNIQUE
+    CHECK (length(username) BETWEEN 3 AND 32 AND username NOT GLOB '*[^a-z0-9_-]*'),
+  password_hash TEXT NOT NULL CHECK (length(password_hash) > 0),
+  created_at INTEGER NOT NULL CHECK (created_at >= 0)
+);
+
+PRAGMA user_version=9;
+COMMIT;
+```
 
 ## 3. 档案生命周期与冲突
 
@@ -256,30 +263,20 @@ UI 的 `expected_revision` 先于分配序号校验，避免旧页面在较晚�
 
 请求类型为 JSON。除特殊情况外，失败返回 `{"code":"PROFILE_VERSION_CONFLICT","trace_id":"tr_01"}` 一类结构。经认证的冲突可带最新版本号；`429` 带 `Retry-After`。认证过期用 `401`，访问别人的资源或无归属旧资源统一 `404`，来源或 CSRF 校验失败用 `403`，字段格式错误用 `422`。后端依据已验证会话取得用户 ID，接口无需接收客户端指定的用户 ID。
 
-账号成功响应中的 `user` 只包含当前用户 ID 和可显示邮箱。`GET /api/auth/me` 还返回用于变更请求的会话绑定 CSRF 值，前端内存持有。浏览器同时维护多个标签页时，各页收到退出通知后关闭流并清空私有数据，服务端撤销是最终依据。
+账号成功响应只返回用户 ID、用户名及当前会话的 CSRF 值。邮箱验证、重发、找回和重置路由退出本版。
 
 | 方法与路径 | 鉴权及实际请求字段 | 成功示例 | 错误与前端表现 | 幂等及并发 |
 | --- | --- | --- | --- | --- |
-| `POST /api/auth/register` | 匿名同源，`email:string, password:string`。确认密码只在表单内校对 | `202 {"status":"check_email"}` | `422 INVALID_INPUT` 标字段；邮箱已存在仍显示查收邮件；`429 RATE_LIMITED` 显示重试时间；`503 AUTH_UNAVAILABLE` 显示稍后重试 | 供应商处理重复邮箱，应用邮箱与 IP 限流。供应商超时不自动重复发信 |
-| `POST /api/auth/email/resend` | 匿名同源，`email:string` | `202 {"status":"check_email"}` | 已注册与未知邮箱统一提示；`429` 显示冷却，`503` 显示发信暂不可用 | 注册和重发共享邮箱发信冷却预算，同时应用各自的动作限流 |
-| `POST /api/auth/email/verify` | 匿名同源，`verification_token:string`，用途由入口固定，不接受指定用户 | `200 {"user":{"id":"u_01","email":"user@example.com"}}` 并设置 Cookie。若已存在本地账号只返回 `200 {"status":"verified_sign_in_required"}` | `400 LINK_INVALID_OR_USED` 显示重发入口；`429` 等待；`503` 提示先试登录或重发 | 供应商一次消费，首次本地用户按主体唯一性创建。回调已消费而本地未完成时，可用账号密码重新登录建立映射 |
-| `POST /api/auth/login` | 匿名同源，`email:string, password:string` | `200 {"user":{"id":"u_01","email":"user@example.com"}}`，下发新 Cookie | `401 INVALID_CREDENTIALS` 统一提示。只有正确密码并确认未验证时显示 `403 EMAIL_UNVERIFIED` 并可重发；`409 SIGN_IN_RETRY` 重新登录；`429` 提示等候；`503` 暂不可用 | 重复登录允许独立本地会话。提交前检查供应商主体、重置状态和代次，迟到的旧认证结果不得签发有效会话 |
-| `GET /api/auth/me` | 有效 Cookie，无请求体 | `200 {"user":{"id":"u_01","email":"user@example.com"},"csrf_token":"<session-bound-value>"}` | `401 AUTH_REQUIRED` 显示登录；`503` 或超时显示重试，保留网络错误语义 | 只读，过期、撤销或旧代次立即拒绝 |
-| `POST /api/auth/logout` | 同源；有效 Cookie 时核对 CSRF，无请求体 | `204`，撤销当前会话并清 Cookie | `403 CSRF_INVALID` 提示刷新；网络错误显示可重试 | 相同会话重复撤销返回 `204`，不存在或已失效会话也清 Cookie；不影响其他有效设备会话 |
-| `POST /api/auth/password/forgot` | 匿名同源，`email:string` | `202 {"status":"check_email"}` | 统一显示查收邮件；`422` 校验；`429` 冷却；`503` 稍后重试 | 按邮箱和 IP 原子限流，供应商返回未知状态时不立即补发 |
-| `POST /api/auth/password/reset` | 同源，`recovery_token:string, new_password:string`。邮件落地页提交一次，确认密码不发送 | `204`，返回登录表单 | `400 LINK_INVALID_OR_USED` 请求新链接；`409 RESET_IN_PROGRESS` 显示正在处理或待确认；`422` 定位密码；`429` 冷却；`503 RESET_OUTCOME_UNKNOWN` 提示状态待确认 | 供应商令牌一次消费。本地按账号条件领取，将授权仅在此请求内存使用。旧会话先失效，最终结果按操作 ID 条件提交 |
+| `POST /api/auth/register` | 匿名同源，`username:string, password:string`。确认密码只在前端校对 | `201`，返回用户摘要及 CSRF，设置 Cookie，立即进入工作台 | `409 USERNAME_TAKEN` 在用户名框下显示「已注册」；`422` 校验输入；`429` 显示等待时间 | 用户与凭据同事务写入；唯一约束防止并发重复注册，冲突时回滚新用户 |
+| `POST /api/auth/login` | 匿名同源，`username:string, password:string` | `200`，返回用户摘要及 CSRF，设置 Cookie | 用户名不存在、密码错误统一 `401 INVALID_CREDENTIALS`；`429` 限流 | 按规范化用户名精确查询，Argon2id 校验在写事务之外，签发时复核账号和凭据 |
+| `GET /api/auth/me` | 有效 Cookie | `200 {"user":{"id":"u_01","username":"demo_user"},"csrf_token":"<session-bound-value>"}` | `401` 显示登录；网络失败可重试 | 只读，过期、撤销和非本地账号会话均拒绝 |
+| `POST /api/auth/logout` | 同源，已登录时附 CSRF | `204`，撤销会话并清 Cookie | `403` 提示刷新，无响应可重试 | 重复退出可安全执行 |
+
 | `GET /api/me/profile-card` | 登录 Cookie，可选 `keys`，只接受注册键；省略时读取档案 | `200 {"fields":{"interview.language":{"state":"set","value":"zh-CN","effective_value":"zh-CN","revision":3,"source":"conversation"}}}` | `401` 登录；`422 UNKNOWN_FIELD` 检查请求；`503` 重试 | 只读快照。不把默认值反写成用户设置 |
 | `PUT /api/me/profile-card/fields/{key}` | 登录 Cookie、CSRF、`Idempotency-Key`；`operation:set或append, value, expected_revision:int` | `200 {"status":"applied","key":"interview.language","revision":4}` | `409 PROFILE_VERSION_CONFLICT` 先读当前值再决定是否重提；`409 IDEMPOTENCY_CONFLICT` 提示请求冲突；`422` 显示字段限制 | 比较版本、推进顺序、更新字段和幂等写入同事务。对话调用同一业务服务，无额外公开候选写入接口 |
 | `DELETE /api/me/profile-card/fields/{key}?expected_revision=4` | 登录 Cookie、CSRF、`Idempotency-Key`；键和版本来自路径与查询 | `200 {"status":"applied","key":"interview.language","revision":5}` | `401` 登录；`409` 重新核对；`422` 无效字段 | 写清除标记且不留旧值。相同请求重放返回原版本。首次清除尚未设置的字段也保留顺序，挡住在途旧提取 |
 
-`state=unset` 表示没有记录，版本为 0。 `state=cleared` 表示保留了清除版本，`value:null`。返回 `effective_value` 时按字段默认补齐。正常确认密码不提交，密码约束由后端和身份服务统一校验，正式长度上限待供应商联调确定。配置服务端初筛、供应商限流与站内接口限流时，避免给真实邮箱和不存在邮箱产生可区分的公开响应。配置 Supabase 邮件模板与 HTTPS 回调后实测一次性用途、失效和重放。
-
-### 密码重置的边界
-
-1. 请求已通过同源、限流和输入校验，先用供应商检验一次性恢复凭据并取得主体。对应本地身份存在时，在短事务中占用该用户的恢复操作，增加 `session_epoch`，写 `auth_recoveries.pending`。尚无本地账号的已验证身份，可在同一事务内建立用户和身份映射并领取操作。
-2. 紧接着在事务外调用供应商修改密码。自领取起旧 Cookie 均不再有效，`pending/unknown` 阻止签发新会话。供应商临时授权在请求结束时丢弃。
-3. 确定成功或确定失败时，按操作 ID 写终态、释放状态。旧代次保持失效。确定失败时允许重新登录后发起新的操作。发生超时、返回不确定、进程在外部调用前后崩溃时转为 `unknown`，不凭旧令牌自动重试、不直接解锁。上线前需验证供应商能够确认业务结果或确定旧请求已无副作用，并定稿安全解除未决状态的流程。未验证前该路径是上线阻塞项。
-4. 登录先取得本地 ID 和代次，再事务外校验密码，提交时再次比较。旧结果不能越过重置事务。已存在账号的验证邮件回调不代替登录。
+`state=unset` 表示没有记录，版本为 0。 `state=cleared` 表示保留了清除版本，`value:null`。返回 `effective_value` 时按字段默认补齐。确认密码不提交。注册密码允许 8–256 字符。数据库唯一约束是注册查重的最终判断，首版没有独立用户名查询接口。
 
 ## 5. 新对话上下文示例
 
@@ -339,7 +336,7 @@ flowchart TD
 
 | 文件或入口 | 基线行为 | 拟变更 |
 | --- | --- | --- |
-| [backend/app.py](../backend/app.py) | SQLite 初始化、自动迁移、上传、状态、PDF、草稿及上传事件。按调用方传来的 session ID 查上传历史 | 加认证及档案路由，迁移到 v8。上传前检查并绑定会话。现有按需建会话路径必须通过统一归属入口，可在过渡期接受客户端会话 ID 后原子创建并校验归属。详情、PDF、草稿、命令、SSE 由 Run 追溯会话。上传历史查询必须按当前账号约束，传入的会话集合仅用于缩小范围 |
+| [backend/app.py](../backend/app.py) | SQLite 初始化、自动迁移、上传、状态、PDF、草稿及上传事件。按调用方传来的 session ID 查上传历史 | 加认证及档案路由，迁移到 v9。上传前检查并绑定会话。现有按需建会话路径必须通过统一归属入口，可在过渡期接受客户端会话 ID 后原子创建并校验归属。详情、PDF、草稿、命令、SSE 由 Run 追溯会话。上传历史查询必须按当前账号约束，传入的会话集合仅用于缩小范围 |
 | [backend/chat.py](../backend/chat.py) | `GET/POST /api/chat/{session_id}/messages`，按会话查消息并按需建立会话 | 先核对所有者和附件，再读取或提交。为已登录用户消息分配写入顺序。现有 `INSERT ... VALUES` 改用明确列名 |
 | [backend/chat_runtime.py](../backend/chat_runtime.py) | 流式消息受理、运行命令和 `/api/chat/{session}/runs/{run}/events` | 核对会话与 Run 同归属，工作进程凭已绑定用户、会话和材料继续。浏览器订阅检查对应登录会话 |
 | [backend/resumes.py](../backend/resumes.py) | `GET /api/resumes` 以及按 ID 保存、删除正式简历 | 列表、写入、删除以及索引候选都按正式简历所有者过滤。新建写入归属，版本和切片随父资料 |
@@ -354,36 +351,34 @@ flowchart TD
 ## 7. 迁移与回滚
 
 1. **迁移准备。** 暂停写入，使用 SQLite 一致性备份方法取得可恢复快照，记录 `user_version`、表行数、归属映射和旧资源数。测试用新库和备份副本分别演练。
-2. **应用 v8。** 在 `BEGIN IMMEDIATE` 中建表、索引、补列并更新 `user_version`。失败回滚。新代码上线前，把所有位置式 `INSERT INTO sessions/messages VALUES` 改用列名，并测试启动恢复分支。旧代码不可直接面对新增列的数据库。
+2. **应用 v8 后再应用 v9。** 在 `BEGIN IMMEDIATE` 中建表、索引、补列并更新 `user_version`。失败回滚。新代码上线前，把所有位置式 `INSERT INTO sessions/messages VALUES` 改用列名，并测试启动恢复分支。旧代码不可直接面对新增列的数据库。
 3. **历史归属。** 仅依据可信的迁移映射或显式本地导入绑定旧会话与简历。检查改写映射两端归属、Run 与附件链路、正式版本和 FTS 来源。未知资料保持 `owner_user_id IS NULL`，个人业务查询排除，浏览器旧缓存也不能直接认领。新记录创建时必须带所有者。
 4. **发布核对。** 登录后用两个真实测试账号查所有入口；核对行数、`foreign_key_check`、无归属过滤、索引和旧数据链路。切换认证前，禁止旧程序在新库继续写。
-5. **回滚。** 迁移失败用事务回滚。发布后要回滚应用时，先停止流量并导出新写入的账号业务数据，评估是否能保留，再恢复旧应用与 v7 一致性备份。对外仍保持维护状态，直到重新启用认证与归属校验。外部身份服务和已发送邮件不能随 SQLite 自动回滚，需另行核对待验证账号和邮件状态。
+5. **回滚。** 迁移失败用事务回滚。发布后要回滚应用时，先停止流量并导出新写入的账号业务数据，评估是否能保留，再恢复旧应用与 v7 一致性备份。对外仍保持维护状态，直到重新启用认证与归属校验。恢复旧版代码前，先备份和评估 v9 新注册用户及资料的保留方式。
 
 ## 8. 验收清单
 
 | 用例 | 观察结果 |
 | --- | --- |
-| 双标签页并发同邮箱注册，两个验证回调 | 身份服务只有一个主体；本地只有一个用户及身份关联；异常分支可以由正常登录恢复 |
-| 同一验证链接、同一恢复链接各提交两次 | 每个凭据最多被供应商消费一次；第二次提示失效或继续登录；复跑不重复签发会话或修改密码 |
-| 暂停旧密码登录请求，完成密码重置，再放行旧请求 | 旧请求不能签发有效 Cookie。并测供应商超时及进程在外部调用前后崩溃，未决时不误解锁 |
-| 网页退出、密码重置后用旧 Cookie 读取并续订 SSE | 新请求返回 `401`；已有事件流在已定窗口内关闭；敏感写入提交前拒绝旧会话 |
+| 双标签页并发注册同一个规范化用户名 | 一条用户和凭据记录，一次 201 和一次 409；冲突项显示「已注册」 |
+| 错误密码与不存在的用户名 | 都返回 401；正确密码能使用大小写等价的用户名登录 |
+| 网页退出后用旧 Cookie 读取并续订 SSE | 新请求返回 `401`；已有事件流在已定窗口内关闭；敏感写入提交前拒绝旧会话 |
 | A/B 两账号互换会话、上传、版本 PDF、Run、建议、诊断、SSE ID | 统一 `404`，数据内容、事件及搜索结果均不泄漏；无归属旧资源也被隔离 |
 | 清除偏好后释放较早的异步模型提取 | 提取报告 stale，旧值不复活，新的显式设置可成功 |
 | 同消息重复处理、双标签页同版本编辑、同幂等键换请求体 | 同动作只提交一次，旧版本返回冲突，同键不同体拒绝 |
 | 新建对话，用当前附件生成计划，且本轮语言覆盖默认 | 只串入已授权的当前附件、相关档案及本轮参数，无旧会话 JD、临时条件或邮箱 |
-| 邮箱发信测试、未登录门禁、数据库升级与回滚演练 | 测真实邮件到达和一次性消费；未登录首屏无私有请求；保留历史数据并核对隔离 |
+| 注册门禁、数据库升级与回滚演练 | 验证注册提交后直接进入工作台；未登录首屏无私有请求；保留历史数据并核对隔离 |
 
 ## 9. 待定项
 
 | 待定项 | 初步建议 | 影响 |
 | --- | --- | --- |
-| 身份服务及 SMTP | 先验证 Supabase 邮箱密码方式和可用的低成本 SMTP。测试目标用户常用邮箱的送达和超时 | 注册、验证和密码找回可用性。供应商未决重置的可验证恢复是上线条件 |
-| 登录、链接及重置有效期 | 登录绝对时长先按 7 天评估。验证与恢复链接分别采用供应商可配置的短期限，最终用真实收信、链接扫描和失败回退定稿 | 重新登录频率、风险窗口、重发体验 |
-| 邮件与认证限流 | 邮件发送按邮箱跨动作先用 60 秒冷却做试验；另设邮箱和可信来源 IP 窗口。最终阈值根据供应商限额及测试结果确定 | 邮费、暴力请求防护与多人共享 IP 的体验 |
+| 登录有效期 | 网页会话当前为 7 天 | 重新登录频率和风险窗口 |
+| 认证限流 | SQLite 按 IP、用户名与动作计数，密码计算设置并发上限 | 高频请求的响应时间及资源消耗 |
 | SSE 注销检查周期 | 对已有流建议先用 5 秒上限做联调，压测连接数量、查询量与关闭延迟 | 退出后的最长观察窗口与数据库读压力 |
-| 幂等记录与操作保留期 | 幂等记录建议覆盖至少一天的客户端重试窗口，之后依靠字段顺序防止旧动作复活。恢复未决记录保留到结果确定 | 追踪能力、数据库容量和删除策略 |
+| 幂等记录与操作保留期 | 幂等记录建议覆盖至少一天的客户端重试窗口，之后依靠字段顺序防止旧动作复活 | 追踪能力、数据库容量和删除策略 |
 | 旧本地数据导入与账号注销细节 | 旧资料默认隔离，先验证受控映射导入。注销规则和保留时限另行确认 | 用户历史资产保留和账号退出体验 |
 
 ## 10. 本稿验证记录
 
-已核对远端基线、工作区、两张 PNG 设计稿、`001.sql`–`007.sql`、SQLite 启动逻辑、实际 FastAPI 路由及相应前端调用。文档中的建议值、迁移、SQL 和接口尚未实施。当前阶段不接身份服务、不执行迁移、不改变前端或后端代码。
+本版以用户名注册、并发去重、本地密码登录及真实 Chromium 字段提示为核心验收。具体结果见 [个人账户与研发验收交付记录](Account-Implementation-Acceptance.md)。

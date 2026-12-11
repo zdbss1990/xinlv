@@ -40,17 +40,18 @@ def check_origin(request: Request):
 class Actor:
     id: str
     token_digest: str
-    email: str
+    username: str
 
 
 def session_actor(conn, token_digest):
     row = conn.execute("""
-        SELECT u.id, COALESCE((SELECT email FROM user_identities WHERE user_id=u.id LIMIT 1),'') AS email
+        SELECT u.id, c.username
         FROM auth_sessions s JOIN users u ON u.id=s.user_id
+        JOIN local_credentials c ON c.user_id=u.id
         WHERE s.token_digest=? AND s.revoked_at IS NULL AND s.expires_at>?
-          AND s.session_epoch=u.session_epoch AND u.status='active' AND u.reset_state='idle'
+          AND s.session_epoch=u.session_epoch AND u.status='active'
     """, (token_digest, int(time.time()))).fetchone()
-    return Actor(row["id"], token_digest, row["email"]) if row else None
+    return Actor(row["id"], token_digest, row["username"]) if row else None
 
 
 def current_user(request: Request) -> Actor:

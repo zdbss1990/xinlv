@@ -219,14 +219,9 @@ npm run db:reset
 ## 个人账号与研发验收
 
 用户体系技术规格见 [账号需求与 API 设计](docs/Account-Requirements-and-API-Design.md)。
-从 `backend/.env.example` 配置 Supabase 项目 URL 与 publishable/anon key 后，开发工作台可使用邮箱密码注册、登录和找回。正式部署先配置自定义发信并验证送达。生产环境配置自己的 `XINGLV_PUBLIC_ORIGIN` 与 `XINGLV_ALLOWED_HOSTS`，使用 HTTPS，代理保留原始站点 Host，可信反向代理配置才可提供客户端 IP。
+打开工作台即可用用户名和密码注册。用户名允许 3–32 位英文字母、数字、下划线和连字符，去除首尾空格并转成小写后唯一。密码至少 8 个字符。注册成功后直接进入工作台。首版无需 Supabase、SMTP 或短信配置，暂不提供自助找回密码。
 
-Supabase 邮件模板需指向行履站内入口，示例：
-
-- 验证邮箱：`{{ .SiteURL }}/?auth=verify#token_hash={{ .TokenHash }}`
-- 找回密码：`{{ .SiteURL }}/?auth=reset#token_hash={{ .TokenHash }}`
-
-邮件链接消费和密码更改只在用户提交后执行。密码重置结果不确定时保留未决状态，须与身份服务核对后再解除；首次真实上线前演练该恢复路径。不要把身份服务管理密钥或邮件凭据写进仓库。
+部署前备份 SQLite，再启动后端应用 v9。旧邮箱账号及资料保持原归属，旧会话不能直接登录本地账号模式，旧资料也不会自动分给新注册用户。如需承接已有邮箱用户，应先核对身份，再为其原用户 ID 绑定本地凭据。生产环境配置自己的 `XINGLV_PUBLIC_ORIGIN` 和 `XINGLV_ALLOWED_HOSTS`，并启用 HTTPS。
 
 `npm run dev` 启动后，从工作台顶栏进入「研发验收」，也可在本地开发地址加 `?acceptance`。面板自带临时测试库，未配置真实外部依赖的用例显示未验证。命令行复用同一目录：
 

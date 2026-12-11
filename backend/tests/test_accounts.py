@@ -24,70 +24,24 @@ def command():
     return {"Idempotency-Key": str(uuid.uuid4())}
 
 
-class TestIdentity:
-    """Deterministic identity-service fixture. It sends no email and never runs in the application."""
-    name = "fixture"
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.registered = {}
-        self.consumed = set()
-        self.login_gate = None
-
-    def register(self, email, password):
-        with self.lock:
-            self.registered.setdefault(email, password)
-
-    def resend(self, email):
-        pass
-
-    def forgot(self, email):
-        pass
-
-    def verify(self, token, purpose):
-        email = token.split(":", 1)[-1]
-        with self.lock:
-            if (purpose, token) in self.consumed or email not in self.registered:
-                raise accounts.ProviderError("LINK_INVALID_OR_USED", 400)
-            self.consumed.add((purpose, token))
-        return accounts.Identity(self.name, email, email)
-
-    def login(self, email, password):
-        if self.registered.get(email) != password:
-            raise accounts.ProviderError("INVALID_CREDENTIALS", 401)
-        if self.login_gate:
-            accepted, release = self.login_gate
-            accepted.set()
-            if not release.wait(5):
-                raise RuntimeError("test synchronization timeout")
-        return accounts.Identity(self.name, email, email)
-
-    def reset(self, identity, password):
-        self.registered[identity.email] = password
-
-
 class AccountTest(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(app, "DATABASE", str(Path(directory) / "accounts.sqlite3")))
-        self.identity = TestIdentity()
-        self.enterContext(patch("accounts.identity_provider", return_value=self.identity))
         self.client = self.enterContext(TestClient(app.app, headers=ORIGIN))
         self.b = self.enterContext(TestClient(app.app, headers=ORIGIN))
 
-    def verified_client(self, client, letter):
-        email = f"{letter}@example.test"
-        self.assertEqual(client.post("/api/auth/register", json={"email": email, "password": "example-password"}).status_code, 202)
-        result = client.post("/api/auth/email/verify", json={"verification_token": "email:"+email})
-        self.assertEqual(result.status_code, 200, result.text)
+    def registered_client(self, client, username):
+        result = client.post("/api/auth/register", json={"username": username, "password": "example-password"})
+        self.assertEqual(result.status_code, 201, result.text)
         client.headers["X-CSRF-Token"] = result.json()["csrf_token"]
         return result.json()["user"]["id"]
 
     def test_vertical_uploaded_pdf_isolation_and_logout(self):
         """AUTH-01 OWN-01: A uploads/previews, B denied, A's old session stops."""
         self.assertEqual(self.client.get("/api/resumes").status_code, 401, "Step 1 expected anonymous private API to return 401")
-        owner = self.verified_client(self.client, "owner")
-        self.verified_client(self.b, "other")
+        owner = self.registered_client(self.client, "owner")
+        self.registered_client(self.b, "other")
         with fitz.open() as pdf:
             pdf.new_page().insert_text((50, 50), "Private resume content")
             original = pdf.tobytes()
@@ -114,7 +68,7 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/rewrite/owner-chat/runs/{rewrite_id}/diagnostics").status_code, 200)
         self.assertEqual(self.client.get(f"/api/rewrite/owner-chat/suggestions/{rewrite_id}").status_code, 200)
         print("OWN-PDF 1/5 Anonymous private list → 401")
-        print("OWN-PDF 2/5 A verified and uploaded → 200")
+        print("OWN-PDF 2/5 A registered and uploaded → 200")
         print("OWN-PDF 3/5 A PDF bytes match and own rewrite diagnostics → 200")
         for path in [src, src + "/pdf", src + "/draft", src + "/events", "/api/sessions/owner-chat/uploads",
                      "/api/chat/owner-chat/messages", f"/api/rewrite/owner-chat/sources/{resource_id}",
@@ -141,39 +95,47 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(self.client.get(src + "/pdf").status_code, 401, "Step 5 expected old Cookie revoked")
         print("OWN-PDF 5/5 Logout stopped the existing SSE and old Cookie → 401")
 
-    def test_parallel_signup_and_one_time_link(self):
-        email = "parallel@example.test"
-        with concurrent.futures.ThreadPoolExecutor() as pool:
-            futures = [pool.submit(client.post, "/api/auth/register", json={"email": email, "password": "example-password"})
-                       for client in (self.client, self.b)]
-            statuses = sorted(f.result().status_code for f in futures)
-            self.assertEqual(statuses, [202, 429])
-            replies = [pool.submit(client.post, "/api/auth/email/verify", json={"verification_token": "email:"+email})
-                       for client in (self.client, self.b)]
-            self.assertEqual(sorted(f.result().status_code for f in replies), [200, 400])
+    def test_parallel_registration_normalizes_username(self):
+        barrier = threading.Barrier(2, timeout=5)
+        real_hash = accounts.PASSWORDS.hash
+
+        def synchronize(password):
+            barrier.wait()
+            return real_hash(password)
+
+        with patch("accounts.PASSWORDS", wraps=accounts.PASSWORDS) as hasher:
+            hasher.hash.side_effect = synchronize
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                pairs = [(self.client, " Parallel "), (self.b, "PARALLEL")]
+                futures = [pool.submit(client.post, "/api/auth/register", json={"username": name, "password": "example-password"})
+                           for client, name in pairs]
+                responses = [f.result() for f in futures]
+        self.assertEqual(sorted(r.status_code for r in responses), [201, 409])
+        duplicate = next(r for r in responses if r.status_code == 409)
+        self.assertEqual(duplicate.json(), {"detail": "USERNAME_TAKEN"})
+        self.assertNotIn("set-cookie", duplicate.headers)
         with app.db() as conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM users").fetchone()[0], 1)
-            self.assertEqual(conn.execute("SELECT count(*) FROM user_identities").fetchone()[0], 1)
+            self.assertEqual(conn.execute("SELECT count(*) FROM auth_sessions").fetchone()[0], 1)
+            row = conn.execute("SELECT username,password_hash FROM local_credentials").fetchone()
+            self.assertEqual(row["username"], "parallel")
+            self.assertTrue(row["password_hash"].startswith("$argon2id$"))
 
-    def test_reset_invalidates_concurrent_old_login(self):
-        self.verified_client(self.client, "reset")
-        mail = "reset@example.test"
-        self.identity.login_gate = threading.Event(), threading.Event()
-        accepted, release = self.identity.login_gate
-        with concurrent.futures.ThreadPoolExecutor() as pool:
-            pending = pool.submit(self.b.post, "/api/auth/login", json={"email": mail, "password": "example-password"})
-            try:
-                self.assertTrue(accepted.wait(5))
-                result = self.client.post("/api/auth/password/reset", json={"recovery_token": "reset:"+mail, "new_password": "new-example-password"})
-                self.assertEqual(result.status_code, 204, result.text)
-                self.assertEqual(self.client.post("/api/auth/password/reset", json={"recovery_token": "reset:"+mail, "new_password": "new-example-password"}).status_code, 400)
-            finally:
-                release.set()
-            self.assertEqual(pending.result().status_code, 409)
-        self.assertEqual(self.b.get("/api/auth/me").status_code, 401)
+    def test_local_password_login_and_no_email_recovery(self):
+        user = self.registered_client(self.client, "Demo_User")
+        duplicate = self.b.post("/api/auth/register", json={"username": "  demo_USER  ", "password": "another-password"})
+        self.assertEqual((duplicate.status_code, duplicate.json()["detail"]), (409, "USERNAME_TAKEN"))
+        for username in ("demo_user", "absent"):
+            result = self.b.post("/api/auth/login", json={"username": username, "password": "wrong-password"})
+            self.assertEqual((result.status_code, result.json()["detail"]), (401, "INVALID_CREDENTIALS"))
+        logged_in = self.b.post("/api/auth/login", json={"username": " DEMO_USER ", "password": "example-password"})
+        self.assertEqual(logged_in.status_code, 200, logged_in.text)
+        self.assertEqual(logged_in.json()["user"], {"id": user, "username": "demo_user"})
+        for path in ("email/verify", "email/resend", "password/forgot", "password/reset"):
+            self.assertEqual(self.b.post("/api/auth/" + path, json={}).status_code, 404)
 
     def test_preferences_revision_replay_clear_and_false(self):
-        user = self.verified_client(self.client, "prefs")
+        user = self.registered_client(self.client, "prefs")
         key = "/api/me/profile-card/fields/interview.language"
         self.assertEqual(self.client.get("/api/me/profile-card").json()["fields"]["interview.language"]["state"], "unset")
         headers = command()
@@ -200,7 +162,7 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(result["jobs.commute_max_minutes"]["value"], 0)
 
     def test_new_context_one_batch_and_explicit_language(self):
-        self.verified_client(self.client, "context")
+        self.registered_client(self.client, "context")
         self.assertEqual(self.client.put("/api/me/profile-card/fields/career.primary_role", json={"expected_revision": 0, "value": "前端全栈"}, headers=command()).status_code, 200)
         upload = self.client.post("/api/uploads?session_id=new", files={"file": ("resume.txt", b"New resume content")}, headers=command()).json()
         with patch("profiles.read_fields", wraps=profiles.read_fields) as read:
@@ -220,7 +182,7 @@ class MigrationTest(unittest.TestCase):
     def test_v7_copy_and_restore(self):
         root = Path(app.__file__).parent
         with tempfile.TemporaryDirectory() as temp:
-            original, upgraded = (Path(temp) / name for name in ("v7.sqlite3", "v8.sqlite3"))
+            original, upgraded = (Path(temp) / name for name in ("v7.sqlite3", "v9.sqlite3"))
             with sqlite3.connect(original) as conn:
                 for n in range(1, 8):
                     conn.executescript((root / f"{n:03}.sql").read_text())
@@ -230,7 +192,8 @@ class MigrationTest(unittest.TestCase):
             with sqlite3.connect(original) as old, sqlite3.connect(upgraded) as copy:
                 old.backup(copy)
                 copy.executescript((root / "008.sql").read_text())
-                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 8)
+                copy.executescript((root / "009.sql").read_text())
+                self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 9)
                 self.assertIsNone(copy.execute("SELECT owner_user_id FROM sessions").fetchone()[0])
                 self.assertIsNone(copy.execute("SELECT owner_user_id FROM resume_library").fetchone()[0])
                 self.assertEqual(copy.execute("SELECT body FROM resume_versions").fetchone()[0], "Old body")
@@ -238,3 +201,25 @@ class MigrationTest(unittest.TestCase):
                 old.backup(copy)
                 self.assertEqual(copy.execute("PRAGMA user_version").fetchone()[0], 7)
                 self.assertEqual(copy.execute("SELECT body FROM resume_versions").fetchone()[0], "Old body")
+
+    def test_v8_legacy_ownership_is_preserved(self):
+        root = Path(app.__file__).parent
+        with sqlite3.connect(":memory:") as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys=ON")
+            for n in range(1, 9):
+                conn.executescript((root / f"{n:03}.sql").read_text())
+            conn.execute("INSERT INTO users(id,created_at) VALUES('legacy',1)")
+            conn.execute("""INSERT INTO user_identities(provider,provider_subject,user_id,email,email_lookup,verified_at)
+                VALUES('provider','old-subject','legacy','old@example.test','old@example.test',1)""")
+            conn.execute("INSERT INTO resume_library(id,active_version,owner_user_id) VALUES('private-resume',1,'legacy')")
+            token_hash = digest("legacy-cookie")
+            conn.execute("""INSERT INTO auth_sessions(token_digest,user_id,session_epoch,created_at,expires_at)
+                VALUES(?,'legacy',0,1,9999999999)""", (token_hash,))
+            conn.commit()
+            conn.executescript((root / "009.sql").read_text())
+            self.assertEqual(conn.execute("SELECT owner_user_id FROM resume_library").fetchone()[0], "legacy")
+            self.assertEqual(conn.execute("SELECT provider_subject FROM user_identities").fetchone()[0], "old-subject")
+            self.assertEqual(conn.execute("SELECT count(*) FROM local_credentials").fetchone()[0], 0)
+            self.assertIsNone(session_actor(conn, token_hash))
+            self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
