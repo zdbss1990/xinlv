@@ -2,17 +2,6 @@ name: Live DeepSeek Acceptance
 
 on:
   workflow_dispatch:
-  push:
-    branches: [workspace-integration, acceptance/rewrite-v5]
-    paths:
-      - '.github/workflows/live-model-acceptance.yml'
-      - 'backend/tests/model_acceptance.py'
-      - 'backend/model_gateway.py'
-      - 'backend/chat.py'
-      - 'backend/rewrite.py'
-      - 'backend/rewrite_pdf.py'
-      - 'backend/tests/test_model_gateway.py'
-      - 'backend/tests/test_rewrite.py'
 
 permissions:
   contents: read
@@ -70,7 +59,7 @@ jobs:
         id: acceptance
         run: |
           set -o pipefail
-          python -m unittest tests.model_acceptance -v 2>&1 | tee live-model-acceptance.log
+          python acceptance_catalog.py LIVE-MODEL 2>&1 | tee live-model-acceptance.log
 
       - name: Publish safe test summary
         if: always()
