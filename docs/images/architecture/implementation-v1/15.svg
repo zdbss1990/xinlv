@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="519" viewBox="0 0 1000 519">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#75849b"/></marker></defs>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">15 · 人工审核及版本控制</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<path d="M261.0 174 V204.5 H500.0 V231" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M739.0 174 V204.5 H500.0 V231" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 305 V337.0 H261.0 V365" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="36" y="96" width="450" height="78" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="261.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">原文 · V0</text>
+<text x="261.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">1. 使用 FastAPI 开发接口。</text>
+<rect x="514" y="96" width="450" height="78" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="739.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">候选建议</text>
+<text x="739.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">1. 基于 FastAPI 完成接口开发。</text>
+<rect x="200" y="235" width="600" height="70" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="262" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">人工确认替换</text>
+<text x="500.0" y="284" text-anchor="middle" font-size="14" fill="#53647b">事务 + expected_version + section_hash</text>
+<rect x="36" y="369" width="450" height="70" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="261.0" y="396" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">V1 · 正式修改</text>
+<text x="261.0" y="418" text-anchor="middle" font-size="14" fill="#53647b">原始文件不变</text>
+<rect x="514" y="369" width="450" height="70" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="739.0" y="396" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">V2 · 撤销后的新版本</text>
+<text x="739.0" y="418" text-anchor="middle" font-size="14" fill="#53647b">保留历史</text>
+<text x="36" y="494" font-size="14" fill="#53647b">撤销创建 V2，不删除原始文件及旧版本。</text>
+</g></svg>

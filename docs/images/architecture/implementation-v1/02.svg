@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="578" viewBox="0 0 1000 578">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">02 · 上传简历和文档解析</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<rect x="36" y="96" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="123.5" r="13" fill="#2456df"/><text x="61" y="128" text-anchor="middle" font-size="13" font-weight="700" fill="white">1</text><text x="86" y="130" font-size="18" fill="#172033">浏览器选择文件｜XHR 字节进度</text>
+<path d="M500 153 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="172" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="199.5" r="13" fill="#2456df"/><text x="61" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="white">2</text><text x="86" y="206" font-size="18" fill="#172033">POST /api/uploads｜文件验证 · 15 MB · 鉴权 · 幂等</text>
+<path d="M500 229 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="248" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="275.5" r="13" fill="#2456df"/><text x="61" y="280" text-anchor="middle" font-size="13" font-weight="700" fill="white">3</text><text x="86" y="282" font-size="18" fill="#172033">PyMuPDF 分页｜文字 · BBox · 字体 · 表格 · 矢量圆点</text>
+<path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">SQLite artifacts / upload_page_checkpoints｜原始 BLOB + 行元数据</text>
+<path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">SSE 上传事件｜解析页数 + 终态</text>
+<path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="476" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="503.5" r="13" fill="#2456df"/><text x="61" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="white">6</text><text x="86" y="510" font-size="18" fill="#172033">PDF.js 预览｜Ready 后允许引用</text>
+</g></svg>

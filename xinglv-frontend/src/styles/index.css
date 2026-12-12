@@ -964,3 +964,15 @@ body { font-size:12px; }
 .composer .resume-toolbar-files:empty { display: none; }
 .composer .resume-toolbar-files .composer-attachment-card { width: 100%; min-width: 0; flex: 1 1 auto; min-height: 48px; padding-block: 5px; }
 .composer .attachment-file-icon { height: 32px; flex-basis: 32px; }
+
+/* HOME-ATTACHMENT-03: entire ready card is a preview target, independent corner actions. */
+.composer .resume-toolbar-files { overflow: visible; }
+.composer .composer-attachment-card { overflow: visible; }
+.composer .attachment-previewable { cursor: pointer; }
+.composer .attachment-previewable:hover { border-color: #b4c8f2; }
+.composer .attachment-preview-hit.ant-btn { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; border-radius: inherit; background: transparent !important; box-shadow: none; border: 0; }
+.composer .attachment-preview-hit.ant-btn:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+.composer .resume-file-title { font-size: 12px; line-height: 20px; }
+.composer .composer-attachment-card .attachment-dismiss.ant-btn { z-index: 3; inset-block-start: -8px; inset-inline-end: -8px; width: 22px; height: 22px; border: 0; background: rgba(58, 75, 105, .68); color: white; backdrop-filter: blur(3px); }
+.composer .composer-attachment-card .attachment-dismiss.ant-btn:hover { background: rgba(42, 57, 85, .84); color: white; }
+.composer .composer-attachment-card .attachment-more.ant-btn { z-index: 2; }

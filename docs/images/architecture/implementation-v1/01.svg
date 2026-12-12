@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="889" viewBox="0 0 1000 889">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#75849b"/></marker></defs>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">01 · 整体技术架构</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<path d="M500.0 163 V177.5 H500.0 V188" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 259 V281.5 H261.0 V300" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 259 V281.5 H739.0 V300" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M261.0 379 V401.5 H500.0 V420" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M739.0 379 V401.5 H500.0 V420" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 491 V510.5 H500.0 V526" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 597 V616.5 H500.0 V632" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 703 V722.5 H500.0 V738" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="36" y="96" width="928" height="67" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="500.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">L0 用户交互</text>
+<text x="500.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">React · TypeScript · Ant Design · PDF.js</text>
+<rect x="36" y="192" width="928" height="67" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="219" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">L1 Harness</text>
+<text x="500.0" y="241" text-anchor="middle" font-size="14" fill="#53647b">鉴权 · 幂等 · 参数 · 版本</text>
+<rect x="36" y="304" width="450" height="75" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="261.0" y="331" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">普通对话</text>
+<text x="261.0" y="353" text-anchor="middle" font-size="14" fill="#53647b">Semantic Router → 业务 Router → Chat Runtime</text>
+<rect x="514" y="304" width="450" height="75" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="739.0" y="331" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">精准选区改写</text>
+<text x="739.0" y="353" text-anchor="middle" font-size="14" fill="#53647b">确定性业务入口 → LangGraph</text>
+<rect x="36" y="424" width="928" height="67" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="451" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">L2 上下文装配</text>
+<text x="500.0" y="473" text-anchor="middle" font-size="14" fill="#53647b">历史 · 档案 · 资料选区 · Prompt</text>
+<rect x="36" y="530" width="928" height="67" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="500.0" y="557" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">L3 Model Gateway</text>
+<text x="500.0" y="579" text-anchor="middle" font-size="14" fill="#53647b">HTTPX · DeepSeek · JSON · SSE</text>
+<rect x="36" y="636" width="928" height="67" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="663" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">L4 结果验证与交付</text>
+<text x="500.0" y="685" text-anchor="middle" font-size="14" fill="#53647b">事实 · 证据 · PDF · 人工确认 · 版本</text>
+<rect x="36" y="742" width="928" height="67" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="769" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">SQLite 业务状态</text>
+<text x="500.0" y="791" text-anchor="middle" font-size="14" fill="#53647b">会话 · Run · Event · Checkpoint · 版本 · 审计</text>
+</g></svg>

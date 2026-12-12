@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="501" viewBox="0 0 1000 501">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#75849b"/></marker></defs>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">09 · 上下文装配与记忆</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<path d="M261.0 283 V314.0 H500.0 V341" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M739.0 283 V314.0 H500.0 V341" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="36" y="96" width="450" height="78" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="261.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">短期历史</text>
+<text x="261.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">最近 20 条成功通用问答消息</text>
+<rect x="514" y="96" width="450" height="78" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="739.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">长期偏好</text>
+<text x="739.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">结构化 Profile 主目标 / 面试语言</text>
+<rect x="36" y="205" width="450" height="78" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="261.0" y="232" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">本轮业务资料</text>
+<text x="261.0" y="254" text-anchor="middle" font-size="14" fill="#53647b">Source / Version / Anchor</text>
+<rect x="514" y="205" width="450" height="78" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="739.0" y="232" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">知识库（待实现）</text>
+<text x="739.0" y="254" text-anchor="middle" font-size="14" fill="#53647b">RAG / 重排 / 版本治理</text>
+<rect x="36" y="345" width="928" height="76" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="500.0" y="372" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">按任务装配 Context</text>
+<text x="500.0" y="394" text-anchor="middle" font-size="14" fill="#53647b">默认 10000 UTF-8 字节；必需输入超限返回 CONTEXT_LIMIT</text>
+<text x="36" y="476" font-size="14" fill="#53647b">并非所有任务读取全部资料：以实际业务条件按需读取。</text>
+</g></svg>

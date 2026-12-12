@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="654" viewBox="0 0 1000 654">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">13 · 模型输出审核</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<rect x="36" y="96" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="123.5" r="13" fill="#2456df"/><text x="61" y="128" text-anchor="middle" font-size="13" font-weight="700" fill="white">1</text><text x="86" y="130" font-size="18" fill="#172033">01 SSE 完整终止</text>
+<path d="M500 153 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="172" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="199.5" r="13" fill="#2456df"/><text x="61" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="white">2</text><text x="86" y="206" font-size="18" fill="#172033">02 Pydantic JSON Schema</text>
+<path d="M500 229 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="248" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="275.5" r="13" fill="#2456df"/><text x="61" y="280" text-anchor="middle" font-size="13" font-weight="700" fill="white">3</text><text x="86" y="282" font-size="18" fill="#172033">03 条目 ID、结构、编号、缩进</text>
+<path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">04 证据 ID → 精确原文</text>
+<path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">05 技术词、数字、职责、改写幅度启发式审核</text>
+<path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="476" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="503.5" r="13" fill="#2456df"/><text x="61" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="white">6</text><text x="86" y="510" font-size="18" fill="#172033">06 PDF 字体、位置、区域安全</text>
+<path d="M500 533 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
+<rect x="36" y="552" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="579.5" r="13" fill="#2456df"/><text x="61" y="584" text-anchor="middle" font-size="13" font-weight="700" fill="white">7</text><text x="86" y="586" font-size="18" fill="#172033">通过 → 待确认；不安全 → 待核对 / 失败</text>
+</g></svg>

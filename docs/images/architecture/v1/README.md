@@ -15,3 +15,5 @@
 
 - [08 Runtime 业务场景 01](runtime/08-runtime-scenario-01.svg) — [原始 PDF](runtime/scenario-01-original.png) / [实际优化后 PDF](runtime/scenario-01-revised.png)，隔离模型夹具。
 - [实际 Chromium 对比图](runtime/scenario-01-comparison.png)，混合有序/无序列表保真，受控模型。
+
+- [技术实现总册 V1 · 19 章与配套 SVG](../../../engineering/Xinglv-Implementation-Atlas-V1.md) — 当前实现、面试讲解和迭代基线。

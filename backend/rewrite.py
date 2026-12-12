@@ -10,7 +10,7 @@ from typing import Literal
 
 from fastapi import Depends, APIRouter, BackgroundTasks, Header, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from rewrite_sections import PROJECT_ROLE_LINE, build_business_chunks, digest, group_blocks, load_document, selected_section
 from resumes import write_version
@@ -114,13 +114,25 @@ class RewriteRequest(BaseModel):
     fit_to_pdf: bool = False
 
 
-class Candidate(BaseModel):
+class UnitText(BaseModel):
+    id: str
     text: str = Field(min_length=1, max_length=12000)
+
+
+class Candidate(BaseModel):
+    text: str = Field(default="", min_length=1, max_length=12000)
+    unit_texts: list[UnitText] = Field(default_factory=list, max_length=250)
     evidence: list[str] = Field(min_length=1, max_length=40)
     concerns: list[str] = Field(max_length=30)
     unit_ids: list[str] = Field(default_factory=list, max_length=250)
     paragraph_evidence: list[list[str]] = Field(default_factory=list, max_length=30)
     metric_hints: dict[str, str] = Field(default_factory=dict, max_length=30)
+
+    @model_validator(mode="after")
+    def has_content(self):
+        if not self.text and not self.unit_texts:
+            raise ValueError("candidate has no content")
+        return self
 
 
 class RunCommand(BaseModel):
@@ -284,8 +296,28 @@ def editable_units(original):
     return units
 
 
-def assemble_candidate(original, candidate):
+def assemble_candidate(original, candidate, capture=None):
     units = editable_units(original)
+    if candidate.unit_texts:
+        mapped = {}
+        for item in candidate.unit_texts:
+            value = " ".join(part.strip() for part in item.text.splitlines()).strip()
+            if item.id not in units or item.id in mapped or not value or LIST_PREFIX.match(value) or FIXED_LINE.match(value) or BODY_LABEL.match(value):
+                return None
+            mapped[item.id] = value
+        if candidate.unit_ids and candidate.unit_ids != list(mapped):
+            return None
+        lines = original.splitlines()
+        missing = [key for key in units if key not in mapped]
+        for key, (index, prefix) in units.items():
+            if key in mapped:
+                lines[index] = prefix + mapped[key]
+        candidate.unit_ids = list(units)
+        if missing and capture is not None:
+            capture.update({"partial": True, "missing_units": missing})
+        elif missing:
+            return None
+        return "\n".join(lines)
     values = candidate.text.strip().splitlines()
     if candidate.unit_ids != list(units):
         return None
@@ -313,9 +345,37 @@ class CandidateTextStreamer:
         self.offset = 0
         self.text = ""
         self.closed = False
+        self.keyed_count = 0
 
     def feed(self, delta):
         self.raw += delta
+        # New strict response: stream only complete keyed objects, never raw JSON or IDs.
+        keyed = re.match(r'^\s*\{\s*"unit_texts"\s*:\s*\[', self.raw)
+        if keyed:
+            cursor = keyed.end()
+            decoder = json.JSONDecoder()
+            count = 0
+            while True:
+                tail = self.raw[cursor:].lstrip()
+                if tail.startswith("]"):
+                    break
+                try:
+                    item, consumed = decoder.raw_decode(tail)
+                except ValueError:
+                    break
+                if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                    break
+                if count >= self.keyed_count:
+                    fragment = ("\n" if count else "") + item["text"]
+                    self.text += fragment
+                    self.publish(fragment)
+                    self.keyed_count += 1
+                count += 1
+                rest = tail[consumed:].lstrip()
+                if not rest.startswith(","):
+                    break
+                cursor = len(self.raw) - len(rest) + 1
+            return
         if self.closed:
             return
         if not self.offset:
@@ -486,15 +546,15 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             return "NO_EDITABLE_UNITS", "该选区没有可安全改写的正文。"
         source_lines = original.splitlines()
         prompt += (
-            "\nJSON 字段为 text（按 ID 顺序逐行的正文字符串）、unit_ids（ID 数组）、"
-            "evidence、concerns、metric_hints（对象）。text 每行是完整的新正文，"
+            "\nJSON 字段为 unit_texts（按原文 ID 顺序的对象数组，必须放在第一字段）、"
+            "evidence、concerns、metric_hints（对象）。unit_texts 每项含 id 与 text，text 是完整的新正文，"
             "evidence 必须使用下方原文条目 ID 数组（例如 line-1），不要重新抄写原文。服务端将 ID 解析为原文引用。"
             "不含标题、固定行、空行、编号或标签前缀，程序会恢复这些内容。"
-            f"本轮必须输出 {len(units)} 条正文，unit_ids 必须精确等于 {json.dumps(list(units))}；每项对应 text 的一行。"
+            f"本轮必须输出 {len(units)} 个对象，ID 必须逐个覆盖 {json.dumps(list(units))}；不得合并或遗漏对象。不能安全改写的条目使用该 ID 的原文正文。"
             "用户要求补充量化依据时，每个没有数字且适合量化的业绩条目，在 metric_hints 留一条具体补证提示。"
             "其它情况输出空对象。原文已有的歧义保留原表达；不要在 concerns 重复原文已有的疑点。"
             "严格遵循 JSON 字段类型示例，示例内容和 ID 不可直接作为答案："
-            '{"text":"第一条正文\\n第二条正文","unit_ids":["line-1","line-2"],'
+            '{"unit_texts":[{"id":"line-1","text":"第一条正文"},{"id":"line-2","text":"第二条正文"}],'
             '"evidence":["line-1","line-2"],"concerns":[],"metric_hints":{}}。'
             "融合所有写作目标，保留每条有辨识度的技术及事实。"
             "只替换少量近义词不足以完成改写。\n"
@@ -535,7 +595,8 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
                 failure = "OUTPUT_PROTOCOL_MISMATCH"
             return recover_draft(original, stream, capture, failure)
         candidate = Candidate.model_validate_json(stream.raw)
-        if not stream.closed or candidate.text != stream.text:
+        keyed = 5 <= template < FREE_DRAFT_VERSION and bool(candidate.unit_texts)
+        if not keyed and (not stream.closed or candidate.text != stream.text):
             return "OUTPUT_PROTOCOL_MISMATCH", "模型返回的结构或原文引用无法验证。流式正文与最终正文不一致，请重试。"
         if template == FREE_DRAFT_VERSION:
             paragraphs = [line for line in candidate.text.splitlines() if line.strip()]
@@ -544,9 +605,9 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
                     for quotes in candidate.paragraph_evidence):
                 return "OUTPUT_EVIDENCE_MISMATCH", "请为成稿每段提供可定位的原文依据。"
         elif template >= 5:
-            assembled = assemble_candidate(original, candidate)
+            assembled = assemble_candidate(original, candidate, capture)
             if assembled is None or len(assembled) > 12000:
-                return "OUTPUT_UNIT_MISMATCH", f"模型返回的结构或原文引用无法验证。条目预期 {len(units)} 条，实际 {len(candidate.text.strip().splitlines())} 条；编号、ID 或格式可能不符。未修改原简历，请重试。"
+                return "OUTPUT_UNIT_MISMATCH", f"模型返回的结构或原文引用无法验证。条目预期 {len(units)} 条，实际 {(len(candidate.unit_texts) if candidate.unit_texts else len(candidate.text.strip().splitlines()))} 条；编号、ID 或格式可能不符。未修改原简历，请重试。"
             candidate.text = assembled
             candidate.metric_hints = {
                 unit: hint.strip()[:180] for unit, hint in candidate.metric_hints.items()
@@ -887,6 +948,7 @@ def _generate_rewrite(state):
     findings = []
     retry_count = 0
     attempt_instruction = instruction
+    partial_fallback = None
     while True:
         capture = {}
         reason, result = rewrite_candidate(
@@ -910,7 +972,10 @@ def _generate_rewrite(state):
             review = free_draft_findings if free_draft else review_findings
             findings = review(model_input, result, shortcut_ids)
             if capture and capture.get("partial"):
-                findings.insert(0, {"code":"DRAFT_PARTIAL","values":["已保留可核对的段落，未核验段落已隔离。"]})
+                missing = capture.get("missing_units")
+                message = ("模型未返回 " + "、".join(missing) + "；对应条目保留原文，其他建议仍可核对。"
+                           if missing else "已保留可核对的段落，未核验段落已隔离。")
+                findings.insert(0, {"code":"DRAFT_PARTIAL","values":[message]})
         unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
         retry_reason = reason
         if reason == "MODEL_REPLIED" and (free_draft or result.unit_ids):
@@ -940,10 +1005,12 @@ def _generate_rewrite(state):
             audit(conn, row, "generate_candidate", retry_reason.lower(), started,
                   first_delta_ms=first_delta_ms, retry_count=retry_count,
                   prompt_template_version=row["prompt_template_version"])
-            if (capture and capture.get("partial")) or retry_count or row["prompt_template_version"] < 5 or not (
+            if (capture and capture.get("partial") and not capture.get("missing_units")) or retry_count or row["prompt_template_version"] < 5 or not (
                 reason in retryable or retry_reason != reason
             ):
                 break
+            if capture.get("missing_units") and reason == "MODEL_REPLIED":
+                partial_fallback = (result, findings, unchanged)
             conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?", (run,))
             row = run_row(conn, run)
             checkpoint(conn, row, "running", "generate_candidate", "MODEL_RETRYING",
@@ -955,6 +1022,8 @@ def _generate_rewrite(state):
             "\n本次是重新生成。只交付合法 JSON，逐条复核正文及逐字证据，"
             "保留已有事实边界，重组表达，不补写缺乏证据的事实。"
         )
+        if capture.get("missing_units"):
+            attempt_instruction += "上一稿缺少以下 ID：" + "、".join(capture["missing_units"]) + "。请完整返回每个 ID，无法安全改写则保留其正文。"
         if free_draft:
             attempt_instruction += "每个段落的引用应覆盖段内全部技术、职责和数据。"
         else:
@@ -971,6 +1040,9 @@ def _generate_rewrite(state):
             attempt_instruction += "上一稿没有缩短。删去重复修饰和冗余背景，使用主动动词，正文须比原文更短。"
         if any(item["code"] == "CONTRIBUTION_TARGET_MISSED" for item in findings):
             attempt_instruction += "上一稿重复使用‘本人’，应以有依据的具体职责、对象和做法体现贡献。"
+    if reason != "MODEL_REPLIED" and partial_fallback is not None:
+        result, findings, unchanged = partial_fallback
+        reason = "MODEL_REPLIED"
     return {"generated": {"row": dict(row), "reason": reason, "result": result, "findings": findings, "unchanged": unchanged, "free_draft": free_draft}}
 
 

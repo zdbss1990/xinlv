@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="577" viewBox="0 0 1000 577">
+<rect width="100%" height="100%" rx="20" fill="#fff"/>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#75849b"/></marker></defs>
+<g font-family="Arial, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<text x="36" y="53" font-size="27" font-weight="700" fill="#172033">05 · 发送后的第一跳</text>
+<path d="M36 76 H964" stroke="#dce5f4"/>
+<path d="M500.0 160 V179.0 H500.0 V194" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 262 V286.0 H261.0 V306" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M500.0 262 V286.0 H739.0 V306" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M261.0 386 V409.5 H261.0 V429" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M739.0 386 V409.5 H739.0 V429" fill="none" stroke="#75849b" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="250" y="96" width="500" height="64" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="500.0" y="123" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">用户点击发送</text>
+<text x="500.0" y="145" text-anchor="middle" font-size="14" fill="#53647b">Tag / 原话 / 条件 / 附件</text>
+<rect x="200" y="198" width="600" height="64" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="500.0" y="225" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">是否为明确选区优化？</text>
+<text x="500.0" y="247" text-anchor="middle" font-size="14" fill="#53647b">选择选区 + 自由对话或简历优化</text>
+<rect x="36" y="310" width="450" height="76" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="261.0" y="337" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">是 · 精准改写 API</text>
+<text x="261.0" y="359" text-anchor="middle" font-size="14" fill="#53647b">source_id + section_id + shortcut_ids</text>
+<rect x="514" y="310" width="450" height="76" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
+<text x="739.0" y="337" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">否 · 普通对话 API</text>
+<text x="739.0" y="359" text-anchor="middle" font-size="14" fill="#53647b">text + tag_id + conditions + attachment</text>
+<rect x="36" y="433" width="450" height="64" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="261.0" y="460" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">Resume Graph</text>
+<text x="261.0" y="482" text-anchor="middle" font-size="14" fill="#53647b">LangGraph 三节点</text>
+<rect x="514" y="433" width="450" height="64" rx="10" fill="#f7f9fc" stroke="#cbd9ee"/>
+<text x="739.0" y="460" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">Chat Runtime</text>
+<text x="739.0" y="482" text-anchor="middle" font-size="14" fill="#53647b">意图冲突检查 / 业务分流</text>
+<text x="36" y="552" font-size="14" fill="#53647b">两条路径均校验身份、会话归属、幂等及资料版本。</text>
+</g></svg>

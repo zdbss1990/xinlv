@@ -292,12 +292,13 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           DOCX_TEXT_FALLBACK: 'DOCX 转换不可用，当前展示可提取的正文。',
           IDENTIFIED_EMPTY_TEXT: '文件没有正文。',
         } as Record<string, string>)[file.reason] || (file.status === 'failed' ? '文件损坏、受保护或暂时无法转换。' : status)
-        return <div key={file.id} className="resume-file-card composer-attachment-card">
+        return <div key={file.id} className={`resume-file-card composer-attachment-card${file.status === 'ready' ? ' attachment-previewable' : ''}`}>
+          {file.status === 'ready' && <AntButton type="text" className="attachment-preview-hit"
+            aria-label={`${previewing ? '关闭预览' : '预览'} ${file.name}`} title={file.name}
+            onClick={() => (previewing ? closeDrawer() : show(file.id))} />}
           <span className="attachment-file-icon"><FileText size={22} aria-hidden="true" /></span>
           <div className="min-w-0 flex-1">
-            {file.status === 'ready' ? <Tooltip title={file.name}><AntButton type="text" size="small" className="resume-file-name"
-              onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
-              : <span className="block truncate" title={file.name}>{file.name}</span>}
+            <span className="block truncate resume-file-title" title={file.name}>{file.name}</span>
             <Tooltip title={detail}><span className="attachment-status" role="status"><span className="attachment-file-type">{file.name.split('.').at(-1)?.toUpperCase()} · </span><span>{status}</span></span></Tooltip>
             {(file.status === 'running' || (file.status === 'paused' && pages)) && (pages ?
               <Progress percent={Math.round(completed / pages * 100)} status={file.status === 'running' && completed === pages ? 'active' : 'normal'}

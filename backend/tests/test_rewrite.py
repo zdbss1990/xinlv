@@ -480,6 +480,64 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(self.action(client, run, "apply", 0).status_code, 200)
             self.assertEqual(self.action(client, run, "undo", 1).status_code, 200)
 
+    def test_keyed_eight_units_missing_one_preserves_boundaries(self):
+        from rewrite import rewrite_candidate
+        original = "\n".join(f"- 原文条目 {i}。" for i in range(1,9))
+        payload = {"unit_texts":[{"id":f"line-{i}","text":f"原文条目 {i}。"} for i in range(1,9) if i!=4],
+                   "evidence":["line-1"],"concerns":[]}
+        async def model(_prompt,_source,emit):
+            raw=json.dumps(payload,ensure_ascii=False)
+            for i in range(0,len(raw),13):
+                emit(raw[i:i+13])
+        with patch("chat.stream_model_reply",model):
+            capture={}; deltas=[]
+            reason,candidate=rewrite_candidate(original,"优化",None,deltas.append,lambda:True,capture=capture)
+            self.assertEqual(reason,"MODEL_REPLIED")
+            self.assertEqual(capture["missing_units"],["line-4"])
+            self.assertEqual(candidate.text,original)
+            self.assertEqual(len(deltas),7)
+            payload["unit_texts"].append({"id":"line-4","text":"原文条目 4。"})
+            capture={}
+            reason,candidate=rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture=capture)
+            self.assertEqual(reason,"MODEL_REPLIED")
+            self.assertNotIn("partial",capture)
+            self.assertEqual(candidate.text,original)
+            payload["unit_texts"].append({"id":"line-4","text":"重复"})
+            reason,_=rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture={})
+            self.assertEqual(reason,"OUTPUT_UNIT_MISMATCH")
+            payload["unit_texts"][-1]["id"]="line-99"
+            reason,_=rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture={})
+            self.assertEqual(reason,"OUTPUT_UNIT_MISMATCH")
+
+    def test_keyed_eight_retry_failure_keeps_reviewable_candidate(self):
+        lines = ["- 负责页面开发工作。" for _ in range(8)]
+        original = "\n".join(lines)
+        attempts=[]
+        async def model(prompt,source,emit):
+            attempts.append(prompt)
+            if len(attempts)==2:
+                self.assertIn("上一稿缺少以下 ID：line-4",prompt)
+                emit('{"text":"broken","unit_ids":[],"evidence":["line-1"],"concerns":[]}')
+                return
+            units=editable_units(source)
+            self.assertEqual(len(units),8)
+            emit(json.dumps({"unit_texts":[{"id":uid,"text":"负责开发页面。"} for uid in units if uid!="line-4"],
+                             "evidence":["line-1"],"concerns":[]},ensure_ascii=False))
+        with TestClient(app.app) as client,patch("chat.stream_model_reply",model):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"更简洁"}
+            run=self.create(client)
+            state=client.get(f"/api/rewrite/session/runs/{run}").json()
+            self.assertEqual(state["reason"],"DRAFT_PARTIAL")
+            candidate=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(candidate["state"],"needs_review")
+            self.assertEqual(candidate["proposed"].splitlines()[3],lines[3])
+            self.assertEqual(len(candidate["proposed"].splitlines()),8)
+            self.assertEqual(self.action(client,run,"apply",0).status_code,409)
+            self.assertEqual(client.get(self.doc).json()["version"],0)
+
     def test_source_id_evidence_resolves_to_exact_text_and_rejects_unknown(self):
         from rewrite import rewrite_candidate
         original = "- 使用 React 开发页面。\n- 负责接口联调。"
@@ -690,7 +748,7 @@ class RewriteTest(unittest.TestCase):
         calls = []
         async def model(prompt, source, emit):
             calls.append(source)
-            self.assertIn("unit_ids", prompt)
+            self.assertIn("unit_texts", prompt)
             revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace(
                 "负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
             units = editable_units(source)
