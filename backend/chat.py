@@ -171,6 +171,7 @@ def messages(session_id: str, actor: Actor = Depends(current_user)):
                       THEN (SELECT json_extract(e.payload,'$.action') FROM events e WHERE e.run_id=r.id
                             AND json_extract(e.payload,'$.action') IS NOT NULL ORDER BY e.id DESC LIMIT 1)
                       END AS chat_action,
+                      CASE WHEN m.role='assistant' AND r.name='commute_check' THEN (SELECT json_extract(e.payload,'$.map_route') FROM events e WHERE e.run_id=r.id AND json_extract(e.payload,'$.map_route') IS NOT NULL ORDER BY e.id DESC LIMIT 1) END AS map_route,
                       j.jd_requested, j.jd_action, j.effective_mode AS rewrite_mode
                FROM messages m
                LEFT JOIN rewrite_suggestions s ON s.message_id=m.id
@@ -183,7 +184,7 @@ def messages(session_id: str, actor: Actor = Depends(current_user)):
                  WHERE origin.id=source.session_id AND destination.id=m.session_id
                )
                WHERE m.session_id=? ORDER BY m.rowid""", (session_id,))
-        return [{**dict(row), "chat_action": json.loads(row["chat_action"]) if row["chat_action"] else None, "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
+        return [{**dict(row), "chat_action": json.loads(row["chat_action"]) if row["chat_action"] else None, "map_route": json.loads(row["map_route"]) if row["map_route"] else None, "shortcut_ids": json.loads(row["shortcut_ids"] or "[]"),
                  "review_findings": json.loads(row["review_findings"] or "[]"),
                  "metric_hints": json.loads(row["metric_hints"] or "[]"),
                  "paragraph_evidence": json.loads(row["paragraph_evidence"] or "[]")} for row in rows]

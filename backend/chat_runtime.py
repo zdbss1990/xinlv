@@ -16,6 +16,7 @@ from chat import Turn, model_messages, respond, source_row
 from model_gateway import ModelGatewayError, stream_chat_completion
 from profiles import conversation_reply, interview_context
 from workspace_routing import CONDITION_KEYS
+from map_places import configured as map_configured, commute_result
 from workspace_route_preview import score_route
 
 from access import Actor, current_user, owns_session, record_user_message, require_active, session_actor
@@ -137,6 +138,8 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             missing = [label for field, label in (("origin", "出发地"), ("destination", "目标公司或地址")) if not conditions.get(field)]
             if missing:
                 action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我" + "和".join(missing) + "。"}
+            elif map_configured():
+                route, reason, reply = "commute_check", None, None
             else:
                 route, reason, reply = "commute_check", "CONNECTOR_UNAVAILABLE", "已收到起终点及出行方式。地图路线服务尚未接入，本轮没有查询通勤时间。"
         elif requested_tag == "job_search":
@@ -166,7 +169,7 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, route, "queued", 1, "MESSAGE_ACCEPTED"))
         record_user_message(conn, actor, run, session, run, text, profile_sequence=True)
         preference_reply = conversation_reply(conn, actor, run, text) if requested_tag in {None, "free_chat"} else None
-        if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
+        if route != "commute_check" and not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
             context = interview_context(conn, actor.id, text, refs["attachment"],
                                         source["generation"] if source else None, refs["version"])
             if context:
@@ -348,6 +351,20 @@ def recover(conn):
         transition(conn, row, "paused", "WORKER_RESTART")
 
 
+async def run_commute(row):
+    from app import db
+    try:
+        reply, route_result = await asyncio.to_thread(commute_result, json.loads(row["input_ref"])["conditions"])
+        status, reason = "succeeded", "MAP_REPLIED"
+    except HTTPException as exc:
+        status, reason, reply = "failed", str(exc.detail), "地图查询未成功，请检查地点、地图授权或配额后重试。"
+        route_result = None
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if owns(conn, row):
+            finish(conn, row, status, reason, reply, **({"map_route": route_result} if route_result else {}))
+
+
 async def supervise():
     from app import db
     tasks = {}
@@ -369,6 +386,10 @@ async def supervise():
                     if len(tasks) >= 4:
                         break
                     if row["id"] in tasks:
+                        continue
+                    if row["name"] == "commute_check":
+                        transition(conn, row, "running", "MAP_REQUESTED")
+                        tasks[row["id"]] = (row, asyncio.create_task(run_commute(row)))
                         continue
                     try:
                         messages = build_input(conn, row)

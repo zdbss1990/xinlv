@@ -13,19 +13,19 @@ export type ChatControl = { id: string; status: string; generation: number; even
 export type WorkspaceAction =
   | { decision: 'suggest_switch' | 'offer_free_chat'; target_tag: WorkspaceTag; title: string }
   | { decision: 'clarify'; title: string; description: string; button_label?: string }
-export type Slots = { city: string; salary: string; salaryMax: string; commute: string; job: string; employment: string; experience: string; education: string; industry: string; scale: string; funding: string; company: string; origin: string; destination: string; travel: string }
+export type Slots = { regionCodes?: string[]; originPoint?: {lat:number;lng:number}; destinationPoint?: {lat:number;lng:number}; city: string; salary: string; salaryMax: string; commute: string; job: string; employment: string; experience: string; education: string; industry: string; scale: string; funding: string; company: string; origin: string; destination: string; travel: string }
 export const defaultSlots: Slots = { city: '', salary: '', salaryMax: '', commute: '', job: '', employment: '', experience: '', education: '', industry: '', scale: '', funding: '', company: '', origin: '', destination: '', travel: 'transit' }
 
 export function buildWorkspaceConditions(skill: Skill, slots: Slots) {
-  const text = (key: keyof Slots, field: string) => slots[key].trim() ? { [field]: slots[key].trim() } : {}
-  const number = (key: keyof Slots, field: string) => slots[key].trim() ? { [field]: Number(slots[key]) } : {}
+  const text = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "destinationPoint">, field: string) => slots[key].trim() ? { [field]: slots[key].trim() } : {}
+  const number = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "destinationPoint">, field: string) => slots[key].trim() ? { [field]: Number(slots[key]) } : {}
   if (skill === '岗位筛选') return {
-    ...text('city', 'city'), ...text('job', 'job_title'), ...number('salary', 'salary_min_k'), ...number('salaryMax', 'salary_max_k'),
+    ...text('city', 'city'), ...(slots.regionCodes?.length ? {region_codes: slots.regionCodes} : {}), ...text('job', 'job_title'), ...number('salary', 'salary_min_k'), ...number('salaryMax', 'salary_max_k'),
     ...text('employment', 'employment_type'), ...text('experience', 'experience'), ...text('education', 'education'),
     ...text('industry', 'industry'), ...text('scale', 'company_size'), ...text('funding', 'funding_stage'), ...text('company', 'company_name'),
   }
   if (skill === '核对通勤') return {
-    ...text('origin', 'origin'), ...text('destination', 'destination'), ...text('travel', 'travel_mode'), ...number('commute', 'commute_max_minutes'),
+    ...text('origin', 'origin'), ...text('destination', 'destination'), ...(slots.originPoint ? {origin_point: slots.originPoint} : {}), ...(slots.destinationPoint ? {destination_point: slots.destinationPoint} : {}), ...text('travel', 'travel_mode'), ...number('commute', 'commute_max_minutes'),
   }
   return {}
 }
@@ -71,6 +71,7 @@ export type Message = {
   chat_event_id?: number
   chat_attachment_version?: number
   chat_action?: WorkspaceAction | null
+  map_route?: import("../../components/LocationPicker").RouteResult | null
   rewrite_run?: string
   rewrite_status?: string
   rewrite_generation?: number

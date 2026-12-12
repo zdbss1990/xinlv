@@ -499,7 +499,7 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
           <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} commuteJob={target => {
-            setSlots(current => ({ ...current, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
+            setSlots(current => ({ ...current, destinationPoint: undefined, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
             setSkill('核对通勤')
           }} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
@@ -528,7 +528,7 @@ export function App({ signOut }: { signOut: () => void }) {
             run={activeRun} commandBusy={commandBusy || decisionBusy} send={send}
             pause={() => void runCommand('pause')} resume={() => void runCommand('resume')} stop={() => void runCommand('stop')} />
         </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} commuteJob={target => {
-          setSlots(current => ({ ...current, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
+          setSlots(current => ({ ...current, destinationPoint: undefined, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
           setSkill('核对通勤'); navigate('workspace')
         }} />
           : page === 'applications' ? <Applications entries={applications}
@@ -554,7 +554,7 @@ export function App({ signOut }: { signOut: () => void }) {
     </main>
     {job && <Modal title="职位详情" close={() => setJob(undefined)}>
       <JobDetails job={job} commute={() => {
-        setSlots(current => ({ ...current, destination: [job.city, job.district, job.company].filter(Boolean).join(' ') }))
+        setSlots(current => ({ ...current, destinationPoint: undefined, destination: [job.city, job.district, job.company].filter(Boolean).join(' ') }))
         setSkill('核对通勤')
         setJob(undefined)
         navigate('workspace')

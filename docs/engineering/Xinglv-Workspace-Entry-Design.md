@@ -308,3 +308,20 @@ flowchart TD
 **【拟议/接入边界】** 新增鉴权 GET /api/maps/suggestions?query=西二旗&city=北京，返回 `{"available":false,"items":[]}`（未启用），启用时返回 name/address 候选；429 配额限流，503 服务异常。输入联想 550ms 防抖，取消旧请求；手动填写仍可提交。仅在 XINGLV_MAP_ENABLED=1 且 XINGLV_BAIDU_MAP_AK 存在时向百度调用，进程内每日 80 次、500ms 间隔保护，不记录地址或密钥。该限制不跨重启或多进程，正式上线需集中配额控制及核对授权；真实百度 AK 与路线查询尚未联调。无新增数据库迁移，不调用生成模型。
 
 **【验收】** HOME-PANEL-RUN-BROWSER 对照确认稿，检查工作台内嵌双列、选择、重置、应用、标签、通勤垂直对齐、无地图配置反馈、附件卡片位置与悬停、窄屏；XINGLV_UI_EVIDENCE 可导出实际 Chromium 截图。用户确认的视觉稿是交付门禁，不得只凭接口通过宣称视觉一致。
+
+## 10. HOME-GEO-03 地理位置与组件一致性 V3
+
+基线远端：652d03c2ab65aff055829ec5ef04671c35c7adc4。第 9 节的单级城市选择被 Cascader 替代，保留内嵌筛选。业务字号 12px、表单控件 40px、工具栏 36px、图标 14px、间距 6px、圆角 6px；表单位置字段与地图选择按钮等高。公共 RegionSelector 使用 MIT china-area-data 5.0.1 本地数据（历史快照，区划变更需定期同步），按省市区编码提交，兼容旧 city 字符串。LocationPicker Modal 中打开百度 JSAPI 4.0；搜索、点击地图反查、确认回填、取消/X/Esc 放弃操作。未配置浏览器密钥时提示，保留手动地址；重新编辑文字清除旧坐标。
+
+服务端环境变量：XINGLV_MAP_ENABLED=1、XINGLV_BAIDU_MAP_AK；前端 VITE_XINGLV_BAIDU_BROWSER_AK 是独立浏览器 AK，必须限制来源域名。不得写入 Git。普通 CI 无需密钥；真实地图联调单独授权。地址联想、反查、路线均使用后端 Web API。origin_point / destination_point 为 BD09LL 坐标，可空，手动地址在任务中地理编码。已配置时通勤任务在后台 worker 执行，无 LLM，结果存于事件并投影至历史；路线线段由供应商提供，缺失时不绘制。未配置时保持现有失败提示。无迁移。配额为单进程基础保护，不保证重启或多实例统一限制。
+
+验收：HOME-PANEL-RUN-BROWSER（级联、地图弹窗取消/确认、控件尺寸、回填）、BACKEND-REGRESSION（路线夹具、历史结果、无模型）。真实百度服务需单独配置并确认授权。视觉规范与实际截图按 V3 生效稿核对。
+
+### 本地地图配置（PowerShell）
+```powershell
+$env:XINGLV_MAP_ENABLED="1"
+$env:XINGLV_BAIDU_MAP_AK="服务端 AK，仅本机设置"
+$env:VITE_XINGLV_BAIDU_BROWSER_AK="浏览器端 AK，限制开发域名"
+npm run dev
+```
+前端浏览器 AK 可见，不能使用服务端 AK 替代。普通 Quality Gates 不配置真实密钥。

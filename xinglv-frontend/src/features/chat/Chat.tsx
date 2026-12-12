@@ -1,6 +1,8 @@
 import { apiFetch } from '../../lib/api'
 import { AutoComplete, Button as AntButton, Dropdown, Input, Tag, Select, Radio, Tooltip } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
+import { RegionSelector } from '../../components/RegionSelector'
+import { LocationPicker, RouteCard } from '../../components/LocationPicker'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
 import { Bike, Car, ChevronDown, FileText, MapPin, CircleDot, Pause, Play, Send, SlidersHorizontal, TrainFront, UserRound, Ellipsis } from 'lucide-react'
@@ -516,6 +518,7 @@ export function Conversation({ session, openJob, commuteJob, settleSuggestion, o
           {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
           {message.role === 'assistant' && message.rewrite_run &&
             <RewriteRunDetails sessionId={session.id} run={message.rewrite_run} />}
+          {message.map_route && <RouteCard result={message.map_route}/>}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],
               onClick: ({ key }) => { if (key === 'copy' && navigator.clipboard) void navigator.clipboard.writeText(message.text) },
@@ -569,7 +572,6 @@ type ComposerProps = {
   resume?: () => void
   stop?: () => void
 }
-const cityOptions = '北京 上海 天津 重庆 石家庄 太原 呼和浩特 沈阳 大连 长春 哈尔滨 南京 苏州 无锡 常州 南通 徐州 扬州 镇江 盐城 泰州 宿迁 连云港 淮安 杭州 宁波 温州 嘉兴 绍兴 金华 湖州 台州 舟山 衢州 丽水 合肥 芜湖 蚌埠 福州 厦门 泉州 莆田 漳州 南昌 九江 济南 青岛 烟台 潍坊 威海 淄博 临沂 济宁 德州 郑州 洛阳 开封 新乡 武汉 宜昌 襄阳 长沙 株洲 湘潭 岳阳 衡阳 广州 深圳 佛山 东莞 珠海 惠州 中山 江门 汕头 湛江 南宁 桂林 柳州 海口 三亚 成都 绵阳 德阳 贵阳 遵义 昆明 大理 拉萨 西安 咸阳 宝鸡 兰州 西宁 银川 乌鲁木齐 香港 澳门'.split(' ')
 const extraJobFields = [
   { key: 'employment', label: '求职类型', options: ['全职', '实习', '兼职'] },
   { key: 'experience', label: '工作经验', options: ['1年以内', '1–3年', '3–5年', '5–10年', '10年以上'] },
@@ -579,35 +581,6 @@ const extraJobFields = [
   { key: 'funding', label: '融资阶段', options: ['未融资', '天使轮', 'A轮', 'B轮', 'C轮及以后', '已上市'] },
   { key: 'company', label: '指定公司' },
 ] as const
-
-function PlaceInput({ label, value, city, disabled, onChange, placeholder }: { label: string; value: string; city: string; disabled: boolean; onChange: (value: string) => void; placeholder: string }) {
-  const [options, setOptions] = useState<{ value: string; label: ReactNode }[]>([])
-  const [hint, setHint] = useState('')
-  const [query, setQuery] = useState('')
-  useEffect(() => {
-    setOptions([])
-    setHint('')
-    if (disabled || query.trim().length < 2) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await apiFetch('/api/maps/suggestions?' + new URLSearchParams({ query: query.trim(), city: city || '全国' }), { signal: controller.signal })
-        if (!res.ok) { setHint('地点联想暂不可用，可手动填写'); return }
-        const data = await res.json()
-        if (controller.signal.aborted) return
-        if (!data.available) { setHint('地图服务未配置，可手动填写'); return }
-        setOptions(Array.from(new Map<string, { value: string; label: ReactNode }>((data.items as { name: string; address: string }[]).map(item => {
-          const value = [item.address, item.name].filter(Boolean).join(' ')
-          return [value, { value, label: <div><strong>{item.name}</strong><div className="muted">{item.address}</div></div> }]
-        })).values()))
-      } catch { if (!controller.signal.aborted) setHint('地点联想暂不可用，可手动填写') }
-    }, 550)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [query, city, disabled])
-  return <><div className="place-input-row">{label === '出发地' ? <CircleDot size={17}/> : <MapPin size={17}/>}<AutoComplete aria-label={label} value={value} options={options} disabled={disabled}
-    onChange={onChange} onSearch={setQuery} onSelect={() => { setQuery(''); setOptions([]) }} allowClear placeholder={placeholder} /></div>
-    {hint && <small className="muted" role="status">{hint}</small>}</>
-}
 
 function invalidNumber(value: string, max: number, integer = false) {
   return Boolean(value && (!(integer ? /^\d+$/ : /^\d+(\.\d+)?$/).test(value) || Number(value) > max))
@@ -648,7 +621,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   const requestText = structuredRequestText(skill, slots, draft)
   const canSend = !invalid && (hasRewriteInstruction(requestText, shortcutIds ?? []) ||
     commuteMode && Boolean(slots.origin.trim() && slots.destination.trim()))
-  const update = (key: keyof Slots, value: string) => setSlots({ ...slots, [key]: value })
+  const update = (key: Exclude<keyof Slots,"regionCodes"|"originPoint"|"destinationPoint">, value: string) => setSlots({ ...slots, [key]: value })
   const submit = async () => {
     if (sending || run || commandBusy || attachmentBusy || !canSend) return
     setSending(true)
@@ -669,9 +642,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
         </AntButton>, <>
       {jobMode && <div className="workspace-structured-form" aria-label="岗位筛选面板">
         <div className="composer-job-filters" role="group" aria-label="岗位筛选条件">
-        <label><span>工作地点</span><Select aria-label="工作地点" showSearch placeholder="选择城市" allowClear
-          disabled={Boolean(run)} value={slots.city || undefined} options={Array.from(new Set([...cityOptions, ...(slots.city ? [slots.city] : [])])).map(value => ({ value, label: value }))}
-          onChange={value => update('city', value ?? '')} /></label>
+        <label><span>工作地点</span><RegionSelector value={slots.regionCodes} disabled={Boolean(run)} onChange={(codes,names)=>setSlots({...slots,regionCodes:codes,city:names.join(' / ')})}/></label>
         <label><span>岗位名称</span><Input aria-label="岗位名称" placeholder="如 AI 应用开发" allowClear maxLength={100}
           disabled={Boolean(run)} value={slots.job} onChange={event => update('job', event.target.value)} /></label>
         <label><span>薪资待遇</span><Select aria-label="薪资待遇" placeholder="不限" allowClear disabled={Boolean(run)}
@@ -696,13 +667,13 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
         </div>}
       </div>}
       {commuteMode && <div className="composer-commute-filters workspace-structured-form" role="group" aria-label="通勤查询条件">
-        <label><span>出发地</span><PlaceInput label="出发地" placeholder="小区、地铁站或具体地址" city={slots.city} disabled={Boolean(run)} value={slots.origin} onChange={value => update('origin', value.slice(0, 200))} /></label>
-        <label><span>目标公司或地址</span><PlaceInput label="目标公司或地址" placeholder="公司办公地点" city={slots.city} disabled={Boolean(run)} value={slots.destination} onChange={value => update('destination', value.slice(0, 200))} /></label>
+        <label><span>出发地</span><LocationPicker label="出发地" city={slots.city} disabled={Boolean(run)} value={slots.origin} point={slots.originPoint} onChange={(value,point)=>setSlots({...slots,origin:value,originPoint:point})}/></label>
+        <label><span>目标公司或地址</span><LocationPicker label="目标公司或地址" city={slots.city} disabled={Boolean(run)} value={slots.destination} point={slots.destinationPoint} onChange={(value,point)=>setSlots({...slots,destination:value,destinationPoint:point})}/></label>
         <div className="composer-commute-options"><div><span>出行方式</span>
           <Radio.Group aria-label="出行方式" value={slots.travel} disabled={Boolean(run)} onChange={event => update('travel', event.target.value)}>
-            <Radio value="transit"><span className="travel-label"><TrainFront size={15}/>地铁 / 公交</span></Radio>
-            <Radio value="driving"><span className="travel-label"><Car size={15}/>驾车</span></Radio>
-            <Radio value="cycling"><span className="travel-label"><Bike size={15}/>骑行</span></Radio>
+            <Radio value="transit"><span className="travel-label"><TrainFront size={14}/>地铁 / 公交</span></Radio>
+            <Radio value="driving"><span className="travel-label"><Car size={14}/>驾车</span></Radio>
+            <Radio value="cycling"><span className="travel-label"><Bike size={14}/>骑行</span></Radio>
           </Radio.Group>
         </div><label><span>通勤上限（选填）</span><Select aria-label="通勤上限" placeholder="不限" allowClear disabled={Boolean(run)} value={slots.commute || undefined} options={Array.from(new Set(['0','15','20','30','40','45','60','90','120', ...(slots.commute ? [slots.commute] : [])])).map(value => ({ value, label: `${value} 分钟` }))} onChange={value => update('commute', value ?? '')} /></label></div>
       </div>}

@@ -149,6 +149,21 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertEqual(self.state(commute, "failed")["reason"], "CONNECTOR_UNAVAILABLE")
             model.assert_not_called()
 
+    def test_commute_provider_result_persisted_without_model(self):
+        from map_places import commute_result
+        with patch("map_places.provider", return_value={"routes":[{"duration":1200,"distance":8500,"steps":[{"path":"116.4,39.9;116.5,40.0"}]}]}) as provider:
+            reply, result = commute_result({"origin":"A","destination":"B","origin_point":{"lat":39.9,"lng":116.4},"destination_point":{"lat":40,"lng":116.5},"travel_mode":"driving","commute_max_minutes":30})
+            self.assertEqual(result["minutes"], 20)
+            self.assertTrue(result["within_limit"])
+            self.assertEqual(len(result["lines"]), 1)
+            provider.assert_called_once()
+        with patch("chat_runtime.map_configured", return_value=True), patch("chat_runtime.commute_result", return_value=(reply,result)), patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
+            run = self.submit(client, {"tag_id":"commute_check","text":"核对出发地到目标地址的通勤时间","conditions":{"origin":"A","destination":"B","travel_mode":"driving"}})
+            wait_until(lambda:self.state(run,"succeeded"))
+            history=client.get("/api/chat/chat/messages").json()
+            self.assertEqual(history[-1]["map_route"]["minutes"],20)
+            model.assert_not_called()
+
     def test_stream_replay_and_database_reply(self):
         release = False
         calls = []

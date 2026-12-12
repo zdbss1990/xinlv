@@ -127,11 +127,15 @@ with sync_playwright() as playwright:
                     composer.get_by_text("自由对话", exact=True).click()
                     page.get_by_text("岗位筛选", exact=True).click()
                     composer.get_by_role("combobox", name="工作地点", exact=True).click()
-                    page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^北京$")).click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^甘肃省$")).click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^兰州市$")).click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^城关区$")).click()
                     composer.get_by_label("岗位名称", exact=True).fill("AI应用开发")
                     composer.get_by_role("combobox", name="薪资待遇", exact=True).click()
                     page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^20–30K$")).click()
                     composer.get_by_role("button", name="更多筛选").click()
+                    sizes=composer.locator(".skill-control, .resume-composer-actions > .ant-btn").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)")
+                    assert all(abs(h-36)<=1 for h in sizes), sizes
                     inline = composer.get_by_role("group", name="编辑筛选条件")
                     expect(inline).to_be_visible()
                     assert inline.evaluate("el => !!el.closest('.composer') && getComputedStyle(el).gridTemplateColumns.split(' ').length === 2")
@@ -150,13 +154,13 @@ with sync_playwright() as playwright:
                     expect(composer.get_by_label("已选条件").locator(".ant-tag")).to_have_count(4)
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as job_request:
                         send.click()
-                    assert job_request.value.post_data_json["conditions"] == {"city": "北京", "job_title": "AI应用开发", "salary_min_k": 20, "salary_max_k": 30, "company_name": "测试公司"}
+                    assert job_request.value.post_data_json["conditions"] == {"city": "甘肃省 / 兰州市 / 城关区", "region_codes": ["620000", "620100", "620102"], "job_title": "AI应用开发", "salary_min_k": 20, "salary_max_k": 30, "company_name": "测试公司"}
                     expect(page.get_by_text("岗位连接器尚未配置", exact=False)).to_be_visible()
                     composer.get_by_text("岗位筛选", exact=True).click()
                     page.get_by_text("核对通勤", exact=True).click()
                     expect(commute_send).to_be_disabled()
-                    composer.get_by_role("combobox", name="出发地", exact=True).fill("北京市海淀区西二旗")
-                    composer.get_by_role("combobox", name="目标公司或地址", exact=True).fill("北京市海淀区测试公司")
+                    composer.get_by_role("textbox", name="出发地", exact=True).fill("北京市海淀区西二旗")
+                    composer.get_by_role("textbox", name="目标公司或地址", exact=True).fill("北京市海淀区测试公司")
                     alignment = composer.locator(".travel-label").evaluate_all("""labels => labels.map(label => {
                         const icon = label.querySelector("svg").getBoundingClientRect();
                         const range = document.createRange();
@@ -166,11 +170,26 @@ with sync_playwright() as playwright:
                         const center = rect => rect.top + rect.height / 2;
                         return [Math.abs(center(icon) - center(text)), Math.abs(center(icon) - center(radio))];
                     })""")
-                    assert len(alignment) == 3 and all(max(delta) <= 3 for delta in alignment), alignment
+                    assert len(alignment) == 3 and all(delta[1] <= 1 and delta[0] <= 3 for delta in alignment), alignment
                     composer.get_by_role("radio", name="驾车").check()
                     composer.get_by_role("combobox", name="通勤上限", exact=True).click()
                     page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^40 分钟$")).click()
-                    expect(composer.get_by_text("地图服务未配置，可手动填写").first).to_be_visible()
+                    composer.get_by_role("button", name="地图选点").first.click()
+                    dialog = page.get_by_role("dialog", name="选择出发地")
+                    expect(dialog).to_be_visible()
+                    dialog.get_by_role("textbox", name="搜索地点").fill("临时地址")
+                    dialog.get_by_role("button", name="使用手动地址").click()
+                    dialog.get_by_role("button", name="Close", exact=True).click()
+                    expect(composer.get_by_role("textbox", name="出发地")).to_have_value("北京市海淀区西二旗")
+                    composer.get_by_role("button", name="地图选点").first.click()
+                    dialog.get_by_role("textbox", name="搜索地点").fill("北京市海淀区西二旗")
+                    dialog.get_by_role("button", name="使用手动地址").click()
+                    if evidence:
+                        dialog.screenshot(path=str(Path(evidence) / "map-picker-unconfigured.png"))
+                    dialog.get_by_role("button", name="确认地点").click()
+                    expect(dialog).to_have_count(0)
+                    heights= composer.locator(".location-field .ant-input-affix-wrapper, .location-field .ant-btn").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)")
+                    assert all(abs(h-40)<1 for h in heights), heights
                     if evidence:
                         composer.screenshot(path=str(Path(evidence) / "commute.png"))
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as commute_request:
@@ -215,7 +234,7 @@ with sync_playwright() as playwright:
                     if evidence:
                         result_card.screenshot(path=str(Path(evidence) / "job-result.png"))
                     result_card.get_by_role("button", name=re.compile("核对通勤")).click()
-                    expect(composer.get_by_role("combobox", name="目标公司或地址")).not_to_have_value("")
+                    expect(composer.get_by_role("textbox", name="目标公司或地址")).not_to_have_value("")
                     print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:

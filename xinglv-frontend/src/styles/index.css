@@ -866,3 +866,38 @@
 .place-input-row > svg { color: var(--color-brand); flex-shrink: 0; }
 .place-input-row .ant-select { flex: 1; min-width: 0; }
 .composer-job-mode .composer-filter-field > span:first-child { color: var(--color-muted); }
+
+/* V3: shared control sizes and icon alignment */
+.composer .skill-control { height:36px; display:inline-flex; align-items:center; gap:6px; border-radius:6px; }
+.composer .skill-control .ant-select { height:34px; }
+.composer .resume-composer-actions > .ant-btn { height:36px; }
+.composer .workspace-structured-form .ant-btn { height:40px; }
+.composer .workspace-structured-form .ant-select, .composer .workspace-structured-form .ant-cascader { height:40px; }
+.composer .workspace-structured-form .ant-input:not(.ant-input-affix-wrapper .ant-input) { height:40px; }
+.composer .workspace-structured-form .ant-input-affix-wrapper { height:40px; }
+.composer .ant-btn, .location-footer .ant-btn, .location-body .ant-btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+.composer .ant-btn svg, .skill-control svg, .location-field svg { width:14px; height:14px; flex-shrink:0; }
+.travel-label { gap:6px; display:inline-flex; align-items:center; }
+.composer .composer-commute-options .ant-radio-wrapper { gap:6px; }
+.location-field { display:flex; align-items:center; gap:8px; }
+.location-field .ant-input-affix-wrapper { flex:1; min-width:0; }
+.location-search { display:grid; grid-template-columns: 120px 1fr; gap:10px; margin-bottom:12px; }
+.location-search .ant-input, .location-search .ant-input-affix-wrapper { height:40px; }
+.location-search .ant-input-affix-wrapper .ant-input { height:auto; }
+.location-body { display:grid; grid-template-columns:minmax(180px, 34%) 1fr; gap:12px; min-height:350px; }
+.location-results { overflow:auto; max-height:350px; display:flex; flex-direction:column; gap:6px; }
+.location-result { border:1px solid transparent; border-radius:6px; padding:10px; display:grid; gap:4px; text-align:left; }
+.location-result:hover,.location-result.selected { background:#eef3ff; border-color:#d3e0ff; }
+.location-result span { color:var(--color-muted); }
+.location-map-wrap { position:relative; border:1px solid #d8e1ef; border-radius:6px; overflow:hidden; }
+.location-map { height:350px; }
+.location-map-failure { position:absolute; inset:16px; display:grid; place-content:center; }
+.location-footer { display:flex; align-items:center; gap:8px; }
+.location-footer span { flex:1; text-align:left; }
+.location-footer .ant-btn { height:40px; }
+@media(max-width:600px){.location-body{grid-template-columns:1fr}.location-results{max-height:170px}.location-map{height:240px}}
+body { font-size:12px; }
+.composer .ant-select-selection-item, .composer .ant-input, .composer .ant-btn, .composer .ant-select-selection-placeholder { font-size:12px; }
+.location-search { grid-template-columns:minmax(160px, 220px) 1fr; }
+.location-search .ant-select { height:40px; }
+.location-search .ant-select-selector { height:40px !important; align-items:center; }

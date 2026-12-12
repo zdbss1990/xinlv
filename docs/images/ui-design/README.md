@@ -31,3 +31,8 @@
 - [11 岗位结果确认稿](11-job-result-confirmed.png)
 - 附件沿用 01 确认稿：卡片置于编辑器上方，真实上传和解析进度，Hover 关闭图标，更多操作无边框。
 - 实际浏览器截图见 [验收证据](evidence-v2/README.md)，作为实现核对依据。
+
+## V3 地域与通勤交互
+沿用 v2 整体布局，工作地点改为标准级联下拉，出发地与目的地共用地图选点 Modal；确认回填、取消/X/Esc 放弃。业务 12px、控件 40px、工具栏 36px、图标 14px、圆角 6px。详见 [HOME-GEO-03](../../engineering/Xinglv-Workspace-Entry-Design.md#10-home-geo-03-地理位置与组件一致性-v3)。
+
+[V3 实际验收截图](evidence-v3/README.md)。
