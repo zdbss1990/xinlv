@@ -1,15 +1,15 @@
 import { apiFetch } from '../../lib/api'
-import { Button as AntButton, Dropdown, Input, Popover, Tag } from 'antd'
+import { Button as AntButton, Dropdown, Input, Popover, Tag, Select, Radio, Tooltip } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
-import { ChevronDown, FileText, Pause, Play, Send, SlidersHorizontal, UserRound, Ellipsis } from 'lucide-react'
+import { Bike, Car, ChevronDown, FileText, MapPin, Pause, Play, Send, SlidersHorizontal, TrainFront, UserRound, Ellipsis } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobTable } from '../jobs/Jobs'
 import { rewriteRequest, type SuggestionAction } from '../resumes/rewriteApi'
 import { diffCharacters } from './rewriteDiff'
-import { activeChatStates, skills, type ChatControl, type Session, type Skill, type Slots } from './conversation'
+import { activeChatStates, skills, structuredRequestText, type ChatControl, type Session, type Skill, type Slots } from './conversation'
 
 function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
   return <article className={`message message-${role}`} aria-label={role === 'user' ? '用户消息' : '助手消息'}>
@@ -463,6 +463,18 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
   const viewport = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
+  const [activeAnchor, setActiveAnchor] = useState<string>()
+  const turns = session.messages.filter(message => message.role === 'user')
+  const showAnchors = turns.length >= 3
+  const jumpTo = (id: string) => {
+    const el = viewport.current
+    const target = Array.from(el?.querySelectorAll<HTMLElement>('[data-message-anchor]') ?? [])
+      .find(node => node.dataset.messageAnchor === id)
+    if (!el || !target) return
+    follow.current = false
+    el.scrollTo({ top: el.scrollTop + target.getBoundingClientRect().top - el.getBoundingClientRect().top - 12 })
+    setActiveAnchor(id)
+  }
   const followOutput = useCallback(() => {
     if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
   }, [])
@@ -473,10 +485,15 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
       if (!el) return
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72
       setShowLatest(!follow.current)
+      const top = el.getBoundingClientRect().top
+      const nodes = Array.from(el.querySelectorAll<HTMLElement>('[data-message-anchor]'))
+        .filter(node => node.dataset.messageRole === 'user')
+      const latest = follow.current ? nodes.at(-1) : nodes.filter(node => node.getBoundingClientRect().top <= top + 24).at(-1) ?? nodes[0]
+      setActiveAnchor(latest?.dataset.messageAnchor)
     }}>
       <div className="conversation-inner">
         {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1></div>}
-        {session.messages.map(message => <Fragment key={message.id}><MessageRow role={message.role}>
+        {session.messages.map(message => <div key={message.id} data-message-anchor={message.id} data-message-role={message.role}><MessageRow role={message.role}>
           {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
           {message.role === 'user' && <div className="message-references">
             {message.file_name && <button type="button" className="resume-file-card"
@@ -514,9 +531,17 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
           {message.chat_run && activeChatStates.has(message.chat_status ?? '') &&
             <ChatProgress sessionId={session.id} run={message.chat_run} initialStatus={message.chat_status!}
               initialGeneration={message.chat_generation ?? 1} initialEventId={message.chat_event_id ?? 0} refresh={refreshChat} onUpdate={followOutput} openFile={openFile} onControl={onControl} />}
-        </Fragment>)}
+        </div>)}
       </div>
     </div>
+    {showAnchors && <nav className="conversation-anchors" aria-label="消息导航">
+      {turns.map((message, index) => <Tooltip key={message.id} placement="left" title={message.text.slice(0, 80) || `第 ${index + 1} 轮`}>
+        <button type="button" className={`conversation-anchor ${(activeAnchor ?? turns.at(-1)?.id) === message.id ? 'is-active' : ''}`}
+          aria-label={`跳转第 ${index + 1} 轮消息`}
+          aria-current={(activeAnchor ?? turns.at(-1)?.id) === message.id ? 'location' : undefined}
+          onClick={() => jumpTo(message.id)}><span /></button>
+      </Tooltip>)}
+    </nav>}
     {showLatest && <Button className="jump-latest" onClick={() => {
       follow.current = true
       if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
@@ -544,11 +569,19 @@ type ComposerProps = {
   resume?: () => void
   stop?: () => void
 }
-const slotFields = [
-  { key: 'city', label: '城市', placeholder: '输入城市' },
-  { key: 'salary', label: '月薪下限', placeholder: '不限', unit: 'K', max: 999 },
-  { key: 'commute', label: '通勤上限', placeholder: '不限', unit: '分钟', max: 300 },
+const extraJobFields = [
+  { key: 'employment', label: '求职类型', options: ['全职', '实习', '兼职'] },
+  { key: 'experience', label: '工作经验', options: ['经验不限', '1年以内', '1–3年', '3–5年', '5–10年', '10年以上'] },
+  { key: 'education', label: '学历要求', options: ['学历不限', '大专', '本科', '硕士', '博士'] },
+  { key: 'industry', label: '公司行业', options: ['人工智能', '互联网', '企业服务', '金融', '电子商务', '制造业', '其他'] },
+  { key: 'scale', label: '公司规模', options: ['20人以下', '20–99人', '100–499人', '500–999人', '1000人以上'] },
+  { key: 'funding', label: '融资阶段', options: ['未融资', '天使轮', 'A轮', 'B轮', 'C轮及以后', '已上市'] },
+  { key: 'company', label: '指定公司' },
 ] as const
+
+function invalidNumber(value: string, max: number, integer = false) {
+  return Boolean(value && (!(integer ? /^\d+$/ : /^\d+(\.\d+)?$/).test(value) || Number(value) > max))
+}
 
 export function Composer({ skill, setSkill, slots, setSlots, model, openModel, attachmentBusy, resumeImport, shortcutIds, instruction, consumeInstruction, run, commandBusy, send, pause, resume, stop }: ComposerProps) {
   const [draft, setDraft] = useState('')
@@ -564,29 +597,30 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
     messageInput.current?.focus()
   }, [instruction, consumeInstruction])
   const composing = useRef(false)
-  const supportsSlots = skill === '岗位筛选' || skill === '核对通勤'
-  const visibleFields = slotFields.filter(field => skill === '岗位筛选' || field.key !== 'salary')
-  const summarize = (key: keyof Slots) => key === 'city' ? slots.city.trim()
-    : key === 'salary' ? `月薪 ≥ ${slots.salary}K` : `通勤 ≤ ${slots.commute} 分钟`
-  const summary = supportsSlots ? visibleFields.filter(({ key }) => slots[key].trim()).map(({ key }) => summarize(key)) : []
-  const invalidField = visibleFields.find(field => 'max' in field && slotDraft[field.key] !== '' &&
-    (!(field.key === 'commute' ? /^\d+$/ : /^\d+(\.\d+)?$/).test(slotDraft[field.key]) || Number(slotDraft[field.key]) > field.max))
+  const jobMode = skill === '岗位筛选'
+  const commuteMode = skill === '核对通勤'
+  const summary = jobMode ? extraJobFields.filter(({ key }) => slots[key].trim()).map(({ key }) => slots[key]) : []
+  const invalid = jobMode && (invalidNumber(slots.salary, 999) || invalidNumber(slots.salaryMax, 999) ||
+    Boolean(slots.salary && slots.salaryMax && Number(slots.salary) > Number(slots.salaryMax))) ||
+    commuteMode && invalidNumber(slots.commute, 300, true)
   const toggleSlots = (open: boolean) => {
     if (open) setSlotDraft(slots)
     setShowSlots(open)
   }
   const applySlots = () => {
-    if (invalidField) return
-    setSlots({ ...slotDraft, city: slotDraft.city.trim() })
+    setSlots({ ...slots, ...Object.fromEntries(extraJobFields.map(({ key }) => [key, slotDraft[key].trim()])) })
     setShowSlots(false)
   }
-  const canSend = hasRewriteInstruction(draft, shortcutIds ?? [])
+  const requestText = structuredRequestText(skill, slots, draft)
+  const canSend = !invalid && (hasRewriteInstruction(requestText, shortcutIds ?? []) ||
+    commuteMode && Boolean(slots.origin.trim() && slots.destination.trim()))
+  const update = (key: keyof Slots, value: string) => setSlots({ ...slots, [key]: value })
   const submit = async () => {
     if (sending || run || commandBusy || attachmentBusy || !canSend) return
     setSending(true)
     setSendError('')
     try {
-      await send(draft.trim())
+      await send(requestText)
       setDraft('')
     } catch (error) { setSendError(String(error)) }
     finally { setSending(false) }
@@ -596,39 +630,63 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
       {sendError && <p role="alert">{sendError}</p>}
       {sending && <p role="status">正在等待回复…</p>}
       {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
-        options={skills} onChange={value => { setShowSlots(false); setSkill(value as Skill) }} /></div>, supportsSlots &&
+        options={skills} onChange={value => { setShowSlots(false); setSkill(value as Skill) }} /></div>, jobMode &&
         <Popover open={showSlots} onOpenChange={open => toggleSlots(open && !run)}
           trigger="click" placement="rightTop" content={
             <div className="composer-filter-panel" role="group" aria-label="编辑筛选条件" onKeyDown={event => {
               if (event.key === 'Escape') setShowSlots(false)
               if (event.key === 'Enter' && event.target instanceof HTMLInputElement && !event.nativeEvent.isComposing) event.preventDefault()
             }}>
-              {visibleFields.map(field => <label className="composer-filter-field" key={field.key}>
+              {extraJobFields.map(field => <label className="composer-filter-field" key={field.key}>
                 <span>{field.label}</span>
-                <Input value={slotDraft[field.key]} placeholder={field.placeholder} aria-label={field.label}
-                  inputMode={field.key === 'city' ? 'text' : 'decimal'} allowClear
-                  addonAfter={'unit' in field ? field.unit : undefined}
-                  status={invalidField?.key === field.key ? 'error' : undefined}
-                  onChange={event => setSlotDraft({ ...slotDraft, [field.key]: event.target.value })} />
+                {'options' in field ? <Select aria-label={field.label} value={slotDraft[field.key] || undefined}
+                  placeholder="不限" allowClear options={field.options.map(value => ({ value, label: value }))}
+                  onChange={value => setSlotDraft({ ...slotDraft, [field.key]: value ?? '' })} />
+                  : <Input aria-label={field.label} allowClear maxLength={100} value={slotDraft[field.key]}
+                    placeholder="公司名称" onChange={event => setSlotDraft({ ...slotDraft, [field.key]: event.target.value })} />}
               </label>)}
-              {invalidField && 'max' in invalidField && <p role="alert">请输入 0 到 {invalidField.max} 之间的{invalidField.label}。</p>}
               <div className="composer-filter-actions">
                 <AntButton onClick={() => setSlotDraft(current => {
                   const cleared = { ...current }
-                  for (const field of visibleFields) cleared[field.key] = ''
+                  for (const field of extraJobFields) cleared[field.key] = ''
                   return cleared
                 })}>重置</AntButton>
-                <AntButton type="primary" disabled={Boolean(invalidField || run)} onClick={applySlots}>应用</AntButton>
+                <AntButton type="primary" disabled={Boolean(run)} onClick={applySlots}>应用</AntButton>
               </div>
             </div>
           }>
           <AntButton disabled={Boolean(run)} aria-expanded={showSlots}>
-            筛选条件{summary.length > 0 && <span className="composer-filter-count">{summary.length}</span>}
+            更多筛选{summary.length > 0 && <span className="composer-filter-count">{summary.length}</span>}
             <ChevronDown size={13} aria-hidden="true" />
           </AntButton>
         </Popover>, <>
+      {jobMode && <div className="composer-job-filters" role="group" aria-label="岗位筛选条件">
+        <label><span>工作地点</span><Input aria-label="工作地点" prefix={<MapPin size={15}/>} placeholder="城市或区域" allowClear maxLength={40}
+          disabled={Boolean(run)} value={slots.city} onChange={event => update('city', event.target.value)} /></label>
+        <label><span>岗位名称</span><Input aria-label="岗位名称" placeholder="如 AI 应用开发" allowClear maxLength={100}
+          disabled={Boolean(run)} value={slots.job} onChange={event => update('job', event.target.value)} /></label>
+        <div className="composer-salary"><span>月薪范围（K）</span><div>
+          <Input aria-label="最低月薪" inputMode="decimal" placeholder="最低" disabled={Boolean(run)} value={slots.salary} onChange={event => update('salary', event.target.value)} />
+          <span>–</span><Input aria-label="最高月薪" inputMode="decimal" placeholder="最高" disabled={Boolean(run)} value={slots.salaryMax} onChange={event => update('salaryMax', event.target.value)} />
+        </div></div>
+      </div>}
+      {commuteMode && <div className="composer-commute-filters" role="group" aria-label="通勤查询条件">
+        <label><span>出发地</span><Input aria-label="出发地" prefix={<MapPin size={15}/>} placeholder="小区、地铁站或具体地址" maxLength={200} allowClear
+          disabled={Boolean(run)} value={slots.origin} onChange={event => update('origin', event.target.value)} /></label>
+        <label><span>目标公司或地址</span><Input aria-label="目标公司或地址" prefix={<MapPin size={15}/>} placeholder="公司办公地点" maxLength={200} allowClear
+          disabled={Boolean(run)} value={slots.destination} onChange={event => update('destination', event.target.value)} /></label>
+        <div className="composer-commute-options"><div><span>出行方式</span>
+          <Radio.Group aria-label="出行方式" value={slots.travel} disabled={Boolean(run)} onChange={event => update('travel', event.target.value)}>
+            <Radio value="transit"><span className="travel-label"><TrainFront size={15}/>地铁 / 公交</span></Radio>
+            <Radio value="driving"><span className="travel-label"><Car size={15}/>驾车</span></Radio>
+            <Radio value="cycling"><span className="travel-label"><Bike size={15}/>骑行</span></Radio>
+          </Radio.Group>
+        </div><label><span>通勤上限（选填）</span><Input aria-label="通勤上限" addonAfter="分钟" placeholder="不限" inputMode="numeric"
+          disabled={Boolean(run)} value={slots.commute} onChange={event => update('commute', event.target.value)} /></label></div>
+      </div>}
+      {invalid && <p role="alert" className="composer-field-error">请填写有效范围，最低月薪不得超过最高月薪，通勤上限为 0–300 分钟的整数。</p>}
       {summary.length > 0 && <p className="composer-filter-summary" aria-label="已选条件">{summary.join(' · ')}</p>}
-      <textarea id="workspace-message-input" className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder="输入你的求职需求…" rows={3} value={draft} onChange={event => setDraft(event.target.value)}
+      <textarea id="workspace-message-input" className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder={commuteMode ? "还有其他通勤要求？（选填）" : "输入你的求职需求…"} rows={3} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -636,19 +694,19 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
             submit()
           }
         }} /></>, <>
-        <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
+        {!commuteMode && <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
           <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
-        </Dropdown>
+        </Dropdown>}
         {run && <Dropdown trigger={['click']} menu={{ items: [{ key: 'stop', label: '停止生成', danger: true }], onClick: stop }}>
           <AntButton disabled={commandBusy} type="text" icon={<Ellipsis size={16} />} aria-label="更多运行操作" />
         </Dropdown>}
         <AntButton type="primary" htmlType={run ? 'button' : 'submit'}
           icon={run ? run.status === 'paused' ? <Play size={16} /> : <Pause size={16} /> : <Send size={15} />}
-          aria-label={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
-          title={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
+          aria-label={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : commuteMode ? '查询通勤' : '发送'}
+          title={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : commuteMode ? '查询通勤' : '发送'}
           onClick={run ? run.status === 'paused' ? resume : pause : undefined}
           disabled={!run && (!canSend || attachmentBusy)}
-          loading={sending || commandBusy} />
+          loading={sending || commandBusy}>{commuteMode && !run ? '查询通勤' : undefined}</AntButton>
       </>)}
     </form>
   </div>

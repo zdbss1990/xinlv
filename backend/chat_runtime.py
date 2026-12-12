@@ -134,7 +134,11 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             action = {"decision": "clarify", "title": "请明确本轮任务", "description": reply, "button_label": "补充需求"}
         elif requested_tag == "commute_check":
             route, reason, reply = "commute_check", "COMMUTE_INPUT_REQUIRED", "当前工作台尚未接入路线查询。"
-            action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我出发地和目标岗位地址。"}
+            missing = [label for field, label in (("origin", "出发地"), ("destination", "目标公司或地址")) if not conditions.get(field)]
+            if missing:
+                action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我" + "和".join(missing) + "。"}
+            else:
+                route, reason, reply = "commute_check", "CONNECTOR_UNAVAILABLE", "已收到起终点及出行方式。地图路线服务尚未接入，本轮没有查询通勤时间。"
         elif requested_tag == "job_search":
             route, reason, reply = "job_search", "CONNECTOR_UNAVAILABLE", "岗位连接器尚未配置，本轮没有查询招聘平台。"
         elif requested_tag == "resume_optimize" and not request.attachment:

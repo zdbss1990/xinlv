@@ -5,7 +5,7 @@ import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphon
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
 import { Composer, Conversation } from '../features/chat/Chat'
-import { activeChatStates, defaultSlots, initialSessions, restoreSessions, skills, workspaceTags, type ChatControl, type WorkspaceTag, type Message, type Session, type Skill } from '../features/chat/conversation'
+import { activeChatStates, buildWorkspaceConditions, defaultSlots, initialSessions, restoreSessions, skills, workspaceTags, type ChatControl, type WorkspaceTag, type Message, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeGallery, type UploadHistoryItem } from '../features/resumes/ResumeGallery'
@@ -429,11 +429,7 @@ export function App({ signOut }: { signOut: () => void }) {
         return
       }
       const url = `/api/chat/${encodeURIComponent(session.id)}/messages`
-      const conditions = {
-        ...((skill === '岗位筛选' || skill === '核对通勤') && slots.city ? { city: slots.city } : {}),
-        ...((skill === '岗位筛选' || skill === '核对通勤') && slots.commute ? { commute_max_minutes: Number(slots.commute) } : {}),
-        ...(skill === '岗位筛选' && slots.salary ? { salary_min_k: Number(slots.salary) } : {}),
-      }
+      const conditions = buildWorkspaceConditions(skill, slots)
       const payload = JSON.stringify({ text, tag_id: workspaceTags[skill], conditions, attachment: resumeReference?.id, attachment_version: resumeReference?.attachmentVersion, anchors: resumeReference?.blocks.map(block => block.anchor) })
       const fingerprint = session.id + payload
       if (pendingChat.current?.fingerprint !== fingerprint) {
@@ -516,7 +512,7 @@ export function App({ signOut }: { signOut: () => void }) {
             </div>
           </section>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
+            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview allowAttachment={skill !== '核对通勤'} toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
               historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} setAttachmentBusy={setAttachmentBusy} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
@@ -551,7 +547,12 @@ export function App({ signOut }: { signOut: () => void }) {
       </div>
     </main>
     {job && <Modal title="职位详情" close={() => setJob(undefined)}>
-      <JobDetails job={job} discover={() => { setJob(undefined); navigate('discover'); setDiscoveryJob(job.id) }} />
+      <JobDetails job={job} commute={() => {
+        setSlots(current => ({ ...current, destination: [job.city, job.district, job.company].filter(Boolean).join(' ') }))
+        setSkill('核对通勤')
+        setJob(undefined)
+        navigate('workspace')
+      }} discover={() => { setJob(undefined); navigate('discover'); setDiscoveryJob(job.id) }} />
     </Modal>}
     {pendingApplication && <Modal title="确认加入待投" close={() => setPendingApplication(undefined)}
       description={`${pendingApplication.title} · ${pendingApplication.company}`}>

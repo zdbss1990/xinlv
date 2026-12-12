@@ -1,0 +1,23 @@
+# 行履 UI 设计稿
+
+设计稿按业务和确认顺序归档。图为设计参考，页面代码和技术规格记录实现细节。
+
+| 设计稿 | 范围 | 当前状态 |
+| --- | --- | --- |
+| [登录](../account-login-modal.png) / [注册](../account-registration-modal.png) | 用户体系 | 参考现有流程 |
+| [添加附件](01-attachment-entry.webp) | 工作台 | 已实现 |
+| [删除确认](02-delete-confirmation.webp) | 简历 | 已实现 |
+| [欢迎区与输入框](03-workspace-composer.webp) | 工作台 | 历史设计 |
+| [筛选浮层](04-filter-popover.webp) | 工作台 | 历史设计 |
+| [六种首页交互](05-home-scenarios.webp) | 工作台 | 场景参考 |
+| [模式切换面板](06-mode-switch-panel.webp) | 工作台 | 已实现 |
+| [确认及发送暂停继续](07-panel-and-run-button.webp) | 工作台 | 已实现 |
+| [岗位筛选及核对通勤](08-job-and-commute.webp) | 工作台 | 本轮 UI 参考，结果为示意 |
+| [简历改写比较](../resume-rewrite-comparison-reference.webp) / [改写流程](../resume-rewrite-ui-flow.png) | 简历 | 参考现有实现 |
+
+最新交互规则：
+- 岗位筛选前三项为工作地点、岗位名称及薪资范围，更多条件通过浮层应用。
+- 通勤以出发地、目标办公地点、出行方式、可选时间上限组成，文字说明可选。图中通勤卡片的时间为示意。
+- 同一对话达到三轮用户消息后，右侧显示紧凑消息定位条，悬停显示原话，点击跳到这一轮。
+
+技术文档：[首页入口设计](../../engineering/Xinglv-Workspace-Entry-Design.md)。

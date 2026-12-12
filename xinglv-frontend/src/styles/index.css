@@ -780,3 +780,39 @@
 .qa-route-preview form .ant-select { min-width: 140px; }
 .qa-route-preview form .ant-input { flex: 1 1 230px; }
 .qa-route-preview ul { padding-inline-start: 18px; }
+
+.composer-job-filters, .composer-commute-filters {
+  display: grid;
+  gap: 10px;
+  padding: 10px 0 4px;
+}
+.composer-job-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr); }
+.composer-job-filters label, .composer-commute-filters label, .composer-salary,
+.composer-commute-options > div {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.composer-job-filters label > span:first-child, .composer-commute-filters label > span:first-child,
+.composer-salary > span, .composer-commute-options > div > span {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.composer-salary > div { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.composer-salary input { min-width: 0; }
+.composer-commute-options { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(130px, 1fr); gap: 12px; align-items: end; }
+.composer-commute-options .ant-radio-group { display: flex; flex-wrap: wrap; align-items: center; min-height: 36px; gap: 2px 8px; }
+.composer-commute-options .ant-radio-wrapper { display: inline-flex; align-items: center; margin-inline-end: 0; }
+.travel-label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; vertical-align: middle; line-height: 20px; }
+.travel-label svg { display: block; flex-shrink: 0; }
+.composer-field-error { color: #d4380d; margin: 4px 0; font-size: 12px; }
+.conversation-anchors { position: absolute; inset-inline-end: 5px; top: 50%; transform: translateY(-50%); max-height: 65%; overflow-y: auto; padding: 3px; display: flex; flex-direction: column; align-items: center; gap: 2px; z-index: 1; }
+.conversation-anchor { display: grid; place-items: center; width: 26px; height: 20px; flex-shrink: 0; border-radius: 5px; }
+.conversation-anchor span { width: 10px; height: 3px; background: #bdc8da; border-radius: 3px; }
+.conversation-anchor:hover span, .conversation-anchor:focus-visible span { width: 18px; background: #7895df; }
+.conversation-anchor.is-active span { width: 18px; background: #1954ed; }
+.conversation:has(.conversation-anchors) .conversation-scroll { padding-inline-end: 34px; }
+@container (max-width: 580px) {
+  .composer-job-filters { grid-template-columns: minmax(0, 1fr); }
+  .composer-commute-options { grid-template-columns: minmax(0, 1fr); }
+}

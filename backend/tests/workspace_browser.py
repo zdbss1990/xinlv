@@ -81,15 +81,16 @@ with sync_playwright() as playwright:
                     expect(page.get_by_role("combobox", name="技能")).to_have_count(1)
                     composer.get_by_text("自由对话", exact=True).click()
                     page.get_by_text("核对通勤", exact=True).click()
+                    commute_send = composer.get_by_role("button", name="查询通勤", exact=True)
                     editor.fill("你多大了？")
-                    send.click()
+                    commute_send.click()
                     panel = page.get_by_role("region", name="待确认操作")
                     expect(panel.get_by_text("切换到自由对话？")).to_be_visible()
                     panel.get_by_role("button", name="保留当前模式").click()
                     expect(panel).to_have_count(0)
                     expect(composer.get_by_text("核对通勤", exact=True)).to_be_visible()
                     editor.fill("有用吗")
-                    send.click()
+                    commute_send.click()
                     expect(panel.get_by_role("button", name="补充需求")).to_be_visible()
                     expect(panel.get_by_role("button", name="填写地址")).to_have_count(0)
                     composer.get_by_text("核对通勤", exact=True).click()
@@ -119,6 +120,48 @@ with sync_playwright() as playwright:
                     release.set()
                     expect(page.get_by_text("测试生成内容。生成完成。", exact=True)).to_be_visible()
                     expect(send).to_be_visible()
+                    anchors = page.get_by_role("navigation", name="消息导航")
+                    expect(anchors).to_be_visible()
+                    anchors.get_by_role("button", name="跳转第 1 轮消息").click()
+                    expect(anchors.get_by_role("button", name="跳转第 1 轮消息")).to_have_attribute("aria-current", "location")
+                    composer.get_by_text("自由对话", exact=True).click()
+                    page.get_by_text("岗位筛选", exact=True).click()
+                    composer.get_by_label("工作地点", exact=True).fill("北京")
+                    composer.get_by_label("岗位名称", exact=True).fill("AI应用开发")
+                    composer.get_by_label("最低月薪", exact=True).fill("30")
+                    composer.get_by_label("最高月薪", exact=True).fill("20")
+                    expect(send).to_be_disabled()
+                    composer.get_by_label("最高月薪", exact=True).fill("40")
+                    composer.get_by_role("button", name="更多筛选").click()
+                    page.get_by_label("指定公司", exact=True).fill("测试公司")
+                    page.get_by_role("button", name=re.compile(r"应\s*用")).click()
+                    expect(composer.get_by_label("已选条件")).to_contain_text("测试公司")
+                    with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as job_request:
+                        send.click()
+                    assert job_request.value.post_data_json["conditions"] == {"city": "北京", "job_title": "AI应用开发", "salary_min_k": 30, "salary_max_k": 40, "company_name": "测试公司"}
+                    expect(page.get_by_text("岗位连接器尚未配置", exact=False)).to_be_visible()
+                    composer.get_by_text("岗位筛选", exact=True).click()
+                    page.get_by_text("核对通勤", exact=True).click()
+                    expect(commute_send).to_be_disabled()
+                    composer.get_by_label("出发地", exact=True).fill("北京市海淀区西二旗")
+                    composer.get_by_label("目标公司或地址", exact=True).fill("北京市海淀区测试公司")
+                    alignment = composer.locator(".travel-label").evaluate_all("""labels => labels.map(label => {
+                        const icon = label.querySelector("svg").getBoundingClientRect();
+                        const range = document.createRange();
+                        range.selectNodeContents(label.lastChild);
+                        const text = range.getBoundingClientRect();
+                        const radio = label.closest(".ant-radio-wrapper").querySelector(".ant-radio").getBoundingClientRect();
+                        const center = rect => rect.top + rect.height / 2;
+                        return [Math.abs(center(icon) - center(text)), Math.abs(center(icon) - center(radio))];
+                    })""")
+                    assert len(alignment) == 3 and all(max(delta) <= 3 for delta in alignment), alignment
+                    composer.get_by_role("radio", name="驾车").check()
+                    composer.get_by_label("通勤上限", exact=True).fill("40")
+                    with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as commute_request:
+                        commute_send.click()
+                    assert commute_request.value.post_data_json["conditions"] == {"origin": "北京市海淀区西二旗", "destination": "北京市海淀区测试公司", "travel_mode": "driving", "commute_max_minutes": 40}
+                    expect(page.get_by_text("地图路线服务尚未接入", exact=False)).to_be_visible()
+                    print("PASS: 岗位筛选、薪资校验、通勤结构化字段和消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:
                 process.terminate()

@@ -134,6 +134,21 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertNotIn("地址", action["description"])
             model.assert_not_called()
 
+    def test_workspace_filter_contract(self):
+        with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
+            request = {"tag_id": "job_search", "text": "按已选条件筛选岗位",
+                       "conditions": {"city": "北京", "job_title": "前端", "salary_min_k": 20, "salary_max_k": 30, "company_size": "100–499人"}}
+            run = self.submit(client, request)
+            self.assertEqual(self.state(run, "failed")["reason"], "CONNECTOR_UNAVAILABLE")
+            self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(),
+                                         json={**request, "conditions": {"salary_min_k": 40, "salary_max_k": 10}}).status_code, 422)
+            self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(),
+                                         json={**request, "conditions": {"origin": "地点"}}).status_code, 422)
+            commute = self.submit(client, {"tag_id": "commute_check", "text": "核对出发地到目标地址的通勤时间",
+                                          "conditions": {"origin": "地点1", "destination": "地点2", "travel_mode": "driving", "commute_max_minutes": 0}})
+            self.assertEqual(self.state(commute, "failed")["reason"], "CONNECTOR_UNAVAILABLE")
+            model.assert_not_called()
+
     def test_stream_replay_and_database_reply(self):
         release = False
         calls = []

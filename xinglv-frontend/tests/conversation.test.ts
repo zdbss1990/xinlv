@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRun, defaultSlots, transition, type Session } from '../src/features/chat/conversation.ts'
+import { createRun, defaultSlots, buildWorkspaceConditions, structuredRequestText, transition, type Session } from '../src/features/chat/conversation.ts'
 
 function session(): Session {
   return { id: 'session', title: '测试', messages: [], run: createRun('run', '岗位筛选', '产品', defaultSlots) }
@@ -46,4 +46,19 @@ test('未填写筛选条件时不沿用历史示例的北京或薪资条件', ()
 test('明确填写零分钟通勤上限时仍应用筛选', () => {
   const run = createRun('zero', '岗位筛选', '看看有哪些岗位', { ...defaultSlots, commute: '0' })
   assert.deepEqual(run.jobIds, ['agent', 'frontend'])
+})
+
+
+test('岗位与通勤只发送本场景字段，结构化表单可独立发出请求', () => {
+  const slots = { ...defaultSlots, city: '北京', job: '前端', salary: '20', salaryMax: '30',
+    company: '测试公司', origin: '起点', destination: '终点', travel: 'driving', commute: '0' }
+  assert.deepEqual(buildWorkspaceConditions('岗位筛选', slots), {
+    city: '北京', job_title: '前端', salary_min_k: 20, salary_max_k: 30, company_name: '测试公司',
+  })
+  assert.deepEqual(buildWorkspaceConditions('核对通勤', slots), {
+    origin: '起点', destination: '终点', travel_mode: 'driving', commute_max_minutes: 0,
+  })
+  assert.equal(structuredRequestText('核对通勤', slots, ''), '核对出发地到目标地址的通勤时间')
+  assert.equal(structuredRequestText('岗位筛选', defaultSlots, ''), '')
+  assert.equal(structuredRequestText('核对通勤', slots, '你多大了'), '你多大了')
 })

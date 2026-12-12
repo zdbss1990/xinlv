@@ -64,7 +64,7 @@ function previewHeader(name: string, version?: number) {
   </div>
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy, editor, actions }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy, editor, actions, allowAttachment = true }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -72,6 +72,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   addInstruction: (text: string) => void
   requestedPreview?: { id: string }
   revision: number
+  allowAttachment?: boolean
   toolbar: ReactNode
   editor: ReactNode
   actions: ReactNode
@@ -327,12 +328,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         : null}
     </div>}
     <div className="composer-tools">
-      <Dropdown trigger={['click']} menu={{
+      {allowAttachment && <Dropdown trigger={['click']} menu={{
         items: [{ key: 'upload', label: '上传文件' }, { key: 'library', label: '从我的简历选择' }],
         onClick: ({ key }) => { if (key === 'upload') input.current?.click(); else void openLibrary() },
       }}>
         <AntButton disabled={Boolean(uploading || pendingUpload)} icon={<Paperclip size={15} />}>添加附件</AntButton>
-      </Dropdown>
+      </Dropdown>}
       <div className="composer-spacer" />
       {actions}
     </div>

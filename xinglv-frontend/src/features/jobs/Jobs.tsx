@@ -22,10 +22,11 @@ export function Queue({ applications, open }: { applications: Application[]; ope
   </li>)}</ul> : <Empty>没有待投职位。</Empty>
 }
 
-export function JobDetails({ job, discover }: { job: Job; discover: () => void }) {
+export function JobDetails({ job, discover, commute }: { job: Job; discover: () => void; commute?: () => void }) {
   return <div className="job-detail"><h2>{job.title}</h2><p className="muted">{job.company} · {job.city} · {job.district}</p>
     <dl><dt>月薪</dt><dd>{salary(job)}</dd><dt>通勤参考</dt><dd>{job.commute === null ? '待确认' : `约 ${job.commute} 分钟`}</dd></dl>
     <h3>职位描述</h3><p>{job.description}</p><p className="muted">本地示例职位</p>
     <Button onClick={discover}>在发现职位查看</Button>
+    {commute && <Button onClick={commute}>核对通勤</Button>}
   </div>
 }
