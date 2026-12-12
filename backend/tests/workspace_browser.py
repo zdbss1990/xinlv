@@ -177,7 +177,35 @@ with sync_playwright() as playwright:
                     composer.get_by_role("button", name="地图选点").first.click()
                     dialog = page.get_by_role("dialog", name="选择出发地")
                     expect(dialog).to_be_visible()
-                    dialog.get_by_role("textbox", name="搜索地点").fill("临时地址")
+                    search = dialog.get_by_role("textbox", name="搜索地点")
+                    search.click()
+                    search.fill("")
+                    page.wait_for_function("""() => {
+                      const input=document.querySelector('.location-search input[aria-label="搜索地点"]');
+                      return input && Math.abs(input.closest('.ant-input-affix-wrapper').getBoundingClientRect().height-40)<=.1
+                    }""")
+                    alignment=search.evaluate("""el => {
+                      const rect=el.getBoundingClientRect(), parent=el.closest('.ant-input-affix-wrapper').getBoundingClientRect();
+                      const style=getComputedStyle(el);
+                      const contentCenter=rect.top+(parseFloat(style.borderTopWidth)+parseFloat(style.paddingTop))+(rect.height-parseFloat(style.borderTopWidth)-parseFloat(style.borderBottomWidth)-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom))/2;
+                      return {delta:contentCenter-(parent.top+parent.height/2),h:parent.height,line:style.lineHeight,inputH:rect.height,pad:style.padding, parentStyle:getComputedStyle(el.parentElement).padding};
+                    }""")
+                    assert abs(alignment["delta"])<=1 and abs(alignment["h"]-40)<=1 and alignment["line"]=="20px", alignment
+                    city_control=dialog.get_by_role("combobox", name="搜索城市")
+                    dialog.locator(".ant-cascader").click()
+                    dropdown=page.locator(".ant-cascader-dropdown:visible")
+                    expect(dropdown).to_be_visible()
+                    column=dropdown.locator(".ant-cascader-menu").first
+                    assert column.evaluate("el=>getComputedStyle(el).scrollbarWidth==='none'"), "级联滚动条未隐藏"
+                    column.hover()
+                    column.evaluate("el=>el.scrollTop=0")
+                    page.mouse.wheel(0,400)
+                    page.wait_for_function("el => el.scrollTop > 0", arg=column.element_handle())
+                    city_control.press("Escape")
+                    expect(dropdown).to_have_count(0)
+                    if evidence:
+                        dialog.screenshot(path=str(Path(evidence) / "map-placeholder.png"))
+                    search.fill("临时地址")
                     dialog.get_by_role("button", name="使用手动地址").click()
                     dialog.get_by_role("button", name="Close", exact=True).click()
                     expect(composer.get_by_role("textbox", name="出发地")).to_have_value("北京市海淀区西二旗")

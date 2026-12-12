@@ -20,6 +20,11 @@ if (!python || !existsSync(vite)) {
   process.exit(1)
 }
 
+if (!existsSync(join(frontend, 'node_modules', 'china-area-data', 'data.json'))) {
+  console.error('缺少新增行政区划依赖。请从项目根目录执行 npm --prefix xinglv-frontend install 后重试。')
+  process.exit(1)
+}
+
 const backendEnvFile = join(root, 'backend', '.env')
 const backendSettings = existsSync(backendEnvFile) ? parseEnv(readFileSync(backendEnvFile, 'utf8')) : {}
 const backendEnv = { ...backendSettings, ...process.env }

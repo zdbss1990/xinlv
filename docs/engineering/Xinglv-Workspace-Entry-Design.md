@@ -325,3 +325,9 @@ $env:VITE_XINGLV_BAIDU_BROWSER_AK="浏览器端 AK，限制开发域名"
 npm run dev
 ```
 前端浏览器 AK 可见，不能使用服务端 AK 替代。普通 Quality Gates 不配置真实密钥。
+
+## UI-008 控件文本中心与隐藏滚动条
+
+Ant Design 单行 Input/Select/Cascader 统一 20px 文本行高，输入内层与外框中心对齐，地图弹窗两项均为 40px；多行文本保留顶部对齐。应用滚动条视觉隐藏（包含虚拟下拉列表），滚动容器的 overflow 不改变；鼠标滚轮、触摸板和键盘仍可滚动。研发验收浏览器用例检查文字行盒几何、级联滚动和关闭。
+
+地图配置可长期保存在本地忽略文件：后端 `backend/.env` 设置 `XINGLV_MAP_ENABLED=1`、`XINGLV_BAIDU_MAP_AK`；前端 `xinglv-frontend/.env.local` 设置 `VITE_XINGLV_BAIDU_BROWSER_AK`，必须是浏览器端 AK，不得复用服务端密钥。更改后重启开发服务。Git 不提交这些文件。

@@ -882,8 +882,7 @@
 .location-field { display:flex; align-items:center; gap:8px; }
 .location-field .ant-input-affix-wrapper { flex:1; min-width:0; }
 .location-search { display:grid; grid-template-columns: 120px 1fr; gap:10px; margin-bottom:12px; }
-.location-search .ant-input, .location-search .ant-input-affix-wrapper { height:40px; }
-.location-search .ant-input-affix-wrapper .ant-input { height:auto; }
+
 .location-body { display:grid; grid-template-columns:minmax(180px, 34%) 1fr; gap:12px; min-height:350px; }
 .location-results { overflow:auto; max-height:350px; display:flex; flex-direction:column; gap:6px; }
 .location-result { border:1px solid transparent; border-radius:6px; padding:10px; display:grid; gap:4px; text-align:left; }
@@ -899,5 +898,36 @@
 body { font-size:12px; }
 .composer .ant-select-selection-item, .composer .ant-input, .composer .ant-btn, .composer .ant-select-selection-placeholder { font-size:12px; }
 .location-search { grid-template-columns:minmax(160px, 220px) 1fr; }
-.location-search .ant-select { height:40px; }
-.location-search .ant-select-selector { height:40px !important; align-items:center; }
+
+
+
+/* UI-008: hide scroll chrome, never disable scrolling or keyboard focus. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* Ant Design virtual lists render their own scrollbar, independent of CSS scrollbars. */
+.rc-virtual-list-scrollbar, .ant-select-dropdown .rc-virtual-list-scrollbar,
+.ant-table-sticky-scroll { visibility: hidden !important; pointer-events: none !important; }
+
+/* Fixed-height single-line controls: align actual text line, not just outer box.
+   Textareas deliberately keep normal top-aligned multi-line content. */
+.ant-input:not(textarea) { line-height: 20px; box-sizing: border-box; }
+.ant-input-affix-wrapper { display: inline-flex; align-items: center; box-sizing: border-box; }
+.ant-input-affix-wrapper > input.ant-input {
+  display: block; flex: 1; min-width: 0; min-height: 0;
+  height: 20px; line-height: 20px; padding-block: 0; margin-block: 0;
+}
+.ant-input-affix-wrapper .ant-input-prefix,
+.ant-input-affix-wrapper .ant-input-suffix { display: inline-flex; align-items: center; }
+.ant-select-single .ant-select-selector { display: flex; align-items: center; }
+.ant-select-single .ant-select-selection-wrap { align-items: center; }
+.ant-select-single .ant-select-selection-item,
+.ant-select-single .ant-select-selection-placeholder { line-height: 20px; align-self: center; }
+.ant-select-single .ant-select-selection-search { display: flex; align-items: center; }
+.ant-select-single .ant-select-selection-search-input { min-height: 0; height: 20px !important; line-height: 20px; padding-block: 0; }
+.location-search { align-items: center; }
+.location-search > .ant-select, .location-search > .ant-input-affix-wrapper,
+.location-search > input.ant-input { width: 100%; height: 40px; min-height: 40px; }
+.location-search > .ant-select .ant-select-selector { height: 100% !important; }
+.location-search > input.ant-input { padding-block: 0; }
+.location-search > .ant-input-affix-wrapper > input.ant-input { height: 20px; min-height: 0; padding-block: 0; }
+.location-body .ant-btn, .location-footer .ant-btn { height: 40px; }

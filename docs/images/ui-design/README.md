@@ -36,3 +36,5 @@
 沿用 v2 整体布局，工作地点改为标准级联下拉，出发地与目的地共用地图选点 Modal；确认回填、取消/X/Esc 放弃。业务 12px、控件 40px、工具栏 36px、图标 14px、圆角 6px。详见 [HOME-GEO-03](../../engineering/Xinglv-Workspace-Entry-Design.md#10-home-geo-03-地理位置与组件一致性-v3)。
 
 [V3 实际验收截图](evidence-v3/README.md)。
+
+[UI-008 控件细节验收](evidence-v4/README.md)。
