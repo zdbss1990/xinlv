@@ -266,7 +266,7 @@ export function App({ signOut }: { signOut: () => void }) {
     })
   }
 
-  const continueSuggestion = async (id: string, instruction?: string, fitToPdf?: boolean) => {
+  const continueSuggestion = async (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => {
     setChatError('')
     try {
       const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`)
@@ -276,7 +276,7 @@ export function App({ signOut }: { signOut: () => void }) {
       setRequestedPreview({ id: item.source_id })
       selectResumeReference({ id: item.source_id, name: section.title, blocks: [], section: {
         id: section.id, title: section.title, version: source.version, confirmed: true,
-        parent: id, fitToPdf, shortcutIds: item.shortcut_ids,
+        parent: id, fitToPdf, confirmedFact, shortcutIds: item.shortcut_ids,
       } })
       setResumeInstruction({ text: instruction || item.instruction })
     } catch (error) { setChatError(String(error)) }
@@ -413,7 +413,7 @@ export function App({ signOut }: { signOut: () => void }) {
         const { section, id } = resumeReference
         const payload = { source_id: id, section_id: section.id, version: section.version, text, shortcut_ids: section.shortcutIds,
           confirmed: section.confirmed, parent_suggestion: section.parent,
-          ...(section.fitToPdf ? { fit_to_pdf: true } : {}) }
+          ...(section.fitToPdf ? { fit_to_pdf: true } : {}), ...(section.confirmedFact ? { confirmed_fact: section.confirmedFact } : {}) }
         const fingerprint = session.id + JSON.stringify(payload)
         if (pendingChat.current?.fingerprint !== fingerprint) {
           pendingChat.current = { fingerprint, key: crypto.randomUUID() }
@@ -507,7 +507,7 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div>}
         {!bootstrapping && <div style={page === 'workspace' ? undefined : { display: 'none' }} className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf, confirmedFact) => void continueSuggestion(id, instruction, fitToPdf, confirmedFact)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>

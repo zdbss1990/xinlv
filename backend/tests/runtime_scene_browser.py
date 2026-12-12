@@ -36,7 +36,7 @@ async def model(_prompt, source, emit):
 
 review_started=threading.Event()
 review_release=threading.Event()
-def controlled_review(*_):
+def controlled_review(*_, **kwargs):
     review_started.set()
     if not review_release.wait(20):
         raise ValueError("review test latch timed out")
@@ -114,7 +114,11 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 with fitz.open(stream=preview.body(),filetype="pdf") as pdf:
                     assert "基于 React" in pdf[0].get_text()
                 expect(page.get_by_role("button",name="预览替换效果")).to_be_visible()
-                expect(page.get_by_text("信息覆盖信号",exact=False)).to_be_visible()
+                expect(page.get_by_text("信息覆盖信号",exact=False)).to_have_count(0)
+                expect(page.get_by_text("进一步提升简历（选填）",exact=True)).to_be_visible()
+                page.get_by_text("进一步提升简历（选填）",exact=True).click()
+                expect(page.get_by_role("textbox",name="补充真实经历")).to_be_visible()
+                expect(page.get_by_role("button",name="补充并继续")).to_be_disabled()
                 before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
                 expect(before).to_have_text(["1.","2.","-","-"])
@@ -124,6 +128,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 expect(unchanged.locator("del,ins")).to_have_count(0)
                 if evidence := os.getenv("XINGLV_RT_EVIDENCE"):
                     compare.screenshot(path=str(Path(evidence)/"scenario-01-comparison.png"),animations="disabled")
+                    page.locator(".rewrite-reply-card").screenshot(path=str(Path(evidence)/"scenario-01-optional-facts.png"),animations="disabled")
                 page.get_by_role("button",name="确认替换",exact=True).click()
                 expect(page.get_by_text("已应用 · v1",exact=True)).to_be_visible()
                 page.get_by_role("button",name="撤销",exact=True).click()

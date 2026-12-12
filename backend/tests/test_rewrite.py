@@ -681,6 +681,60 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(reply["evaluation"]["source_gaps"],["原文没有量化指标"])
             self.assertEqual(self.action(client,run,"apply",0).status_code,200)
 
+    def test_v8_optional_confirmed_fact_scoped_and_inherited(self):
+        original = "担任前端开发组长，负责项目研发和团队协作。"
+        prompts = []
+        async def model(prompt, source, emit):
+            prompts.append(prompt)
+            text = "担任前端开发组长，承担项目研发与团队协作职责。"
+            if "3 人" in prompt:
+                text = "担任前端开发组长，带领 3 人团队，承担项目研发与团队协作职责。"
+            emit(json.dumps({"text":text,"evidence":[],"concerns":[]},ensure_ascii=False))
+        review={"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["实际带领多少人？"]}
+        with TestClient(app.app) as client, patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), patch("chat.stream_model_reply",model), patch("rewrite_policy.semantic_review",return_value=review) as reviewer:
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"突出贡献"}
+            root=self.create(client)
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{root}").json()["state"],"pending")
+            self.assertNotIn("3 人",prompts[-1])
+            child=self.create(client,parent_suggestion=root,confirmed_fact="实际带领 3 人团队")
+            self.assertIn("3 人",prompts[-1])
+            self.assertEqual(reviewer.call_args.kwargs["confirmed_facts"][0]["text"],"实际带领 3 人团队")
+            again=self.create(client,parent_suggestion=child,text="继续优化")
+            self.assertIn("3 人",prompts[-1])
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{again}").json()["state"],"pending")
+            independent=self.create(client)
+            self.assertNotIn("3 人",prompts[-1])
+            self.assertEqual(self.action(client,again,"apply",0).status_code,200)
+
+    def test_v8_token_budget_every_model_stage_and_required_parent(self):
+        from context_engine import budget_messages, rewrite_messages, context_metrics
+        from model_gateway import ModelGatewayError
+        from rewrite_policy import semantic_review
+        metrics={}
+        token=context_metrics.set(metrics)
+        try:
+            with patch.dict(os.environ,{"XINGLV_REWRITE_CONTEXT_TOKENS":"12000","XINGLV_REWRITE_CONTEXT_MARGIN":"100","XINGLV_REWRITE_INPUT_BYTES":"48000"}):
+                rewrite_messages("优化","原文")
+                self.assertEqual(metrics["output_reserved_tokens"],8192)
+                with self.assertRaises(ModelGatewayError):
+                    rewrite_messages("优化","事实"*2000)
+                with patch("model_gateway.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as gateway:
+                    semantic_review("原文","候选","优化",[])
+                    self.assertEqual(metrics["stage"],"evaluate")
+                    self.assertEqual(metrics["output_reserved_tokens"],1536)
+                    with self.assertRaises(ModelGatewayError):
+                        semantic_review("事实"*3000,"候选","优化",[])
+                    self.assertEqual(gateway.call_count,1)
+            payload=json.dumps({"instruction":"优化","previous_draft":"旧稿"*1000,"require_previous_draft":True},ensure_ascii=False)
+            with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"1000"}):
+                with self.assertRaises(ModelGatewayError):
+                    rewrite_messages(payload,"原文")
+        finally:
+            context_metrics.reset(token)
+
     def test_rewrite_context_budget_full_source_and_optional_parent(self):
         from context_engine import compact_reference, rewrite_messages
         from model_gateway import ModelGatewayError

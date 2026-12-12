@@ -258,9 +258,10 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
   sessionId: string
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
-  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
+  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => void
 }) {
   const [reviewAnswer, setReviewAnswer] = useState('')
+  const [factAnswer, setFactAnswer] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
   const [action, setAction] = useState<SuggestionAction>()
   const pending = useRef(false)
@@ -310,19 +311,6 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
-    {message.evaluation && <div className="rewrite-evaluation-summary">
-      <Tag color={message.evaluation.score >= message.evaluation.threshold ? 'blue' : 'gold'}>
-        信息覆盖信号 {message.evaluation.score}/100
-      </Tag><span>非事实准确率，仍需核对原文。</span>
-      {message.evaluation.semantic_review && <Tag color={message.evaluation.semantic_review.fact_status === 'consistent' ? 'blue' : 'gold'}>语义审核：{message.evaluation.semantic_review.fact_status === 'consistent' ? '一致' : '待核对'} · {message.evaluation.semantic_review.goal_status === 'met' ? '目标达成' : '待优化'}</Tag>}
-      {(message.evaluation.layout_adjustment?.font_fallback || message.evaluation.layout_adjustment?.size_adjusted) && <span>原位适配：{message.evaluation.layout_adjustment.font_fallback ? '备用字体 ' : ''}{message.evaluation.layout_adjustment.size_adjusted ? '字号微调（5%）' : ''}，请确认版式。</span>}
-    </div>}
-    {Boolean(message.paragraph_evidence?.length) && <details className="rewrite-review-error">
-      <summary>查看各段原文依据</summary>
-      <ol>{message.paragraph_evidence?.map((quotes, index) =>
-        <li key={index}>第 {index + 1} 段：{quotes.join(' / ')}</li>)}</ol>
-    </details>}
-    {!!message.evaluation?.source_gaps?.length && <details className="rewrite-evaluation-summary"><summary>可补充原始资料（不影响当前事实核对）</summary><ul>{message.evaluation.source_gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul></details>}
     {review && <RewriteReviewFindings findings={findings} />}
     {review && question &&
       <div className="rewrite-review-actions">
@@ -339,10 +327,6 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
         生成原位精简版
       </Button>}
 
-    {Boolean(message.metric_hints?.length) && <div>
-      <strong>可补充的量化依据</strong>
-      <ul>{message.metric_hints?.map(hint => <li key={hint}>{hint}</li>)}</ul>
-    </div>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
       {(partialDraft || layoutOnly || state === 'pending' || Boolean(message.evaluation) && review) && <Button onClick={async () => {
@@ -357,6 +341,15 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
         {action === 'apply' ? '保存中…' : '确认替换'}
       </Button>
     </footer>
+    {!!message.evaluation?.source_gaps?.filter(gap => gap.trim().replace(/[-•]/g, '').trim()).length && <details className="rewrite-fact-enhancement">
+      <summary>进一步提升简历（选填）</summary>
+      <ul>{message.evaluation.source_gaps.filter(gap => gap.trim().replace(/[-•]/g, '').trim()).slice(0,2).map((gap,i)=><li key={i}>{gap}</li>)}</ul>
+      <div className="rewrite-review-actions">
+        <input aria-label="补充真实经历" placeholder="填写能够确认的真实信息" maxLength={1000} value={factAnswer} onChange={event => setFactAnswer(event.target.value)} />
+        <Button disabled={!factAnswer.trim()} onClick={() => continueRewrite(message.suggestion_id!, '结合已确认的补充事实继续优化，保留其他事实。', false, factAnswer.trim())}>补充并继续</Button>
+      </div>
+      <span>不填写也不影响当前候选稿的使用。</span>
+    </details>}
   </section>
 }
 
@@ -435,7 +428,7 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initia
 export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
   session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
-  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
+  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => void
   refreshChat: () => Promise<void>
   onControl: (sessionId: string, control: ChatControl) => void
   rewriteCommand: Parameters<typeof RewritePrompt>[0]["command"]

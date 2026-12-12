@@ -978,3 +978,10 @@ body { font-size:12px; }
 .composer .composer-attachment-card .attachment-more.ant-btn { z-index: 2; }
 
 .rewrite-evaluation-summary { display:flex; align-items:center; gap:6px; flex-wrap:wrap; color:var(--color-muted); font-size:12px; }
+
+/* Optional facts do not interrupt candidate actions. */
+.rewrite-fact-enhancement { margin-top: 10px; padding: 10px 12px; border-top: 1px solid #e3e9f4; font-size: 12px; line-height: 1.6; color: var(--color-muted); }
+.rewrite-fact-enhancement summary { cursor: pointer; color: #2455d9; font-weight: 500; }
+.rewrite-fact-enhancement ul { margin: 8px 0; padding-left: 18px; }
+.rewrite-fact-enhancement .rewrite-review-actions { align-items: center; margin: 8px 0; }
+.rewrite-fact-enhancement input { min-width: 0; flex: 1; height: 32px; border: 1px solid #d6e0f1; border-radius: 6px; padding: 0 10px; font-size: 12px; }
