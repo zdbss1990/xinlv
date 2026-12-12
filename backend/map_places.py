@@ -19,33 +19,13 @@ _last = 0.0
 def suggestions(query: str = Query(min_length=2, max_length=80),
                 city: str = Query(min_length=1, max_length=40),
                 actor: Actor = Depends(current_user)):
-    key = os.getenv("XINGLV_BAIDU_MAP_AK", "").strip()
-    if not key or os.getenv("XINGLV_MAP_ENABLED") != "1":
+    if not configured():
         return {"available": False, "items": []}
-    global _day, _count, _last
-    with _lock:
-        today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        if today != _day:
-            _day, _count = today, 0
-        now = time.monotonic()
-        if _count >= 80 or now - _last < .5:
-            raise HTTPException(429, "MAP_QUOTA_LIMIT")
-        _count += 1
-        _last = now
-    try:
-        with httpx.Client(timeout=4, trust_env=False) as client:
-            response = client.get("https://api.map.baidu.com/place/v3/suggestion",
-                                  params={"query": query, "region": city, "output": "json", "ak": key})
-            response.raise_for_status()
-            result = response.json()
-        if result.get("status") != 0:
-            raise ValueError("provider error")
-        return {"available": True, "items": [
-            {"name": str(item.get("name", "")), "address": " ".join(str(item.get(k) or "") for k in ("city", "district", "address", "name")).strip(), "point": item.get("location")}
-            for item in result.get("result", [])[:8] if item.get("name")
-        ]}
-    except (httpx.HTTPError, ValueError, TypeError):
-        raise HTTPException(503, "MAP_PROVIDER_UNAVAILABLE") from None
+    result = provider("place/v3/suggestion", {"query": query, "region": city})
+    return {"available": True, "items": [
+        {"name": str(item.get("name", "")), "address": " ".join(str(item.get(k) or "") for k in ("city", "district", "address", "name")).strip(), "point": item.get("location")}
+        for item in result[:8] if isinstance(item, dict) and item.get("name")
+    ]} if isinstance(result, list) else {"available": True, "items": []}
 
 
 def configured():
@@ -72,9 +52,19 @@ def provider(path, params):
             response = client.get("https://api.map.baidu.com/" + path, params={**params, "output": "json", "ak": os.environ["XINGLV_BAIDU_MAP_AK"].strip()})
             response.raise_for_status()
             body = response.json()
-        if body.get("status") != 0:
-            raise ValueError("provider error")
+        if not isinstance(body, dict):
+            raise ValueError("invalid provider response")
+        status = body.get("status")
+        if status != 0:
+            # Keep only a numeric provider status, never the provider message/URL/AK.
+            if isinstance(status, int) and not isinstance(status, bool) and 0 < status < 10000:
+                raise HTTPException(429 if status in {4, 302, 401} else 503, f"MAP_BAIDU_{status}")
+            raise ValueError("invalid provider status")
         return body["result"]
+    except httpx.TimeoutException:
+        raise HTTPException(503, "MAP_PROVIDER_TIMEOUT") from None
+    except httpx.RequestError:
+        raise HTTPException(503, "MAP_PROVIDER_NETWORK") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(503, "MAP_PROVIDER_UNAVAILABLE") from None
 
@@ -82,7 +72,7 @@ def provider(path, params):
 @router.get("/reverse")
 def reverse(lat: float = Query(ge=-90, le=90), lng: float = Query(ge=-180, le=180), actor: Actor = Depends(current_user)):
     result = provider("reverse_geocoding/v3/", {"location": f"{lat},{lng}", "coordtype": "bd09ll"})
-    address = result.get("formatted_address")
+    address = result.get("formatted_address") if isinstance(result, dict) else None
     if not address:
         raise HTTPException(404, "MAP_ADDRESS_NOT_FOUND")
     return {"address": address}

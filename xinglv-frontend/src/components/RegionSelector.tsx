@@ -22,7 +22,13 @@ export function cityPath(address:string, fallback:string): string[] {
   }
   return []
 }
-export function cityName(codes:string[]):string {const p=options.find(x=>x.value===codes[0]);return p?.children?.find(x=>x.value===codes[1])?.label||p?.label||''}
+export function cityName(codes:string[]):string {const p=options.find(x=>x.value===codes[0]);const name=p?.children?.find(x=>x.value===codes[1])?.label;return !name||['市辖区','县'].includes(name)?p?.label||'':name}
+
+export function regionNames(codes:string[]):string[] {
+  let list=options;const names:string[]=[]
+  for(const code of codes){const option=list.find(x=>x.value===code);if(!option)break;names.push(option.label);list=option.children||[]}
+  return names.filter(name=>!['市辖区','县'].includes(name))
+}
 
 export function RegionSelector({ value, disabled, onChange, label='工作地点', cityOnly=false }: { value?: string[]; disabled?: boolean; label?:string;cityOnly?:boolean; onChange: (codes: string[], names: string[]) => void }) {
   return <Cascader aria-label={label} options={cityOnly?options.map(p=>({...p,children:p.children?.map(c=>({...c,children:undefined}))})):options} value={value} disabled={disabled} changeOnSelect showSearch allowClear

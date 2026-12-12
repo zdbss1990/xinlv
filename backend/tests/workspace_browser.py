@@ -54,7 +54,7 @@ with sync_playwright() as playwright:
             thread = threading.Thread(target=server.run, kwargs={"sockets": [api]}, daemon=True)
             thread.start()
             process = subprocess.Popen(["node", str(vite), "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort"],
-                                       cwd=frontend, env={**os.environ, "XINGLV_DEV_API_PORT": str(api_port)})
+                                       cwd=frontend, env={**os.environ, "XINGLV_DEV_API_PORT": str(api_port), "VITE_XINGLV_BAIDU_BROWSER_AK": "isolated-map-fixture"})
             try:
                 deadline = time.monotonic() + 20
                 with httpx.Client(trust_env=False, timeout=.6) as client:
@@ -69,6 +69,17 @@ with sync_playwright() as playwright:
                         time.sleep(.1)
                 with playwright.chromium.launch(executable_path=str(chromium_path), args=["--no-sandbox", "--no-zygote", "--disable-gpu"]) as browser:
                     page = browser.new_page(viewport={"width": 1440, "height": 900})
+                    # Local SDK contract fixture; never sends a live request or claims real map rendering.
+                    page.route("https://api.map.baidu.com/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="""
+                      window.mapFixture={centers:[],zooms:0,click:null};
+                      window.BMap={Point:class {constructor(lng,lat){this.lng=lng;this.lat=lat}},Marker:class {},
+                        Map:class {centerAndZoom(p,z){window.mapFixture.centers.push([p.lng,p.lat,z])}
+                          addEventListener(n,fn){window.mapFixture.click=fn} removeEventListener(){window.mapFixture.click=null}
+                          clearOverlays(){} addOverlay(){} destroy(){} zoomIn(){window.mapFixture.zooms++} zoomOut(){window.mapFixture.zooms--}},
+                        Geocoder:class {getPoint(address,callback){window.mapFixture.region=address;callback({lng:116.45,lat:39.95})}}};
+                      window.xinglvMapReady?.();
+                    """))
+
                     login = page.request.post(url + "/api/auth/register", data={
                         "username": "workspace-browser", "password": "isolated-test-password",
                     }, headers={"Origin": url, "X-Xinglv-Request": "1"})
@@ -213,7 +224,7 @@ with sync_playwright() as playwright:
                     dialog.get_by_role("textbox", name="搜索地点").fill("北京市海淀区西二旗")
                     dialog.get_by_role("button", name="使用手动地址").click()
                     if evidence:
-                        dialog.screenshot(path=str(Path(evidence) / "map-picker-unconfigured.png"))
+                        dialog.screenshot(path=str(Path(evidence) / "map-picker-sdk-fixture.png"))
                     dialog.get_by_role("button", name="确认地点").click()
                     expect(dialog).to_have_count(0)
                     heights= composer.locator(".location-field .ant-input-affix-wrapper, .location-field .ant-btn").evaluate_all("els=>els.map(e=>e.getBoundingClientRect().height)")
@@ -263,6 +274,25 @@ with sync_playwright() as playwright:
                         result_card.screenshot(path=str(Path(evidence) / "job-result.png"))
                     result_card.get_by_role("button", name=re.compile("核对通勤")).click()
                     expect(composer.get_by_role("textbox", name="目标公司或地址")).not_to_have_value("")
+                    composer.get_by_role("button", name="地图选点").first.click()
+                    dialog=page.get_by_role("dialog", name="选择出发地")
+                    expect(dialog.get_by_role("button", name="放大地图")).to_be_visible()
+                    dialog.get_by_role("button", name="放大地图").click()
+                    assert page.evaluate("window.mapFixture.zooms") == 1
+                    dialog.locator(".ant-cascader").click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^甘肃省$")).click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^兰州市$")).click()
+                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^城关区$")).click()
+                    page.wait_for_function("window.mapFixture.region==='甘肃省兰州市城关区'")
+                    assert page.evaluate("window.mapFixture.centers.at(-1)[2]") == 13
+                    page.route("**/api/maps/reverse?**", lambda route: route.fulfill(status=503, content_type="application/json", body='{"detail":"MAP_BAIDU_240"}'))
+                    page.evaluate("window.mapFixture.click({point:{lat:39.9,lng:116.4}})")
+                    expect(dialog.get_by_text("百度地图服务权限未开启（240）", exact=False)).to_be_visible()
+                    expect(dialog.get_by_role("button", name="确认地点")).to_be_enabled()
+                    dialog.get_by_role("button", name="确认地点").click()
+                    expect(composer.get_by_role("textbox", name="出发地")).to_have_value("地图选点（39.900000, 116.400000）")
+                    print("PASS: 区域地图定位、缩放与 503 后坐标确认（SDK/HTTP 夹具）")
+
                     print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:

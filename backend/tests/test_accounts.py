@@ -46,6 +46,27 @@ class AccountTest(unittest.TestCase):
             self.assertEqual(result.json(), {"available": False, "items": []})
             provider.assert_not_called()
 
+    def test_map_reverse_diagnostics_and_safe_provider_error(self):
+        endpoint = "/api/maps/reverse?lat=39.9&lng=116.4"
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        self.registered_client(self.client, "map-reverse-user")
+        with patch.dict("os.environ", {"XINGLV_MAP_ENABLED": "0"}):
+            self.assertEqual(self.client.get(endpoint).json()["detail"], "MAP_NOT_CONFIGURED")
+        with patch.dict("os.environ", {"XINGLV_MAP_ENABLED": "1", "XINGLV_BAIDU_MAP_AK": "test-only-ak"}), patch("map_places.httpx.Client") as provider, patch("map_places._count", 0), patch("map_places._last", 0):
+            response = provider.return_value.__enter__.return_value.get.return_value
+            response.json.return_value = {"status": 240, "message": "test-only-ak must not appear"}
+            failed = self.client.get(endpoint)
+            self.assertEqual(failed.status_code, 503)
+            self.assertEqual(failed.json(), {"detail":"MAP_BAIDU_240"})
+            self.assertNotIn("test-only-ak", failed.text)
+            response.json.return_value = {"status": 210}
+            self.assertEqual(self.client.get(endpoint).json()["detail"], "MAP_BAIDU_210")
+            response.json.return_value = {"status": 0, "result": {"formatted_address": "测试地点"}}
+            self.assertEqual(self.client.get(endpoint).json(), {"address":"测试地点"})
+            params = provider.return_value.__enter__.return_value.get.call_args.kwargs["params"]
+            self.assertEqual(params["location"], "39.9,116.4")
+            self.assertEqual(params["coordtype"], "bd09ll")
+
     def test_vertical_uploaded_pdf_isolation_and_logout(self):
         """AUTH-01 OWN-01: A uploads/previews, B denied, A's old session stops."""
         self.assertEqual(self.client.get("/api/resumes").status_code, 401, "Step 1 expected anonymous private API to return 401")
