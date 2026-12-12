@@ -8,7 +8,7 @@ type Board = { cases: Case[]; groups: string[]; active: string | null; running: 
 const labels: Record<string, string> = { queued: '待跑', running: '运行中', passed: '通过', failed: '失败', unverified: '未验证', stale: '需重测' }
 
 const routeLabels: Record<string, string> = {
-  free_chat: '自由对话', commute_check: '核对通勤', resume_optimize: '简历优化',
+  free_chat: '自由对话', resume_optimize: '简历优化',
   job_search: '岗位筛选', interview_prep: '面试准备', outside_scope: '非求职问题',
 }
 const decisionLabels: Record<string, string> = {

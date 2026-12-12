@@ -45,8 +45,8 @@ function ScreeningProgress({ rows, classify, close }: {
   </Modal>
 }
 
-export function Discover({ applications, add, resumes, initialJobId, commuteJob }: {
-  applications: Application[]; add: (job: Job) => void; resumes: Resume[]; initialJobId?: string; commuteJob: (job: Job) => void
+export function Discover({ applications, add, resumes, initialJobId }: {
+  applications: Application[]; add: (job: Job) => void; resumes: Resume[]; initialJobId?: string
 }) {
   const [query, setQuery] = useState(initialJobId ? jobs.find(item => item.id === initialJobId)?.title ?? '' : '')
   const [city, setCity] = useState('')
@@ -110,7 +110,7 @@ export function Discover({ applications, add, resumes, initialJobId, commuteJob 
       {job && <section className="discover-pane job-overview"><header><div><h2>职位详情</h2></div>
         <div className="filters"><Button tone="primary" onClick={() => startTask(job, 'prepare')}>准备投递</Button><Button disabled={applications.some(item => item.jobId === job.id)} onClick={() => add(job)}>{applications.some(item => item.jobId === job.id) ? '已加入待投' : '＋ 加入待投'}</Button></div>
       </header>
-        <JobResultCard job={job} commute={() => commuteJob(job)}/>
+        <JobResultCard job={job}/>
         <dl className="job-metrics">{[['月薪', salary(job)], ['单程通勤', job.commute === null ? '待确认' : `约 ${job.commute} 分钟`], ['招聘者活跃', '待确认'], ['历史回复率', '暂无样本']].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <section><h3>职位描述</h3><ul>{job.description.split('。').filter(Boolean).map(line => <li key={line}>{line}。</li>)}</ul></section>
         <section><header><h3>岗位匹配</h3><Button onClick={() => startTask(job, 'match')}>选择简历评估</Button></header>

@@ -454,8 +454,8 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initia
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, commuteJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
-  session: Session; openJob: (job: Job) => void; commuteJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
+export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
+  session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
   refreshChat: () => Promise<void>
@@ -514,7 +514,7 @@ export function Conversation({ session, openJob, commuteJob, settleSuggestion, o
           {!message.suggestion_id && message.text && (message.role === 'user'
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
-          {message.jobIds && <div className="job-result-list">{jobs.filter(job => message.jobIds?.includes(job.id)).map(job => <JobResultCard key={job.id} job={job} open={() => openJob(job)} commute={() => commuteJob(job)}/>)}</div>}
+          {message.jobIds && <div className="job-result-list">{jobs.filter(job => message.jobIds?.includes(job.id)).map(job => <JobResultCard key={job.id} job={job} open={() => openJob(job)}/>)}</div>}
           {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
           {message.role === 'assistant' && message.rewrite_run &&
             <RewriteRunDetails sessionId={session.id} run={message.rewrite_run} />}
@@ -601,12 +601,13 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   }, [instruction, consumeInstruction])
   const composing = useRef(false)
   const jobMode = skill === '岗位筛选'
-  const commuteMode = skill === '核对通勤'
+  const commuteMode = jobMode && Boolean(slots.commuteEnabled)
   const salaryValue = slots.salary || slots.salaryMax ? `${slots.salary}:${slots.salaryMax}` : undefined
   const salaryOptions = ['0:5', '5:10', '10:15', '15:20', '20:30', '30:40', '40:50', '50:100', '100:']
   if (salaryValue && !salaryOptions.includes(salaryValue)) salaryOptions.push(salaryValue)
   const salaryLabel = (value: string) => { const [min, max] = value.split(':'); return max ? `${min || '0'}–${max}K` : `${min}K以上` }
-  const summary = jobMode ? [slots.city, slots.job, salaryValue ? salaryLabel(salaryValue) : '', ...extraJobFields.map(({ key }) => slots[key])].filter(Boolean) : []
+  const summary = jobMode ? [slots.city, slots.job, salaryValue ? salaryLabel(salaryValue) : '', ...extraJobFields.map(({ key }) => slots[key]), ...(commuteMode && slots.origin && slots.commute ? [`${slots.origin} · ≤ ${slots.commute}分钟`] : [])].filter(Boolean) : []
+  const incompleteCommute = commuteMode && (!slots.origin.trim() || !slots.commute.trim())
   const invalid = jobMode && (invalidNumber(slots.salary, 999) || invalidNumber(slots.salaryMax, 999) ||
     Boolean(slots.salary && slots.salaryMax && Number(slots.salary) > Number(slots.salaryMax))) ||
     commuteMode && invalidNumber(slots.commute, 300, true)
@@ -619,9 +620,8 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
     setShowSlots(false)
   }
   const requestText = structuredRequestText(skill, slots, draft)
-  const canSend = !invalid && (hasRewriteInstruction(requestText, shortcutIds ?? []) ||
-    commuteMode && Boolean(slots.origin.trim() && slots.destination.trim()))
-  const update = (key: Exclude<keyof Slots,"regionCodes"|"originPoint"|"destinationPoint">, value: string) => setSlots({ ...slots, [key]: value })
+  const canSend = !invalid && !incompleteCommute && hasRewriteInstruction(requestText, shortcutIds ?? [])
+  const update = (key: Exclude<keyof Slots,"regionCodes"|"originPoint">, value: string) => setSlots({ ...slots, [key]: value })
   const submit = async () => {
     if (sending || run || commandBusy || attachmentBusy || !canSend) return
     setSending(true)
@@ -633,7 +633,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
     finally { setSending(false) }
   }
   return <div className="composer-shell">
-    <form className={`composer ${commuteMode ? 'composer-commute-mode' : jobMode ? 'composer-job-mode' : ''}`} onSubmit={event => { event.preventDefault(); submit() }}>
+    <form className={`composer ${jobMode ? 'composer-job-mode' : ''}`} onSubmit={event => { event.preventDefault(); submit() }}>
       {sendError && <p role="alert">{sendError}</p>}
       {sending && <p role="status">正在等待回复…</p>}
       {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
@@ -666,20 +666,21 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
           </div>
         </div>}
       </div>}
-      {commuteMode && <div className="composer-commute-filters workspace-structured-form" role="group" aria-label="通勤查询条件">
+      {jobMode && <div className="composer-filter-summary"><AntButton aria-pressed={Boolean(slots.commuteEnabled)} disabled={Boolean(run)} onClick={() => setSlots({...slots,commuteEnabled: !slots.commuteEnabled})}>{slots.commuteEnabled ? "移除通勤条件" : "添加通勤条件"}</AntButton></div>}
+      {commuteMode && <div className="composer-commute-filters workspace-structured-form" role="group" aria-label="通勤筛选条件">
         <label><span>出发地</span><LocationPicker label="出发地" city={slots.city} disabled={Boolean(run)} value={slots.origin} point={slots.originPoint} onChange={(value,point)=>setSlots({...slots,origin:value,originPoint:point})}/></label>
-        <label><span>目标公司或地址</span><LocationPicker label="目标公司或地址" city={slots.city} disabled={Boolean(run)} value={slots.destination} point={slots.destinationPoint} onChange={(value,point)=>setSlots({...slots,destination:value,destinationPoint:point})}/></label>
         <div className="composer-commute-options"><div><span>出行方式</span>
           <Radio.Group aria-label="出行方式" value={slots.travel} disabled={Boolean(run)} onChange={event => update('travel', event.target.value)}>
             <Radio value="transit"><span className="travel-label"><TrainFront size={14}/>地铁 / 公交</span></Radio>
             <Radio value="driving"><span className="travel-label"><Car size={14}/>驾车</span></Radio>
             <Radio value="cycling"><span className="travel-label"><Bike size={14}/>骑行</span></Radio>
           </Radio.Group>
-        </div><label><span>通勤上限（选填）</span><Select aria-label="通勤上限" placeholder="不限" allowClear disabled={Boolean(run)} value={slots.commute || undefined} options={Array.from(new Set(['0','15','20','30','40','45','60','90','120', ...(slots.commute ? [slots.commute] : [])])).map(value => ({ value, label: `${value} 分钟` }))} onChange={value => update('commute', value ?? '')} /></label></div>
+        </div><label><span>单程通勤上限</span><Select aria-label="单程通勤上限" placeholder="请选择" allowClear disabled={Boolean(run)} value={slots.commute || undefined} options={Array.from(new Set(['0','15','20','30','40','45','60','90','120', ...(slots.commute ? [slots.commute] : [])])).map(value => ({ value, label: `${value} 分钟` }))} onChange={value => update('commute', value ?? '')} /></label></div>
       </div>}
-      {invalid && <p role="alert" className="composer-field-error">请填写有效范围，最低月薪不得超过最高月薪，通勤上限为 0–300 分钟的整数。</p>}
+      {incompleteCommute && <p className="muted">请选择出发地和单程通勤上限。</p>}
+      {invalid && <p role="alert" className="composer-field-error">请填写有效范围，最低月薪不得超过最高月薪，启用通勤时须填写出发地及 0–300 分钟的整数上限。</p>}
       {summary.length > 0 && <div className="composer-filter-summary" aria-label="已选条件">{summary.map((value, index) => <Tag color="blue" key={index}>{value}</Tag>)}</div>}
-      <textarea id="workspace-message-input" className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder={commuteMode ? "补充通勤需求（选填）" : jobMode ? "补充你的求职需求，例如：希望双休、不接受外包…" : "输入你的求职需求…"} rows={3} value={draft} onChange={event => setDraft(event.target.value)}
+      <textarea id="workspace-message-input" className="composer-message-input" ref={messageInput} aria-label="输入求职需求" placeholder={jobMode ? "补充你的求职需求，例如：希望双休、不接受外包…" : "输入你的求职需求…"} rows={3} value={draft} onChange={event => setDraft(event.target.value)}
         onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !composing.current && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -687,7 +688,7 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
             submit()
           }
         }} /></>, <>
-        {!commuteMode && <Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
+        {<Dropdown trigger={['click']} menu={{ items: [{ key: 'current', label: model, disabled: true }, { key: 'settings', label: '模型配置' }], onClick: openModel }}>
           <AntButton aria-label="模型菜单">{model}<ChevronDown size={14} /></AntButton>
         </Dropdown>}
         {run && <Dropdown trigger={['click']} menu={{ items: [{ key: 'stop', label: '停止生成', danger: true }], onClick: stop }}>
@@ -695,11 +696,11 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
         </Dropdown>}
         <AntButton type="primary" htmlType={run ? 'button' : 'submit'}
           icon={run ? run.status === 'paused' ? <Play size={16} /> : <Pause size={16} /> : <Send size={15} />}
-          aria-label={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : commuteMode ? '查询通勤' : '发送'}
-          title={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : commuteMode ? '查询通勤' : '发送'}
+          aria-label={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
+          title={run ? run.status === 'paused' ? '继续生成' : '暂停生成' : '发送'}
           onClick={run ? run.status === 'paused' ? resume : pause : undefined}
           disabled={!run && (!canSend || attachmentBusy)}
-          loading={sending || commandBusy}>{commuteMode && !run ? '查询通勤' : undefined}</AntButton>
+          loading={sending || commandBusy} />
       </>)}
     </form>
   </div>

@@ -498,10 +498,7 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError || '正在准备对话…'}
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} commuteJob={target => {
-            setSlots(current => ({ ...current, destinationPoint: undefined, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
-            setSkill('核对通勤')
-          }} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>
@@ -515,7 +512,7 @@ export function App({ signOut }: { signOut: () => void }) {
             </div>
           </section>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview allowAttachment={skill !== '核对通勤'} toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
+            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview allowAttachment toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
               historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} setAttachmentBusy={setAttachmentBusy} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
@@ -527,10 +524,7 @@ export function App({ signOut }: { signOut: () => void }) {
               }} />} openModel={() => setModelOpen(true)}
             run={activeRun} commandBusy={commandBusy || decisionBusy} send={send}
             pause={() => void runCommand('pause')} resume={() => void runCommand('resume')} stop={() => void runCommand('stop')} />
-        </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} commuteJob={target => {
-          setSlots(current => ({ ...current, destinationPoint: undefined, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
-          setSkill('核对通勤'); navigate('workspace')
-        }} />
+        </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />
@@ -553,12 +547,7 @@ export function App({ signOut }: { signOut: () => void }) {
       </div>
     </main>
     {job && <Modal title="职位详情" close={() => setJob(undefined)}>
-      <JobDetails job={job} commute={() => {
-        setSlots(current => ({ ...current, destinationPoint: undefined, destination: [job.city, job.district, job.company].filter(Boolean).join(' ') }))
-        setSkill('核对通勤')
-        setJob(undefined)
-        navigate('workspace')
-      }} discover={() => { setJob(undefined); navigate('discover'); setDiscoveryJob(job.id) }} />
+      <JobDetails job={job} discover={() => { setJob(undefined); navigate('discover'); setDiscoveryJob(job.id) }} />
     </Modal>}
     {pendingApplication && <Modal title="确认加入待投" close={() => setPendingApplication(undefined)}
       description={`${pendingApplication.title} · ${pendingApplication.company}`}>

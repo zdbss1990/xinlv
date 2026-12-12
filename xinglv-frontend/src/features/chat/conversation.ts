@@ -1,10 +1,10 @@
 import type { ShortcutId } from '../resumes/rewriteShortcuts'
 import { jobs } from '../jobs/data.ts'
 
-export const skills = ['岗位筛选', '核对通勤', '简历优化', '面试准备', '自由对话'] as const
+export const skills = ['岗位筛选', '简历优化', '面试准备', '自由对话'] as const
 export type Skill = typeof skills[number]
 export const workspaceTags = {
-  '岗位筛选': 'job_search', '核对通勤': 'commute_check', '简历优化': 'resume_optimize',
+  '岗位筛选': 'job_search', '简历优化': 'resume_optimize',
   '面试准备': 'interview_prep', '自由对话': 'free_chat',
 } as const
 export type WorkspaceTag = typeof workspaceTags[Skill]
@@ -13,19 +13,17 @@ export type ChatControl = { id: string; status: string; generation: number; even
 export type WorkspaceAction =
   | { decision: 'suggest_switch' | 'offer_free_chat'; target_tag: WorkspaceTag; title: string }
   | { decision: 'clarify'; title: string; description: string; button_label?: string }
-export type Slots = { regionCodes?: string[]; originPoint?: {lat:number;lng:number}; destinationPoint?: {lat:number;lng:number}; city: string; salary: string; salaryMax: string; commute: string; job: string; employment: string; experience: string; education: string; industry: string; scale: string; funding: string; company: string; origin: string; destination: string; travel: string }
-export const defaultSlots: Slots = { city: '', salary: '', salaryMax: '', commute: '', job: '', employment: '', experience: '', education: '', industry: '', scale: '', funding: '', company: '', origin: '', destination: '', travel: 'transit' }
+export type Slots = { commuteEnabled?: boolean; regionCodes?: string[]; originPoint?: {lat:number;lng:number}; city: string; salary: string; salaryMax: string; commute: string; job: string; employment: string; experience: string; education: string; industry: string; scale: string; funding: string; company: string; origin: string; travel: string }
+export const defaultSlots: Slots = { city: '', salary: '', salaryMax: '', commute: '', job: '', employment: '', experience: '', education: '', industry: '', scale: '', funding: '', company: '', origin: '', travel: 'transit' }
 
 export function buildWorkspaceConditions(skill: Skill, slots: Slots) {
-  const text = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "destinationPoint">, field: string) => slots[key].trim() ? { [field]: slots[key].trim() } : {}
-  const number = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "destinationPoint">, field: string) => slots[key].trim() ? { [field]: Number(slots[key]) } : {}
+  const text = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "commuteEnabled">, field: string) => slots[key].trim() ? { [field]: slots[key].trim() } : {}
+  const number = (key: Exclude<keyof Slots, "regionCodes" | "originPoint" | "commuteEnabled">, field: string) => slots[key].trim() ? { [field]: Number(slots[key]) } : {}
   if (skill === '岗位筛选') return {
     ...text('city', 'city'), ...(slots.regionCodes?.length ? {region_codes: slots.regionCodes} : {}), ...text('job', 'job_title'), ...number('salary', 'salary_min_k'), ...number('salaryMax', 'salary_max_k'),
     ...text('employment', 'employment_type'), ...text('experience', 'experience'), ...text('education', 'education'),
+    ...(slots.commuteEnabled && slots.origin.trim() ? {...text('origin', 'origin'), ...(slots.originPoint ? {origin_point: slots.originPoint} : {}), ...text('travel', 'travel_mode'), ...number('commute', 'commute_max_minutes')} : {}),
     ...text('industry', 'industry'), ...text('scale', 'company_size'), ...text('funding', 'funding_stage'), ...text('company', 'company_name'),
-  }
-  if (skill === '核对通勤') return {
-    ...text('origin', 'origin'), ...text('destination', 'destination'), ...(slots.originPoint ? {origin_point: slots.originPoint} : {}), ...(slots.destinationPoint ? {destination_point: slots.destinationPoint} : {}), ...text('travel', 'travel_mode'), ...number('commute', 'commute_max_minutes'),
   }
   return {}
 }
@@ -33,7 +31,6 @@ export function buildWorkspaceConditions(skill: Skill, slots: Slots) {
 export function structuredRequestText(skill: Skill, slots: Slots, draft: string) {
   if (draft.trim()) return draft.trim()
   if (skill === '岗位筛选' && Object.keys(buildWorkspaceConditions(skill, slots)).length) return '按已选条件筛选岗位'
-  if (skill === '核对通勤' && slots.origin.trim() && slots.destination.trim()) return '核对出发地到目标地址的通勤时间'
   return ''
 }
 
@@ -119,7 +116,7 @@ export function restoreSessions(saved: Session[]): Session[] {
 }
 
 export function createRun(id: string, skill: Skill, query: string, slots: Slots): Run {
-  if (skill === '岗位筛选' || skill === '核对通勤') {
+  if (skill === '岗位筛选') {
     const limit = Number(slots.commute)
     const minimum = Number(slots.salary)
     const requestedRole = query.includes('产品') ? '产品' : query.includes('前端') ? '前端' : ''
@@ -139,7 +136,7 @@ export function createRun(id: string, skill: Skill, query: string, slots: Slots)
       jobIds: selected.map(job => job.id),
     }
   }
-  const responses: Record<Exclude<Skill, '岗位筛选' | '核对通勤'>, [string, string]> = {
+  const responses: Record<Exclude<Skill, '岗位筛选'>, [string, string]> = {
     简历优化: ['正在梳理项目职责与可验证的成果。', '建议把项目描述拆成背景、个人行动和验收结果。可以从「我的简历」选择具体段落继续。'],
     面试准备: ['正在整理自我介绍、项目追问和复习方向。', '先准备 60 秒自我介绍，接着练习一个项目案例：目标、难点、决策和结果。你也可以到「模拟面试」开始练习。'],
     自由对话: ['正在整理你的求职问题。', '这是本地示例对话。你可以切换到岗位筛选、简历优化或面试准备，体验对应模块。'],

@@ -169,7 +169,9 @@ def messages(session_id: str, actor: Actor = Depends(current_user)):
                                      WHERE recent.session_id=m.session_id AND recent.role='user')
                         AND NOT EXISTS (SELECT 1 FROM commands WHERE scope='chat_decision:' || r.id AND key='decision')
                       THEN (SELECT json_extract(e.payload,'$.action') FROM events e WHERE e.run_id=r.id
-                            AND json_extract(e.payload,'$.action') IS NOT NULL ORDER BY e.id DESC LIMIT 1)
+                            AND json_extract(e.payload,'$.action') IS NOT NULL
+                            AND COALESCE(json_extract(e.payload,'$.action.target_tag'),'') != 'commute_check'
+                            ORDER BY e.id DESC LIMIT 1)
                       END AS chat_action,
                       CASE WHEN m.role='assistant' AND r.name='commute_check' THEN (SELECT json_extract(e.payload,'$.map_route') FROM events e WHERE e.run_id=r.id AND json_extract(e.payload,'$.map_route') IS NOT NULL ORDER BY e.id DESC LIMIT 1) END AS map_route,
                       j.jd_requested, j.jd_action, j.effective_mode AS rewrite_mode

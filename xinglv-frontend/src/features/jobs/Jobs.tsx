@@ -1,5 +1,5 @@
 import { Button as AntButton, Tag } from 'antd'
-import { ChevronRight, MapPin, TrainFront } from 'lucide-react'
+import { MapPin } from 'lucide-react'
 import { Button, DataTable, Empty, ListRow, type Column } from '../../components/ui'
 import { jobs, salary, type Application, type Job } from './data'
 
@@ -24,7 +24,7 @@ export function Queue({ applications, open }: { applications: Application[]; ope
   </li>)}</ul> : <Empty>没有待投职位。</Empty>
 }
 
-export function JobResultCard({ job, open, commute }: { job: Job; open?: () => void; commute?: () => void }) {
+export function JobResultCard({ job, open }: { job: Job; open?: () => void }) {
   return <article className="job-result-card" aria-label="岗位结果卡片">
     <span className="muted">本地示例职位</span>
     <div className="job-result-title">{open ? <AntButton type="text" onClick={open}>{job.title}</AntButton> : <strong>{job.title}</strong>}</div>
@@ -32,17 +32,12 @@ export function JobResultCard({ job, open, commute }: { job: Job; open?: () => v
     <p>{job.company}</p>
     <p className="job-result-location"><MapPin size={15}/>{job.city} · {job.district}</p>
     <div className="job-result-tags">{['React', 'TypeScript', 'RAG', 'Agent', 'SSE'].filter(tag => job.description.includes(tag)).map(tag => <Tag key={tag}>{tag}</Tag>)}</div>
-    {commute && <div className="job-result-commute">
-      <div className="job-result-commute-heading"><span>岗位匹配情况</span><Tag color="blue">待核对通勤</Tag></div>
-      <AntButton block className="job-commute-entry" onClick={commute}>
-        <span><strong><TrainFront size={16}/>核对通勤</strong><small>带入岗位地点，补充出发地及具体办公地址。</small></span><ChevronRight size={16}/>
-      </AntButton>
-    </div>}
+    <div className="job-result-commute-heading"><span>通勤</span><Tag>待确认办公地址</Tag></div>
   </article>
 }
 
-export function JobDetails({ job, discover, commute }: { job: Job; discover: () => void; commute?: () => void }) {
-  return <div className="job-detail"><JobResultCard job={job} commute={commute}/>
+export function JobDetails({ job, discover }: { job: Job; discover: () => void }) {
+  return <div className="job-detail"><JobResultCard job={job}/>
     <h3>职位描述</h3><p>{job.description}</p>
     <Button onClick={discover}>在发现职位查看</Button>
   </div>

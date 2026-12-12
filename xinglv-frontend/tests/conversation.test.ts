@@ -51,14 +51,15 @@ test('明确填写零分钟通勤上限时仍应用筛选', () => {
 
 test('岗位与通勤只发送本场景字段，结构化表单可独立发出请求', () => {
   const slots = { ...defaultSlots, city: '北京', job: '前端', salary: '20', salaryMax: '30',
-    company: '测试公司', origin: '起点', destination: '终点', travel: 'driving', commute: '0' }
+    company: '测试公司', origin: '起点', travel: 'driving', commute: '0' }
   assert.deepEqual(buildWorkspaceConditions('岗位筛选', slots), {
     city: '北京', job_title: '前端', salary_min_k: 20, salary_max_k: 30, company_name: '测试公司',
   })
-  assert.deepEqual(buildWorkspaceConditions('核对通勤', slots), {
-    origin: '起点', destination: '终点', travel_mode: 'driving', commute_max_minutes: 0,
+  assert.deepEqual(buildWorkspaceConditions('岗位筛选', {...slots, commuteEnabled:true}), {
+    city:'北京', job_title:'前端', salary_min_k:20, salary_max_k:30, company_name:'测试公司',
+    origin:'起点', travel_mode:'driving', commute_max_minutes:0,
   })
-  assert.equal(structuredRequestText('核对通勤', slots, ''), '核对出发地到目标地址的通勤时间')
+  assert.deepEqual(buildWorkspaceConditions('自由对话', {...slots, commuteEnabled:true}), {})
   assert.equal(structuredRequestText('岗位筛选', defaultSlots, ''), '')
-  assert.equal(structuredRequestText('核对通勤', slots, '你多大了'), '你多大了')
+
 })

@@ -91,30 +91,45 @@ with sync_playwright() as playwright:
                     expect(send).to_be_disabled()
                     expect(page.get_by_role("combobox", name="技能")).to_have_count(1)
                     composer.get_by_text("自由对话", exact=True).click()
-                    page.get_by_text("核对通勤", exact=True).click()
-                    commute_send = composer.get_by_role("button", name="查询通勤", exact=True)
+                    expect(page.get_by_text("核对通勤", exact=True)).to_have_count(0)
+                    page.get_by_text("岗位筛选", exact=True).click()
+                    commute_send = send
+                    evidence = os.getenv("XINGLV_UI_EVIDENCE")
+                    if evidence:
+                        Path(evidence).mkdir(parents=True,exist_ok=True)
+                        for name, filename in [("自由对话","free-chat"),("简历优化","resume-optimize"),("面试准备","interview-prep"),("岗位筛选","job-search")]:
+                            composer.locator(".skill-control .ant-select-selection-item").click()
+                            page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^"+name+"$")).click()
+                            page.locator(".ant-select-dropdown:visible").wait_for(state="hidden")
+                            if name=="岗位筛选":
+                                composer.get_by_role("button",name="添加通勤条件").click()
+                            editor.fill({"自由对话":"我想转向 AI 应用开发，应该如何准备？","简历优化":"帮我优化简历中的项目经历。","面试准备":"帮我准备 AI 应用开发岗位的面试。","岗位筛选":"希望双休，不接受外包。"}[name])
+                            composer.screenshot(path=str(Path(evidence)/f"{filename}.png"), animations="disabled")
+                            editor.fill("")
+                            if name=="岗位筛选":
+                                composer.get_by_role("button",name="移除通勤条件").click()
                     editor.fill("你多大了？")
                     commute_send.click()
                     panel = page.get_by_role("region", name="待确认操作")
                     expect(panel.get_by_text("切换到自由对话？")).to_be_visible()
                     panel.get_by_role("button", name="保留当前模式").click()
                     expect(panel).to_have_count(0)
-                    expect(composer.get_by_text("核对通勤", exact=True)).to_be_visible()
+                    expect(composer.get_by_text("岗位筛选", exact=True)).to_be_visible()
                     editor.fill("有用吗")
                     commute_send.click()
                     expect(panel.get_by_role("button", name="补充需求")).to_be_visible()
                     expect(panel.get_by_role("button", name="填写地址")).to_have_count(0)
-                    composer.get_by_text("核对通勤", exact=True).click()
+                    composer.get_by_text("岗位筛选", exact=True).click()
                     page.get_by_text("简历优化", exact=True).click()
                     editor.fill("坐地铁到这家公司多久？")
                     send.click()
-                    expect(panel.get_by_text("切换到核对通勤？")).to_be_visible()
+                    expect(panel.get_by_text("切换到岗位筛选？")).to_be_visible()
                     page.reload()
                     expect(panel).to_be_visible()
                     panel.get_by_role("button", name="切换并继续").click()
-                    expect(composer.get_by_text("核对通勤", exact=True)).to_be_visible()
-                    expect(panel.get_by_role("button", name="填写地址")).to_be_visible()
-                    composer.get_by_text("核对通勤", exact=True).click()
+                    expect(composer.get_by_text("岗位筛选", exact=True)).to_be_visible()
+                    expect(page.get_by_text("岗位连接器尚未配置", exact=False).last).to_be_visible()
+                    composer.get_by_text("岗位筛选", exact=True).click()
                     page.get_by_text("自由对话", exact=True).click()
                     editor.fill("讲讲怎么准备面试")
                     send.click()
@@ -166,12 +181,10 @@ with sync_playwright() as playwright:
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as job_request:
                         send.click()
                     assert job_request.value.post_data_json["conditions"] == {"city": "甘肃省 / 兰州市 / 城关区", "region_codes": ["620000", "620100", "620102"], "job_title": "AI应用开发", "salary_min_k": 20, "salary_max_k": 30, "company_name": "测试公司"}
-                    expect(page.get_by_text("岗位连接器尚未配置", exact=False)).to_be_visible()
-                    composer.get_by_text("岗位筛选", exact=True).click()
-                    page.get_by_text("核对通勤", exact=True).click()
-                    expect(commute_send).to_be_disabled()
+                    expect(page.get_by_text("岗位连接器尚未配置", exact=False).last).to_be_visible()
+                    composer.get_by_role("button",name="添加通勤条件").click()
+                    expect(send).to_be_disabled()
                     composer.get_by_role("textbox", name="出发地", exact=True).fill("北京市海淀区西二旗")
-                    composer.get_by_role("textbox", name="目标公司或地址", exact=True).fill("北京市海淀区测试公司")
                     alignment = composer.locator(".travel-label").evaluate_all("""labels => labels.map(label => {
                         const icon = label.querySelector("svg").getBoundingClientRect();
                         const range = document.createRange();
@@ -183,7 +196,7 @@ with sync_playwright() as playwright:
                     })""")
                     assert len(alignment) == 3 and all(delta[1] <= 1 and delta[0] <= 3 for delta in alignment), alignment
                     composer.get_by_role("radio", name="驾车").check()
-                    composer.get_by_role("combobox", name="通勤上限", exact=True).click()
+                    composer.get_by_role("combobox", name="单程通勤上限", exact=True).click()
                     page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^40 分钟$")).click()
                     composer.get_by_role("button", name="地图选点").first.click()
                     dialog = page.get_by_role("dialog", name="选择出发地")
@@ -233,11 +246,25 @@ with sync_playwright() as playwright:
                         composer.screenshot(path=str(Path(evidence) / "commute.png"))
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as commute_request:
                         commute_send.click()
-                    assert commute_request.value.post_data_json["conditions"] == {"origin": "北京市海淀区西二旗", "destination": "北京市海淀区测试公司", "travel_mode": "driving", "commute_max_minutes": 40}
-                    expect(page.get_by_text("地图路线服务尚未接入", exact=False)).to_be_visible()
+                    conditions = commute_request.value.post_data_json["conditions"]
+                    assert conditions["origin"] == "北京市海淀区西二旗" and conditions["travel_mode"] == "driving" and conditions["commute_max_minutes"] == 40 and "destination" not in conditions
+                    expect(page.get_by_text("岗位连接器尚未配置", exact=False).last).to_be_visible()
+                    composer.get_by_role("button",name="地图选点").first.click()
+                    dialog=page.get_by_role("dialog", name="选择出发地")
+                    expect(dialog.get_by_role("button",name="放大地图")).to_be_visible()
+                    dialog.get_by_role("button",name="放大地图").click()
+                    dialog.locator(".ant-cascader").click()
+                    for region in ("甘肃省","兰州市","城关区"):
+                        page.locator(".ant-cascader-dropdown:visible .ant-cascader-menu-item-content").filter(has_text=re.compile("^"+region+"$")).click()
+                    page.wait_for_function("window.mapFixture.region==='甘肃省兰州市城关区'")
+                    page.route("**/api/maps/reverse?**",lambda route: route.fulfill(status=503,content_type="application/json",body='{"detail":"MAP_BAIDU_240"}'))
+                    page.evaluate("window.mapFixture.click({point:{lat:39.9,lng:116.4}})")
+                    expect(dialog.get_by_text("百度地图服务权限未开启（240）",exact=False)).to_be_visible()
+                    dialog.get_by_role("button",name="确认地点").click()
+                    expect(composer.get_by_role("textbox",name="出发地")).to_have_value("地图选点（39.900000, 116.400000）")
+                    composer.get_by_role("button",name="移除通勤条件").click()
+                    expect(composer.get_by_role("textbox",name="出发地")).to_have_count(0)
                     page.set_viewport_size({"width": 850, "height": 900})
-                    composer.get_by_text("核对通勤", exact=True).click()
-                    page.get_by_text("岗位筛选", exact=True).click()
                     composer.get_by_role("button", name="更多筛选").click()
                     expect(inline).to_be_visible()
                     assert inline.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
@@ -256,7 +283,8 @@ with sync_playwright() as playwright:
                     expect(attachment.get_by_text("可发送", exact=True)).to_be_visible(timeout=15000)
                     assert attachment.evaluate("el => el.getBoundingClientRect().bottom <= document.querySelector('.composer-message-input').getBoundingClientRect().top")
                     dismiss = attachment.get_by_role("button", name="从本条消息移除 resume-ui-check.pdf")
-                    assert dismiss.evaluate("el => getComputedStyle(el).opacity") == "0"
+                    page.mouse.move(5, 5)
+                    expect(dismiss).to_have_css("opacity", "0")
                     attachment.hover(position={"x": 10, "y": 10})
                     expect(dismiss).to_have_css("opacity", "1")
                     assert dismiss.evaluate("el => {const a=el.getBoundingClientRect(), b=el.closest('.composer-attachment-card').getBoundingClientRect();return b.right-a.right<12 && a.top-b.top<12}")
@@ -272,43 +300,30 @@ with sync_playwright() as playwright:
                     expect(result_card.get_by_text("本地示例职位")).to_be_visible()
                     if evidence:
                         result_card.screenshot(path=str(Path(evidence) / "job-result.png"))
-                    result_card.get_by_role("button", name=re.compile("核对通勤")).click()
-                    expect(composer.get_by_role("textbox", name="目标公司或地址")).not_to_have_value("")
-                    composer.get_by_role("button", name="地图选点").first.click()
-                    dialog=page.get_by_role("dialog", name="选择出发地")
-                    expect(dialog.get_by_role("button", name="放大地图")).to_be_visible()
-                    dialog.get_by_role("button", name="放大地图").click()
-                    assert page.evaluate("window.mapFixture.zooms") == 1
-                    dialog.locator(".ant-cascader").click()
-                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^甘肃省$")).click()
-                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^兰州市$")).click()
-                    page.locator(".ant-cascader-menu-item-content").filter(has_text=re.compile("^城关区$")).click()
-                    page.wait_for_function("window.mapFixture.region==='甘肃省兰州市城关区'")
-                    assert page.evaluate("window.mapFixture.centers.at(-1)[2]") == 13
-                    page.route("**/api/maps/reverse?**", lambda route: route.fulfill(status=503, content_type="application/json", body='{"detail":"MAP_BAIDU_240"}'))
-                    page.evaluate("window.mapFixture.click({point:{lat:39.9,lng:116.4}})")
-                    expect(dialog.get_by_text("百度地图服务权限未开启（240）", exact=False)).to_be_visible()
-                    expect(dialog.get_by_role("button", name="确认地点")).to_be_enabled()
-                    dialog.get_by_role("button", name="确认地点").click()
-                    expect(composer.get_by_role("textbox", name="出发地")).to_have_value("地图选点（39.900000, 116.400000）")
-                    print("PASS: 区域地图定位、缩放与 503 后坐标确认（SDK/HTTP 夹具）")
-                    route_result={"minutes":28,"distance_m":12000,"lines":[[{"lat":39.9,"lng":116.4},{"lat":39.95,"lng":116.45}]],"origin":"测试出发地","destination":"测试目的地","mode":"driving","limit":40,"within_limit":True}
-                    with patch("chat_runtime.map_configured",return_value=True), patch("chat_runtime.commute_result",return_value=("测试通勤计算结果",route_result)):
-                        composer.get_by_role("button", name="查询通勤").click()
-                        detail_button=page.get_by_role("button",name="查看详细路线").last
-                        expect(detail_button).to_be_visible(timeout=15000)
-                        detail_button.click()
-                        details=page.get_by_role("dialog",name="通勤详细路线")
-                        expect(details.get_by_label("本次通勤结果")).to_contain_text("28 分钟")
-                        page.wait_for_function("window.mapFixture.lines>0")
-                        details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
-                        expect(details).to_have_count(0)
-                        detail_button.click()
-                        page.wait_for_function("window.mapFixture.lines>1")
-                        details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
-                    print("PASS: 路线详情首次和重复打开、摘要和真实 UI 生命周期（路线/SDK 夹具）")
-
-
+                    expect(result_card.get_by_text("待确认办公地址")).to_be_visible()
+                    expect(result_card.get_by_role("button",name="核对通勤")).to_have_count(0)
+                    # Seed a historical route event in the isolated browser DB, never submit retired tag.
+                    import json
+                    from app import db
+                    with db() as conn:
+                        old = conn.execute("SELECT id FROM runs WHERE name='general_qa' AND status='succeeded' LIMIT 1").fetchone()[0]
+                        conn.execute("UPDATE runs SET name='commute_check' WHERE id=?", (old,))
+                        route_result={"minutes":28,"distance_m":12000,"lines":[[{"lat":39.9,"lng":116.4},{"lat":39.95,"lng":116.45}]],"origin":"测试出发地","destination":"测试目的地","mode":"driving","limit":40,"within_limit":True}
+                        conn.execute("UPDATE events SET payload=json_set(payload,'$.map_route',json(?)) WHERE id=(SELECT MAX(id) FROM events WHERE run_id=?)",(json.dumps(route_result),old))
+                    page.get_by_role("button",name="工作台",exact=True).click()
+                    page.reload()
+                    detail_button=page.get_by_role("button",name="查看详细路线").last
+                    expect(detail_button).to_be_visible(timeout=15000)
+                    detail_button.click()
+                    details=page.get_by_role("dialog",name="通勤详细路线")
+                    expect(details.get_by_label("本次通勤结果")).to_contain_text("28 分钟")
+                    page.wait_for_function("window.mapFixture?.lines>0")
+                    details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
+                    expect(details).to_have_count(0)
+                    detail_button.click()
+                    page.wait_for_function("window.mapFixture?.lines>1")
+                    details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
+                    print("PASS: 旧通勤路线历史首次及重复打开（隔离历史/SDK夹具）")
                     print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:

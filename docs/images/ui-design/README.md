@@ -22,7 +22,7 @@
 
 技术文档：[首页入口设计](../../engineering/Xinglv-Workspace-Entry-Design.md)。
 
-## 当前生效：工作台原型 v2
+## 历史：工作台原型 v2
 
 以下三张为用户确认稿，覆盖旧稿中筛选浮层、手输薪资和通勤布局的设计。沿用行履蓝色主按钮和 Ant Design 组件，不照搬原型演示器黑色按钮。
 
@@ -38,3 +38,17 @@
 [V3 实际验收截图](evidence-v3/README.md)。
 
 [UI-008 控件细节验收](evidence-v4/README.md)。
+
+
+## V4 四入口
+
+当前有效入口仅为自由对话、岗位筛选、简历优化、面试准备。原独立通勤稿（08、10）已退役，仅保留历史设计参考。通勤仅归属于岗位筛选的可选条件，复用原地图选点；真实岗位结果联动待招聘连接器就绪。
+
+- [自由对话](evidence-v5/free-chat.png)
+- [岗位筛选（含可选通勤条件）](evidence-v5/job-search.png)
+- [简历优化](evidence-v5/resume-optimize.png)
+- [面试准备](evidence-v5/interview-prep.png)
+
+以上为隔离 Chromium 实际运行截图，非真实外部地图或模型验收。
+
+补充验收截图：[更多筛选](evidence-v5/job-filters.png)、[选点弹窗](evidence-v5/map-picker-sdk-fixture.png)、[手动地址及通勤条件](evidence-v5/commute.png)、[窄屏](evidence-v5/job-filters-narrow.png)、[附件](evidence-v5/attachment.png)、[示例岗位无可信地址](evidence-v5/job-result.png)。

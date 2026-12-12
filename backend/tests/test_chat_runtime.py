@@ -58,10 +58,10 @@ class ChatRuntimeTest(unittest.TestCase):
         from workspace_route_preview import decide_scores
 
         def decision(current, other, third):
-            scores = [{"tag": "commute_check", "score": current},
+            scores = [{"tag": "job_search", "score": current},
                       {"tag": "resume_optimize", "score": other},
-                      {"tag": "job_search", "score": third}]
-            return decide_scores("commute_check", scores)
+                      {"tag": "interview_prep", "score": third}]
+            return decide_scores("job_search", scores)
 
         self.assertEqual(decision(.45, .48, .1)["decision"], "continue")
         self.assertEqual(decision(.40, .62, .1)["suggested_tag"], "resume_optimize")
@@ -75,8 +75,8 @@ class ChatRuntimeTest(unittest.TestCase):
 
     def test_workspace_first_hop_and_decisions(self):
         with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
-            request = {"tag_id": "commute_check", "text": "去这个岗位坐地铁多久？",
-                       "conditions": {"city": "张家口", "commute_max_minutes": 0}}
+            request = {"tag_id": "job_search", "text": "去这个岗位坐地铁多久？",
+                       "conditions": {"city": "张家口", "origin": "A", "travel_mode": "transit", "commute_max_minutes": 0}}
             headers = key()
             run = self.submit(client, request, headers=headers)
             with patch("chat_runtime.score_route") as scorer:
@@ -86,15 +86,15 @@ class ChatRuntimeTest(unittest.TestCase):
                 scorer.assert_not_called()
             with app.db() as conn:
                 refs = json.loads(conn.execute("SELECT input_ref FROM nodes WHERE run_id=?", (run,)).fetchone()[0])
-                self.assertEqual(refs["tag_id"], "commute_check")
+                self.assertEqual(refs["tag_id"], "job_search")
                 self.assertEqual(refs["conditions"], request["conditions"])
                 self.assertNotIn("task_context", refs)
-            for body in ({**request, "tag_id": "unknown"}, {**request, "conditions": {"salary_min_k": 8}},
+            for body in ({**request, "tag_id": "unknown"}, {**request, "conditions": {"destination": "B"}},
                          {**request, "conditions": {"commute_max_minutes": 301}}):
                 self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(), json=body).status_code, 422)
-            self.assertEqual(self.state(run, "needs_input")["action"]["decision"], "clarify")
+            self.assertEqual(self.state(run, "failed")["reason"], "CONNECTOR_UNAVAILABLE")
             switch = self.submit(client, {"tag_id": "resume_optimize", "text": "坐地铁到这家公司多久？"})
-            self.assertEqual(self.state(switch, "needs_input")["action"]["target_tag"], "commute_check")
+            self.assertEqual(self.state(switch, "needs_input")["action"]["target_tag"], "job_search")
             path = f"/api/chat/chat/runs/{switch}/decision"
             self.assertEqual(client.post(path.replace("/chat/chat/", "/chat/other/"), json={"action": "switch"}).status_code, 404)
             accepted = client.post(path, json={"action": "switch"})
@@ -103,7 +103,7 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertEqual(client.post(path, json={"action": "dismiss"}).status_code, 409)
             history = client.get("/api/chat/chat/messages").json()
             self.assertIsNone(next(item for item in history if item["id"] == switch)["chat_action"])
-            off_topic = self.submit(client, {"tag_id": "commute_check", "text": "我今天吃啥了？"})
+            off_topic = self.submit(client, {"tag_id": "job_search", "text": "我今天吃啥了？"})
             self.assertEqual(self.state(off_topic, "needs_input")["action"]["target_tag"], "free_chat")
             self.submit(client, request)
             self.assertEqual(client.post(f"/api/chat/chat/runs/{off_topic}/decision", json={"action": "switch"}).status_code, 409)
@@ -111,7 +111,7 @@ class ChatRuntimeTest(unittest.TestCase):
 
     def test_workspace_age_question_offers_free_chat(self):
         with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
-            for tag in ("commute_check", "resume_optimize", "job_search", "interview_prep"):
+            for tag in ("resume_optimize", "job_search", "interview_prep"):
                 with self.subTest(tag=tag):
                     run = self.submit(client, {"tag_id": tag, "text": "你多大了？"})
                     action = self.state(run, "needs_input")["action"]
@@ -128,7 +128,7 @@ class ChatRuntimeTest(unittest.TestCase):
         self.assertEqual(outcome["suggested_tag"], "interview_prep")
         self.assertIsNotNone(outcome["current_tag_score"])
         with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
-            run = self.submit(client, {"tag_id": "commute_check", "text": "有用吗"})
+            run = self.submit(client, {"tag_id": "job_search", "text": "有用吗"})
             action = self.state(run, "needs_input")["action"]
             self.assertEqual(action["button_label"], "补充需求")
             self.assertNotIn("地址", action["description"])
@@ -144,12 +144,28 @@ class ChatRuntimeTest(unittest.TestCase):
                                          json={**request, "conditions": {"salary_min_k": 40, "salary_max_k": 10}}).status_code, 422)
             self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(),
                                          json={**request, "conditions": {"origin": "地点"}}).status_code, 422)
-            commute = self.submit(client, {"tag_id": "commute_check", "text": "核对出发地到目标地址的通勤时间",
-                                          "conditions": {"origin": "地点1", "destination": "地点2", "travel_mode": "driving", "commute_max_minutes": 0}})
-            self.assertEqual(self.state(commute, "failed")["reason"], "CONNECTOR_UNAVAILABLE")
+            for body in ({**request, "tag_id": "commute_check"}, {**request, "conditions": {"origin":"A","destination":"B","travel_mode":"driving","commute_max_minutes":0}}):
+                self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=key(), json=body).status_code, 422)
+            filtered = self.submit(client, {**request, "conditions": {"origin":"A","travel_mode":"driving","commute_max_minutes":0}})
+            self.assertEqual(self.state(filtered,"failed")["reason"],"CONNECTOR_UNAVAILABLE")
             model.assert_not_called()
 
-    def test_commute_provider_result_persisted_without_model(self):
+    def test_retired_run_and_action_preserve_history(self):
+        from chat_runtime import recover
+        with TestClient(app.app) as client:
+            run = self.submit(client, {"tag_id":"job_search","text":"按已选条件筛选岗位"})
+            switch = self.submit(client, {"tag_id":"resume_optimize","text":"坐地铁到这家公司多久？"})
+            with app.db() as conn:
+                conn.execute("UPDATE runs SET name='commute_check',status='paused' WHERE id=?", (run,))
+                conn.execute("UPDATE events SET payload=json_set(payload,'$.action.target_tag','commute_check') WHERE run_id=? AND json_extract(payload,'$.action.target_tag') IS NOT NULL", (switch,))
+                recover(conn)
+            self.assertEqual(self.state(run,"cancelled")["reason"],"WORKSPACE_TAG_RETIRED")
+            self.assertEqual(client.post(f"/api/chat/chat/runs/{switch}/decision",json={"action":"switch"}).status_code,409)
+            history = client.get("/api/chat/chat/messages").json()
+            self.assertIsNone(next(m for m in history if m["id"]==switch)["chat_action"])
+            self.assertTrue(any(m["id"]==run for m in history))
+
+    def test_commute_provider_tool_without_model(self):
         from map_places import commute_result
         with patch("map_places.provider", return_value={"routes":[{"duration":1200,"distance":8500,"steps":[{"path":"116.4,39.9;116.5,40.0"}]}]}) as provider:
             reply, result = commute_result({"origin":"A","destination":"B","origin_point":{"lat":39.9,"lng":116.4},"destination_point":{"lat":40,"lng":116.5},"travel_mode":"driving","commute_max_minutes":30})
@@ -157,13 +173,6 @@ class ChatRuntimeTest(unittest.TestCase):
             self.assertTrue(result["within_limit"])
             self.assertEqual(len(result["lines"]), 1)
             provider.assert_called_once()
-        with patch("chat_runtime.map_configured", return_value=True), patch("chat_runtime.commute_result", return_value=(reply,result)), patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
-            run = self.submit(client, {"tag_id":"commute_check","text":"核对出发地到目标地址的通勤时间","conditions":{"origin":"A","destination":"B","travel_mode":"driving"}})
-            wait_until(lambda:self.state(run,"succeeded"))
-            history=client.get("/api/chat/chat/messages").json()
-            self.assertEqual(history[-1]["map_route"]["minutes"],20)
-            model.assert_not_called()
-
     def test_stream_replay_and_database_reply(self):
         release = False
         calls = []

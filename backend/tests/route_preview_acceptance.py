@@ -18,12 +18,12 @@ app.include_router(router)
 path = "/api/_acceptance/route-preview"
 headers = {"Origin": "http://testserver", "X-Xinglv-Request": "1"}
 cases = [
-    ("resume_optimize", "坐地铁到这家公司多久？", "suggest_switch", "commute_check"),
-    ("commute_check", "去这个岗位坐地铁多久？", "continue", None),
-    ("commute_check", "我今天吃啥了？", "offer_free_chat", "free_chat"),
+    ("resume_optimize", "坐地铁到这家公司多久？", "suggest_switch", "job_search"),
+    ("job_search", "去这个岗位坐地铁多久？", "continue", None),
+    ("job_search", "我今天吃啥了？", "offer_free_chat", "free_chat"),
     ("resume_optimize", "你多大了？", "offer_free_chat", "free_chat"),
-    ("commute_check", "帮我看看", "clarify", None),
-    ("free_chat", "从我家坐地铁去这家公司要多久？", "suggest_switch", "commute_check"),
+    ("job_search", "帮我看看", "clarify", None),
+    ("free_chat", "从我家坐地铁去这家公司要多久？", "suggest_switch", "job_search"),
     ("free_chat", "面试时怎么介绍我的项目？", "suggest_switch", "interview_prep"),
     ("free_chat", "我会唱歌", "clarify", None),
 ]
@@ -35,6 +35,7 @@ with TestClient(app, client=("127.0.0.1", 51000), headers=headers) as client:
         assert (hit["first_hop"], hit["decision"], hit["suggested_tag"]) == (tag, decision, suggested), hit
         assert not hit["generation_called"] and not hit["chat_saved"]
         print(text, "→", hit)
+    assert client.post(path, json={"tag_id": "commute_check", "text": "test"}).status_code == 422
     assert client.post(path, json={"tag_id": "unknown", "text": "test"}).status_code == 422
     assert client.post(path, json={"tag_id": "free_chat", "text": "test"},
                        headers={"Origin": "https://unrelated.test"}).status_code == 403

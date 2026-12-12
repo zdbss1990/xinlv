@@ -16,7 +16,6 @@ from chat import Turn, model_messages, respond, source_row
 from model_gateway import ModelGatewayError, stream_chat_completion
 from profiles import conversation_reply, interview_context
 from workspace_routing import CONDITION_KEYS
-from map_places import configured as map_configured, commute_result
 from workspace_route_preview import score_route
 
 from access import Actor, current_user, owns_session, record_user_message, require_active, session_actor
@@ -72,6 +71,8 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
     conditions = new_values.get("conditions", {})
     if set(conditions) - CONDITION_KEYS.get(request.tag_id, set()):
         raise HTTPException(422, "UNSUPPORTED_WORKSPACE_CONDITIONS")
+    if any(k in conditions for k in ("origin", "origin_point", "travel_mode", "commute_max_minutes")) and not all(k in conditions for k in ("origin", "travel_mode", "commute_max_minutes")):
+        raise HTTPException(422, "INCOMPLETE_COMMUTE_FILTER")
     requested_tag = request.tag_id
     route_score = None
     # Preserve fingerprints of legacy requests and validate ownership before invoking the encoder.
@@ -124,7 +125,7 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             route, reason, reply = "clarify", "VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。"
         elif route_score and route_score["decision"] in {"suggest_switch", "offer_free_chat"}:
             target = route_score["suggested_tag"]
-            labels = {"free_chat": "自由对话", "commute_check": "核对通勤", "resume_optimize": "简历优化",
+            labels = {"free_chat": "自由对话", "resume_optimize": "简历优化",
                       "interview_prep": "面试准备", "job_search": "岗位筛选"}
             action = {"decision": route_score["decision"], "target_tag": target, "title": f"切换到{labels[target]}？"}
             route, reason, reply = "clarify", "TAG_MISMATCH", action["title"]
@@ -133,15 +134,6 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             reply = ("目前无法检查这条消息是否适合当前模式。请稍后重试或切换到自由对话。"
                      if route_score["decision"] == "unavailable" else "这句话的目标还不明确，请补充你想完成的任务。")
             action = {"decision": "clarify", "title": "请明确本轮任务", "description": reply, "button_label": "补充需求"}
-        elif requested_tag == "commute_check":
-            route, reason, reply = "commute_check", "COMMUTE_INPUT_REQUIRED", "当前工作台尚未接入路线查询。"
-            missing = [label for field, label in (("origin", "出发地"), ("destination", "目标公司或地址")) if not conditions.get(field)]
-            if missing:
-                action = {"decision": "clarify", "title": "补充通勤地址", "description": "请告诉我" + "和".join(missing) + "。"}
-            elif map_configured():
-                route, reason, reply = "commute_check", None, None
-            else:
-                route, reason, reply = "commute_check", "CONNECTOR_UNAVAILABLE", "已收到起终点及出行方式。地图路线服务尚未接入，本轮没有查询通勤时间。"
         elif requested_tag == "job_search":
             route, reason, reply = "job_search", "CONNECTOR_UNAVAILABLE", "岗位连接器尚未配置，本轮没有查询招聘平台。"
         elif requested_tag == "resume_optimize" and not request.attachment:
@@ -169,7 +161,7 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, route, "queued", 1, "MESSAGE_ACCEPTED"))
         record_user_message(conn, actor, run, session, run, text, profile_sequence=True)
         preference_reply = conversation_reply(conn, actor, run, text) if requested_tag in {None, "free_chat"} else None
-        if route != "commute_check" and not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
+        if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
             context = interview_context(conn, actor.id, text, refs["attachment"],
                                         source["generation"] if source else None, refs["version"])
             if context:
@@ -228,7 +220,7 @@ def decide(session: str, run: str, body: Decision, actor: Actor = Depends(curren
         if body.action == "switch":
             refs = json.loads(row["input_ref"])
             target = json.loads(event[0]).get("target_tag")
-            if not target:
+            if target not in CONDITION_KEYS:
                 raise HTTPException(409, "WORKSPACE_ACTION_EXPIRED")
             request = Turn(text=latest["body"], tag_id=target, attachment=refs["attachment"],
                            attachment_version=refs["version"], anchors=refs["anchors"])
@@ -347,22 +339,11 @@ def attachment_active(conn, row):
 
 
 def recover(conn):
+    # Retire unfinished old standalone commute runs without calling the provider.
+    for row in conn.execute(QUERY + " WHERE r.name='commute_check' AND r.status IN ('queued','waiting_input','running','paused')").fetchall():
+        finish(conn, row, "cancelled", "WORKSPACE_TAG_RETIRED", "独立通勤入口已停用，请使用岗位筛选中的通勤条件。")
     for row in conn.execute(QUERY + " WHERE r.status='running'").fetchall():
         transition(conn, row, "paused", "WORKER_RESTART")
-
-
-async def run_commute(row):
-    from app import db
-    try:
-        reply, route_result = await asyncio.to_thread(commute_result, json.loads(row["input_ref"])["conditions"])
-        status, reason = "succeeded", "MAP_REPLIED"
-    except HTTPException as exc:
-        status, reason, reply = "failed", str(exc.detail), "地图查询未成功，请检查地点、地图授权或配额后重试。"
-        route_result = None
-    with db() as conn:
-        conn.execute("BEGIN IMMEDIATE")
-        if owns(conn, row):
-            finish(conn, row, status, reason, reply, **({"map_route": route_result} if route_result else {}))
 
 
 async def supervise():
@@ -386,10 +367,6 @@ async def supervise():
                     if len(tasks) >= 4:
                         break
                     if row["id"] in tasks:
-                        continue
-                    if row["name"] == "commute_check":
-                        transition(conn, row, "running", "MAP_REQUESTED")
-                        tasks[row["id"]] = (row, asyncio.create_task(run_commute(row)))
                         continue
                     try:
                         messages = build_input(conn, row)
