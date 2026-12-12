@@ -86,7 +86,17 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
 }) {
   const [uploads, setUploads] = useState<Upload[]>([])
   const [rewriteDocument, setRewriteDocument] = useState<RewriteDocument>()
-  const [pendingUpload, setPendingUpload] = useState<string>()
+  const pendingKey = `workspace-upload:${sessionId}`
+  const [pendingUpload, setPendingUpload] = useState<string | undefined>(() => {
+    try { return sessionStorage.getItem(pendingKey) ?? undefined } catch { return undefined }
+  })
+  const rememberPending = (id?: string) => {
+    try {
+      if (id) sessionStorage.setItem(pendingKey, id)
+      else sessionStorage.removeItem(pendingKey)
+    } catch { /* In-memory navigation still works if storage is unavailable. */ }
+    setPendingUpload(id)
+  }
   const [listing, setListing] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [draft, setDraft] = useState<Draft>()
   const [open, setOpen] = useState('')
@@ -130,7 +140,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       if (item.id !== file.id) return item
       if ((item.generation ?? 0) > (file.generation ?? 0)) return item
       if (item.generation === file.generation && item.status === 'ready' && file.status === 'running') return item
-      return { ...item, ...file }
+      if (item.generation === file.generation && item.status === 'running' && file.status === 'running' &&
+          item.progress?.stage === 'parse_pages' &&
+          (file.progress?.stage !== 'parse_pages' || (item.progress.completed ?? 0) > (file.progress.completed ?? 0))) return item
+      return { ...item, ...file, progress: item.generation === file.generation ? file.progress ?? item.progress : file.progress }
     }) : [file, ...current])
   useEffect(() => {
     let mounted = true
@@ -161,14 +174,15 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   }, [listing, open, uploads])
   useEffect(() => {
     if (!pendingUpload || (incoming && ['running', 'paused'].includes(incoming.status))) return
-    setPendingUpload(undefined)
+    if (!incoming && listing !== 'ready') return
+    rememberPending(undefined)
     if (!incoming) return
     if (incoming.status === 'ready') {
       selectReference({ id: incoming.id, name: incoming.name, blocks: [] })
     } else if (incoming.status !== 'cancelled') {
       setError('简历处理失败，请检查文件后重试。')
     }
-  }, [pendingUpload, incoming])
+  }, [pendingUpload, incoming, listing])
   useEffect(() => {
     if (previewContainer && !open && currentFile) show(currentFile.id)
   }, [previewContainer, open, currentFile?.id])
@@ -189,7 +203,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     try {
       const state = await uploadFile(file, sessionId, percent => setUploading({ name: file.name, percent }))
       update(state)
-      setPendingUpload(state.id)
+      rememberPending(state.id)
     } catch (cause) { setError(String(cause)) }
     finally { setUploading(undefined) }
   }
@@ -252,7 +266,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     <div className="resume-composer-actions">{toolbar}
       {conditions}
     </div>
-    </div>
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card composer-attachment-card" role="status">
         <span className="attachment-file-icon"><FileText size={22} aria-hidden="true" /></span>
@@ -272,7 +285,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         const completed = progress?.completed ?? 0
         const status = ({ running: pages ? (completed === pages ? '正在生成预览' : `正在解析 · ${completed} / ${pages} 页`)
           : progress?.stage === 'extract_text' ? '正在提取正文' : progress?.stage === 'convert_preview' ? '正在转换预览' : '等待解析',
-          paused: '已暂停', ready: '可发送', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
+          paused: pages ? `已暂停 · ${completed} / ${pages} 页` : '已暂停', ready: '可发送', failed: '处理失败', cancelled: '已停止' } as Record<string, string>)[file.status]
         const detail = ({
           PDF_REPAIRED_VERIFY_PAGES: '文件已修复，请核对页数。',
           TEXT_UNAVAILABLE_ON_SOME_PAGES: '部分页面没有可提取的正文。',
@@ -286,8 +299,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
               onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
               : <span className="block truncate" title={file.name}>{file.name}</span>}
             <Tooltip title={detail}><span className="attachment-status" role="status"><span className="attachment-file-type">{file.name.split('.').at(-1)?.toUpperCase()} · </span><span>{status}</span></span></Tooltip>
-            {file.status === 'running' && (pages ?
-              <Progress percent={Math.round(completed / pages * 100)} status={completed === pages ? 'active' : 'normal'}
+            {(file.status === 'running' || (file.status === 'paused' && pages)) && (pages ?
+              <Progress percent={Math.round(completed / pages * 100)} status={file.status === 'running' && completed === pages ? 'active' : 'normal'}
                 showInfo={false} size="small" style={{ margin: 0 }} />
               : <div className="attachment-progress-indeterminate" aria-hidden="true"><span /></div>)}
           </div>
@@ -303,6 +316,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           }}><AntButton type="text" shape="circle" size="small" className="attachment-more" aria-label={`${file.name} 操作`} icon={<Ellipsis size={15} />} /></Dropdown>
         </div>
       })}
+    </div>
     </div>
     {editor}
     {error && <p role="alert">{error}</p>}

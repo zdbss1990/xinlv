@@ -28,6 +28,15 @@
 
 **HOME-COMPOSER-02【本轮 UI】** 发送/生成由同位按钮加载、暂停和继续图标反馈；助手流式光标和正文替代普通生成状态文案。主动停止附件导入仅清除待处理卡片，不报错，真实错误与恢复提示保留。无接口、数据或路由变更。验收 HOME-COMPOSER-BROWSER。
 
+### HOME-UPLOAD-02【本轮实现】附件同行、后台任务与断点
+
+基线 `e68e4c6042a0eac0f4760c476dcafd77be54ead0`。附件卡紧跟 Tag / 更多筛选，同一行垂直居中，窄屏空间不足才换行。离开工作台不会取消已开始的传输或解析；返回同会话复用当前草稿与任务，刷新时以会话范围的待处理任务标识重新查询授权接口。简历历史只显示真实状态，不把历史附件自动绑定到草稿。暂停时保留已完成页数，继续同一个 Run，不重新上传原始 PDF。
+
+- API 沿用 `POST /api/uploads`、`GET /api/sessions/{session_id}/uploads`、`GET /api/uploads/{id}`、`POST /api/uploads/{id}/commands`、SSE。鉴权与幂等不变；running/paused 快照增加可选 progress（stage=parse_pages、completed、total），原有客户端兼容。
+- SQLite v10：新增 `upload_page_checkpoints`，主体为现有 artifacts.run_id（外键）；复合主键 (run_id,page)，page=0 是已读取总页数的标记；total 1–200，blocks JSON、has_text 0/1。完成页结果及进度事件同事务提交，只有当前 generation/running 可写；暂停、进程重启保留，完成/失败/停止/删除清理。旧库无已保存页的 PDF 从零起步一次；迁移不改变原始文件、已完成版本和账号归属。回滚至旧版不读取新表，恢复旧备份则丢失迁移后的数据，禁止在生产直接回滚。
+- 范围取舍：PDF 分页级解析断点（中断中的单页重做），不属于 HTTP 字节级断点上传；DOCX 转换阶段仍重跑，TXT/Markdown 保持现有处理。无需新增模型或 Agent 调用。
+- 验收：HOME-UPLOAD-BROWSER 及 test_upload.py、HTTP-PREVIEW、账号隔离；以真实 PDF、隔离库、受控页边界测试。
+
 ## 1. 工作台第一板块：入口校验、意图拦截与业务分发
 
 **HOME-GATE-01（已实现）**  用户点击发送后，前置校验通过才计算相似度。入口拦截采用双指针；最终 Tag 经放行或用户确认后，才进入业务 Router。

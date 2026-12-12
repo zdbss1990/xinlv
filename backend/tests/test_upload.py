@@ -104,6 +104,31 @@ class UploadTest(unittest.TestCase):
                 self.command(client, run, "remove")
                 self.assertEqual(client.get(f"/api/uploads/{run}/draft").status_code, 404)
 
+    def test_pdf_checkpoint_survives_restart_and_is_cleared_on_completion(self):
+        data = pdf_bytes()
+        with TestClient(app.app) as client, patch.object(app, "process"):
+            run = self.send(client, data, str(uuid.uuid4())).json()["id"]
+            with fitz.open(stream=data, filetype="pdf") as pdf:
+                first = app.extract_pdf_blocks(pdf[0], 1)
+            self.assertTrue(app.save_pdf_page(run, 1, 0, 2, []))
+            self.assertTrue(app.save_pdf_page(run, 1, 1, 2, first))
+            self.assertEqual(client.get(f"/api/uploads/{run}").json()["progress"]["completed"], 1)
+        with TestClient(app.app) as client, patch.object(app, "extract_pdf_blocks", wraps=app.extract_pdf_blocks) as extract:
+            paused = client.get(f"/api/uploads/{run}").json()
+            self.assertEqual((paused["status"], paused["reason"], paused["progress"]["completed"]), ("paused", "WORKER_RESTART", 1))
+            self.assertFalse(app.save_pdf_page(run, 1, 2, 2, []))
+            resumed = self.command(client, run, "resume")
+            self.assertEqual(resumed["progress"]["completed"], 1)
+            self.assertEqual([call.args[1] for call in extract.call_args_list], [2])
+            state = client.get(f"/api/uploads/{run}").json()
+            self.assertEqual((state["status"], state["pages"], state["text_pages"]), ("ready", 2, 1))
+            self.assertEqual(client.get(f"/api/uploads/{run}/draft").json()["blocks"], first)
+            with app.db() as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM upload_page_checkpoints WHERE run_id=?", (run,)).fetchone()[0], 0)
+                progress = [json.loads(row[0])["progress"]["completed"] for row in conn.execute("SELECT payload FROM events WHERE run_id=? ORDER BY id", (run,)) if "progress" in json.loads(row[0])]
+                self.assertEqual(progress, sorted(progress))
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 10)
+
     def test_pause_resume_stop_and_remove_with_in_flight_parse(self):
         real_open = fitz.open
         entered, release = threading.Event(), threading.Event()

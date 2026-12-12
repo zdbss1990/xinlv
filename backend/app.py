@@ -54,7 +54,12 @@ def snapshot(conn, run_id):
     ).fetchone()
     if row is None:
         raise HTTPException(404, "找不到上传任务")
-    return dict(row)
+    state = dict(row)
+    if state["status"] in ("running", "paused"):
+        progress = conn.execute("SELECT MAX(page), MAX(total) FROM upload_page_checkpoints WHERE run_id=?", (run_id,)).fetchone()
+        if progress[0] is not None:
+            state["progress"] = {"stage": "parse_pages", "completed": progress[0], "total": progress[1]}
+    return state
 
 
 def publish(conn, run_id):
@@ -68,9 +73,22 @@ def report_upload_progress(run_id, generation, stage, completed=None, total=None
         conn.execute("BEGIN IMMEDIATE")
         state = snapshot(conn, run_id)
         if state["generation"] != generation or state["status"] != "running" or state["removed"]:
-            return
+            return False
         state["progress"] = {"stage": stage, "completed": completed, "total": total}
         conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (run_id, json.dumps(state)))
+        return True
+
+
+def save_pdf_page(run_id, generation, page, total, blocks):
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state = snapshot(conn, run_id)
+        if state["generation"] != generation or state["status"] != "running" or state["removed"]:
+            return False
+        conn.execute("INSERT INTO upload_page_checkpoints VALUES(?,?,?,?,?)",
+                     (run_id, page, total, json.dumps(blocks), int(bool(blocks))))
+        publish(conn, run_id)
+        return True
 
 
 def process(run_id, generation):
@@ -109,19 +127,46 @@ def process(run_id, generation):
                 if document.needs_pass or not 0 < document.page_count <= 200:
                     raise ValueError("Unsupported page count or encryption")
                 pages = document.page_count
-                report_upload_progress(run_id, generation, "parse_pages", 0, pages)
-                last_progress = time.monotonic()
-                for page_number, page in enumerate(document, 1):
+                # PDF input is immutable. Resume from durable, atomically committed page results.
+                completed = 0
+                with db() as conn:
+                    current = snapshot(conn, run_id)
+                proceed = current["generation"] == generation and current["status"] == "running" and not current["removed"]
+                if file_format == "pdf":
+                    with db() as conn:
+                        saved = conn.execute("SELECT * FROM upload_page_checkpoints WHERE run_id=? ORDER BY page", (run_id,)).fetchall()
+                    if saved:
+                        completed = saved[-1]["page"]
+                        if saved[-1]["total"] != pages:
+                            raise ValueError("PDF page count changed")
+                        for entry in saved:
+                            blocks.extend(json.loads(entry["blocks"]))
+                            text_pages += entry["has_text"]
+                    else:
+                        proceed = proceed and save_pdf_page(run_id, generation, 0, pages, [])
+                else:
+                    proceed = proceed and report_upload_progress(run_id, generation, "parse_pages", 0, pages)
+                for page_number in range(completed + 1, pages + 1):
+                    if not proceed:
+                        break
+                    with db() as conn:
+                        current = snapshot(conn, run_id)
+                    if current["generation"] != generation or current["status"] != "running" or current["removed"]:
+                        proceed = False
+                        break
+                    page = document[page_number - 1]
                     page.get_pixmap(matrix=fitz.Matrix(.25, .25))
                     extracted = extract_pdf_blocks(page, page_number)
-                    text_pages += bool(extracted)
                     if file_format == "pdf":
-                        blocks.extend(extracted)
-                    now = time.monotonic()
-                    if page_number == pages or now - last_progress >= 0.35:
-                        report_upload_progress(run_id, generation, "parse_pages", page_number, pages)
-                        last_progress = now
-                preview = document.tobytes(garbage=3)
+                        proceed = save_pdf_page(run_id, generation, page_number, pages, extracted)
+                        if proceed:
+                            blocks.extend(extracted)
+                    else:
+                        proceed = report_upload_progress(run_id, generation, "parse_pages", page_number, pages)
+                    if proceed:
+                        text_pages += bool(extracted)
+                if proceed:
+                    preview = document.tobytes(garbage=3)
                 if document.is_repaired:
                     reason = "PDF_REPAIRED_VERIFY_PAGES"
                 elif text_pages != pages:
@@ -144,6 +189,7 @@ def process(run_id, generation):
                                             status if changed else "discarded", elapsed, result)
         )
         if changed:
+            conn.execute("DELETE FROM upload_page_checkpoints WHERE run_id=?", (run_id,))
             conn.execute("UPDATE artifacts SET preview=?,pages=?,text_pages=?,blocks=? WHERE run_id=?",
                          (preview if status == "ready" else None, pages, text_pages, json.dumps(blocks), run_id))
             conn.execute("INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)", (run_id, generation, status))
@@ -173,6 +219,8 @@ async def lifespan(_app):
             conn.executescript(Path(__file__).with_name("008.sql").read_text())
         if conn.execute("PRAGMA user_version").fetchone()[0] < 9:
             conn.executescript(Path(__file__).with_name("009.sql").read_text())
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 10:
+            conn.executescript(Path(__file__).with_name("010.sql").read_text())
         queued_rewrites = [row[0] for row in conn.execute(
             "SELECT r.id FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.name='resume_section_rewrite' AND r.status='queued'")]
         interrupted = conn.execute("SELECT id FROM runs WHERE status='running' AND id IN (SELECT run_id FROM artifacts)").fetchall()
@@ -356,6 +404,7 @@ def command(run_id: str, body: Command, background: BackgroundTasks, idempotency
         conn.execute("UPDATE runs SET status=?,generation=?,reason=?,removed=? WHERE id=?",
                      (status, generation, action.upper(), action == "remove", run_id))
         if action in {"stop", "remove"}:
+            conn.execute("DELETE FROM upload_page_checkpoints WHERE run_id=?", (run_id,))
             conn.execute("UPDATE artifacts SET original=NULL,preview=NULL,blocks=NULL WHERE run_id=?", (run_id,))
         conn.execute("INSERT OR REPLACE INTO checkpoints VALUES(?,?,?)", (run_id, generation, status))
         conn.execute("INSERT INTO audit(run_id,action,at) VALUES(?,?,?)", (run_id, action, time.time()))

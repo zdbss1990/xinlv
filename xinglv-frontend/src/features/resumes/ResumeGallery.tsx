@@ -59,8 +59,8 @@ function Thumbnail({ item }: { item: UploadHistoryItem }) {
   </div>
 }
 
-export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
-  sessionId: string; historyQuery: string; edit: (item: UploadHistoryItem) => void; removed: (item: UploadHistoryItem) => void
+export function ResumeGallery({ sessionId, historyQuery, edit, removed, workspaceUploadBusy = false }: {
+  sessionId: string; historyQuery: string; workspaceUploadBusy?: boolean; edit: (item: UploadHistoryItem) => void; removed: (item: UploadHistoryItem) => void
 }) {
   const input = useRef<HTMLInputElement>(null)
   const [items, setItems] = useState<UploadHistoryItem[]>()
@@ -80,14 +80,14 @@ export function ResumeGallery({ sessionId, historyQuery, edit, removed }: {
         const history: UploadHistoryItem[] = await response.json()
         if (controller.signal.aborted) return
         setItems(history)
-        if (history.some(item => item.status === 'running')) timer = setTimeout(load, 1000)
+        if (workspaceUploadBusy || history.some(item => item.status === 'running')) timer = setTimeout(load, 1000)
       } catch (cause) {
         if (!controller.signal.aborted) setError(String(cause))
       }
     }
     void load()
     return () => { controller.abort(); clearTimeout(timer) }
-  }, [revision, historyQuery])
+  }, [revision, historyQuery, workspaceUploadBusy])
   return <section className="page module-page resume-gallery">
     <PageTitle title="简历" actions={<Button tone="primary" className="resume-gallery-import" disabled={progress !== undefined} onClick={() => input.current?.click()}>
       <Upload size={18} />{progress === undefined ? '导入简历' : `上传中 ${progress}%`}

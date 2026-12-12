@@ -494,11 +494,12 @@ export function App({ signOut }: { signOut: () => void }) {
       {importError && <p className="storage-alert" role="alert">{importError} <Button tone="quiet" onClick={() => setImportError('')}>关闭</Button></p>}
       {storageError && <p className="storage-alert" role="status">本机存储不可用，刷新后可能丢失更改。</p>}
       <div className={`workspace-body ${drawer ? 'with-drawer' : ''} ${drawer === 'resume' ? 'with-resume-drawer' : ''}`}>
-        {page === 'workspace' && bootstrapping ? <div className="storage-alert" role="status">
+        {page === 'workspace' && bootstrapping && <div className="storage-alert" role="status">
           {initialSessionError || '正在准备对话…'}
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
-        </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
+        </div>}
+        {!bootstrapping && <div style={page === 'workspace' ? undefined : { display: 'none' }} className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>
@@ -517,20 +518,21 @@ export function App({ signOut }: { signOut: () => void }) {
               input={workspaceResumeFile} setAttachmentBusy={setAttachmentBusy} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}
               addInstruction={text => setResumeInstruction({ text })} revision={previewRevision}
-              requestedPreview={requestedPreview}
+              requestedPreview={page === 'workspace' ? requestedPreview : undefined}
               editDraft={(name, body) => {
                 navigate('resumes')
                 setResumeDraft({ id: crypto.randomUUID(), title: name.replace(/\.[^.]+$/, '') || name, body })
               }} />} openModel={() => setModelOpen(true)}
             run={activeRun} commandBusy={commandBusy || decisionBusy} send={send}
             pause={() => void runCommand('pause')} resume={() => void runCommand('resume')} stop={() => void runCommand('stop')} />
-        </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
+        </div>}
+        {page === 'workspace' ? null : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />
            : page === 'resumes' ? (resumeDraft
             ? <Resumes key={resumeDraft.id} initialDraft={resumeDraft} importResume={importResume} resumes={resumeLibrary} remove={removeResume} save={persistResume} />
-            : <ResumeGallery sessionId={session.id}
+            : <ResumeGallery sessionId={session.id} workspaceUploadBusy={attachmentBusy}
               historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()}
               edit={editHistoryResume} removed={removeHistoryResume} />)
           : page === 'interviews' ? <Interviews key={interviewTitle ?? retest ?? 'interviews'} records={records} resumes={resumeLibrary} initialTitle={interviewTitle} retest={retest}

@@ -956,3 +956,11 @@ body { font-size:12px; }
 .qa-detail h3 { font-weight:600; margin:12px 0 8px; }
 .qa-output-empty { padding:16px; background:#f5f7fb; border-radius:6px; color:#52627a; }
 .qa-detail pre { font-size:12px; line-height:1.65; border:1px solid #e3eaf4; border-radius:6px; }
+
+/* Workspace attachment shares the Tag toolbar; wraps only when the available width is small. */
+.composer .resume-composer-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.composer .resume-composer-actions { flex: 0 0 auto; max-width: 100%; }
+.composer .resume-toolbar-files { width: auto; flex: 0 1 300px; min-width: 0; margin: 0; padding: 0; }
+.composer .resume-toolbar-files:empty { display: none; }
+.composer .resume-toolbar-files .composer-attachment-card { width: 100%; min-width: 0; flex: 1 1 auto; min-height: 48px; padding-block: 5px; }
+.composer .attachment-file-icon { height: 32px; flex-basis: 32px; }

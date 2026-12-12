@@ -15,7 +15,8 @@ import httpx
 import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import app
+from app import app, extract_pdf_blocks
+import fitz
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -40,6 +41,19 @@ def open_socket():
 frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
 vite = frontend / "node_modules/vite/bin/vite.js"
 release = threading.Event()
+page_two_entered = threading.Event()
+release_page_two = threading.Event()
+extracted_pages = []
+
+def controlled_extract(page, number):
+    if "--upload-only" in sys.argv:
+        extracted_pages.append(number)
+        if number == 2 and not release_page_two.is_set():
+            page_two_entered.set()
+            if not release_page_two.wait(20):
+                raise RuntimeError("page checkpoint test latch timed out")
+    return extract_pdf_blocks(page, number)
+
 with sync_playwright() as playwright:
     chromium_path = Path(os.getenv("CHROMIUM_PATH") or playwright.chromium.executable_path)
     if not chromium_path.is_file() or not vite.is_file():
@@ -50,7 +64,7 @@ with sync_playwright() as playwright:
         ui.close()
         url = f"http://127.0.0.1:{ui_port}"
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-        with patch("app.DATABASE", str(Path(folder) / "browser.sqlite3")), patch("chat_runtime.stream_chat_completion", controlled_stream), patch.dict(os.environ, {"XINGLV_MAP_ENABLED": "0"}):
+        with patch("app.DATABASE", str(Path(folder) / "browser.sqlite3")), patch("chat_runtime.stream_chat_completion", controlled_stream), patch("app.extract_pdf_blocks", controlled_extract), patch.dict(os.environ, {"XINGLV_MAP_ENABLED": "0"}):
             thread = threading.Thread(target=server.run, kwargs={"sockets": [api]}, daemon=True)
             thread.start()
             process = subprocess.Popen(["node", str(vite), "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort"],
@@ -89,6 +103,53 @@ with sync_playwright() as playwright:
                     editor = composer.get_by_role("textbox", name="输入求职需求")
                     send = composer.get_by_role("button", name="发送", exact=True)
                     expect(send).to_be_disabled()
+                    if "--upload-only" in sys.argv:
+                        with fitz.open() as document:
+                            for number in range(1,4):
+                                document.new_page().insert_text((50,50),f"Checkpoint page {number}")
+                            data = document.tobytes()
+                        name = "checkpoint-resume.pdf"
+                        try:
+                            composer.locator('input[type="file"]').set_input_files({"name":name,"mimeType":"application/pdf","buffer":data})
+                            assert page_two_entered.wait(10), "page 2 not reached"
+                            card = composer.locator(".composer-attachment-card").filter(has_text=name)
+                            expect(card.get_by_text("正在解析 · 1 / 3 页", exact=True)).to_be_visible(timeout=10000)
+                            assert card.evaluate("el=>{const a=el.getBoundingClientRect(),b=document.querySelector('.skill-control').getBoundingClientRect();return Math.abs((a.top+a.bottom-b.top-b.bottom)/2)<=1 && a.left>=b.right}")
+                            editor.fill("保留草稿")
+                            page.get_by_role("button",name="简历",exact=True).click()
+                            expect(page.locator(".resume-gallery")).to_be_visible()
+                            expect(page.locator(".resume-gallery").get_by_text(name,exact=True)).to_be_visible()
+                            page.get_by_role("button",name="工作台",exact=True).click()
+                            expect(card.get_by_text("正在解析 · 1 / 3 页",exact=True)).to_be_visible()
+                            expect(editor).to_have_value("保留草稿")
+                            expect(send).to_be_disabled()
+                            card.get_by_role("button",name=name+" 操作").click()
+                            page.get_by_role("menuitem",name="暂停",exact=True).click()
+                            expect(card.get_by_text("已暂停 · 1 / 3 页",exact=True)).to_be_visible()
+                            page.set_viewport_size({"width":375,"height":812})
+                            expect(card).to_be_visible()
+                            assert card.evaluate("el=>{const a=el.getBoundingClientRect(),b=el.closest('.composer').getBoundingClientRect();return a.right<=b.right+1 && a.left>=b.left-1}")
+                            page.set_viewport_size({"width":1440,"height":900})
+                            release_page_two.set()
+                            page.reload()
+                            expect(card.get_by_text("已暂停 · 1 / 3 页",exact=True)).to_be_visible()
+                            if evidence := os.getenv("XINGLV_UI_EVIDENCE"):
+                                Path(evidence).mkdir(parents=True,exist_ok=True)
+                                composer.screenshot(path=str(Path(evidence)/"upload-paused.png"))
+                            card.get_by_role("button",name=name+" 操作").click()
+                            page.get_by_role("menuitem",name="继续",exact=True).click()
+                            expect(card.get_by_text("可发送",exact=True)).to_be_visible(timeout=15000)
+                            assert extracted_pages.count(1)==1 and extracted_pages.count(3)==1, extracted_pages
+                            assert extracted_pages.count(2)==2, extracted_pages
+                            page.get_by_role("button",name="简历",exact=True).click()
+                            page.get_by_role("button",name="工作台",exact=True).click()
+                            expect(card.get_by_text("可发送",exact=True)).to_be_visible()
+                            if evidence:
+                                composer.screenshot(path=str(Path(evidence)/"upload-ready.png"))
+                            print("HOME-UPLOAD-BROWSER PASS: real PDF + real API; page 1 parsed once, interrupted page 2 retried, page 3 parsed once; navigation and reload restored card")
+                        finally:
+                            release_page_two.set()
+                        sys.exit(0)
                     if "--composer-only" in sys.argv:
                         editor.fill("讲讲怎么准备面试")
                         send.click()
