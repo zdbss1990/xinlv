@@ -52,3 +52,6 @@
 以上为隔离 Chromium 实际运行截图，非真实外部地图或模型验收。
 
 补充验收截图：[更多筛选](evidence-v5/job-filters.png)、[选点弹窗](evidence-v5/map-picker-sdk-fixture.png)、[手动地址及通勤条件](evidence-v5/commute.png)、[窄屏](evidence-v5/job-filters-narrow.png)、[附件](evidence-v5/attachment.png)、[示例岗位无可信地址](evidence-v5/job-result.png)。
+
+## 系统架构图（非 UI 原型）
+[Agent 架构图 V1](../architecture/v1/README.md)，与本目录 UI 确认稿分别管理。

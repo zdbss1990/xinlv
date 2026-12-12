@@ -1,5 +1,7 @@
 # 行履 BossHelp · Agent 工程架构与业务闭环
 
+> 历史规划参考，最新总体架构及建设顺序见 [行履 Agent 总体架构 V1](engineering/Xinglv-Agent-Architecture-V1.md)。
+
 | 项目 | 内容 |
 |---|---|
 | 版本 | v2.0 · Agent 与 RAG 逐节点规格 |
