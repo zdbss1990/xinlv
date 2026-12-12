@@ -935,3 +935,5 @@ body { font-size:12px; }
 .location-map-tools { position:absolute; top:12px; right:12px; z-index:2; display:grid; gap:6px; }
 .location-map-tools .ant-btn { width:32px; height:32px; padding:0; background:white; box-shadow:0 2px 8px #17233315; }
 .location-region-hint { position:absolute; top:12px; left:12px; right:56px; z-index:2; background:white; border:1px solid var(--color-line); border-radius:6px; padding:8px; }
+.route-detail-summary { display:grid; gap:6px; padding:12px; margin-bottom:12px; background:#f7f9fc; border-radius:6px; overflow-wrap:anywhere; }
+.route-detail-summary strong { font-size:16px; color:var(--color-brand); }

@@ -71,11 +71,11 @@ with sync_playwright() as playwright:
                     page = browser.new_page(viewport={"width": 1440, "height": 900})
                     # Local SDK contract fixture; never sends a live request or claims real map rendering.
                     page.route("https://api.map.baidu.com/**", lambda route: route.fulfill(status=200, content_type="application/javascript", body="""
-                      window.mapFixture={centers:[],zooms:0,click:null};
-                      window.BMap={Point:class {constructor(lng,lat){this.lng=lng;this.lat=lat}},Marker:class {},
+                      window.mapFixture={centers:[],zooms:0,click:null,lines:0};
+                      window.BMap={Point:class {constructor(lng,lat){this.lng=lng;this.lat=lat}},Marker:class {},Polyline:class {},
                         Map:class {centerAndZoom(p,z){window.mapFixture.centers.push([p.lng,p.lat,z])}
                           addEventListener(n,fn){window.mapFixture.click=fn} removeEventListener(){window.mapFixture.click=null}
-                          clearOverlays(){} addOverlay(){} destroy(){} zoomIn(){window.mapFixture.zooms++} zoomOut(){window.mapFixture.zooms--}},
+                          clearOverlays(){} addOverlay(p){if(p instanceof window.BMap.Polyline)window.mapFixture.lines++} destroy(){} zoomIn(){window.mapFixture.zooms++} zoomOut(){window.mapFixture.zooms--}},
                         Geocoder:class {getPoint(address,callback){window.mapFixture.region=address;callback({lng:116.45,lat:39.95})}}};
                       window.xinglvMapReady?.();
                     """))
@@ -292,6 +292,22 @@ with sync_playwright() as playwright:
                     dialog.get_by_role("button", name="确认地点").click()
                     expect(composer.get_by_role("textbox", name="出发地")).to_have_value("地图选点（39.900000, 116.400000）")
                     print("PASS: 区域地图定位、缩放与 503 后坐标确认（SDK/HTTP 夹具）")
+                    route_result={"minutes":28,"distance_m":12000,"lines":[[{"lat":39.9,"lng":116.4},{"lat":39.95,"lng":116.45}]],"origin":"测试出发地","destination":"测试目的地","mode":"driving","limit":40,"within_limit":True}
+                    with patch("chat_runtime.map_configured",return_value=True), patch("chat_runtime.commute_result",return_value=("测试通勤计算结果",route_result)):
+                        composer.get_by_role("button", name="查询通勤").click()
+                        detail_button=page.get_by_role("button",name="查看详细路线").last
+                        expect(detail_button).to_be_visible(timeout=15000)
+                        detail_button.click()
+                        details=page.get_by_role("dialog",name="通勤详细路线")
+                        expect(details.get_by_label("本次通勤结果")).to_contain_text("28 分钟")
+                        page.wait_for_function("window.mapFixture.lines>0")
+                        details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
+                        expect(details).to_have_count(0)
+                        detail_button.click()
+                        page.wait_for_function("window.mapFixture.lines>1")
+                        details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
+                    print("PASS: 路线详情首次和重复打开、摘要和真实 UI 生命周期（路线/SDK 夹具）")
+
 
                     print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")

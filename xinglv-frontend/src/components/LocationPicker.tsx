@@ -1,6 +1,6 @@
 import { Button, Input, Modal, Alert } from 'antd'
 import { MapPin, Map as MapIcon, CircleDot, Plus, Minus, LocateFixed } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { RegionSelector, cityPath, cityName, regionNames } from './RegionSelector'
 import { apiFetch } from '../lib/api'
 
@@ -121,22 +121,39 @@ export function LocationPicker({ label, value, point, city, disabled, onChange }
 
 export type RouteResult = {minutes:number;distance_m:number;lines:Point[][];origin:string;destination:string;mode:string;limit:number|null;within_limit:boolean|null}
 export function RouteCard({result}: {result:RouteResult}) {
-  const [open,setOpen]=useState(false);const [error,setError]=useState('')
+  const [open,setOpen]=useState(false)
+  const [shown,setShown]=useState(false)
+  const [error,setError]=useState('')
+  const [loading,setLoading]=useState(false)
+  const id=useId()
   const ref=useRef<HTMLDivElement>(null)
+  const map=useRef<MapInstance|undefined>(undefined)
+  const show=()=>{setError('');setLoading(true);setOpen(true)}
+  const close=()=>{setShown(false);setOpen(false)}
   useEffect(()=>{
-    if(!open)return
+    if(!open||!shown)return
     let disposed=false;let instance:MapInstance|undefined
-    setError('')
+    setError('');setLoading(true)
+    if(!result.lines.some(line=>line.length>1)){setError('地图服务未返回可绘制路线，仍可查看本次通勤计算结果。');setLoading(false);return}
     loadMap().then(lib=>{
-      if(disposed||!ref.current)return
+      if(disposed)return
+      if(!ref.current)throw new Error('路线地图容器未就绪，请重新打开')
       const points=result.lines.flatMap(line=>line.map(p=>new lib.Point(p.lng,p.lat)))
-      if(!points.length){setError('地图服务未返回可绘制路线');return}
       instance=new lib.Map(ref.current.id)
+      map.current=instance
       instance.centerAndZoom(points[0],13)
-      for(const line of result.lines)instance.addOverlay(new lib.Polyline(line.map(p=>new lib.Point(p.lng,p.lat)),{strokeColor:'#1954ed',strokeWeight:5,strokeOpacity:.85}))
+      for(const line of result.lines)if(line.length>1)instance.addOverlay(new lib.Polyline(line.map(p=>new lib.Point(p.lng,p.lat)),{strokeColor:'#1954ed',strokeWeight:5,strokeOpacity:.85}))
+      instance.addOverlay(new lib.Marker(points[0]))
+      instance.addOverlay(new lib.Marker(points[points.length-1]))
       instance.setViewport?.(points)
-    }).catch(e=>{if(!disposed)setError(e.message)})
-    return()=>{disposed=true;instance?.destroy?.()}
-  },[open,result])
-  return <div className="job-result-card"><strong>通勤结果 · 百度地图</strong><div>{result.origin} → {result.destination}</div><div className="job-result-salary">{result.minutes} 分钟 · {(result.distance_m/1000).toFixed(1)} 公里</div>{result.limit!==null&&<span>{result.within_limit?'符合':'超出'} {result.limit} 分钟通勤上限</span>}<Button disabled={!result.lines.length} onClick={()=>setOpen(true)}>查看详细路线</Button><Modal title="通勤详细路线" open={open} onCancel={()=>setOpen(false)} footer={<Button onClick={()=>setOpen(false)}>关闭</Button>} destroyOnHidden width={850}>{error&&<Alert type="warning" message={error}/>}<div id="xinglv-route-detail" ref={ref} className="location-map"/></Modal></div>
+    }).catch(e=>{if(!disposed)setError(e.message||'路线地图加载失败')}).finally(()=>{if(!disposed)setLoading(false)})
+    return()=>{disposed=true;instance?.destroy?.();map.current=undefined}
+  },[open,shown,result])
+  const mode=({transit:'地铁 / 公交',driving:'驾车',cycling:'骑行'} as Record<string,string>)[result.mode]||result.mode
+  return <div className="job-result-card"><strong>通勤结果 · 百度地图</strong><div>{result.origin} → {result.destination}</div><div className="job-result-salary">{result.minutes} 分钟 · {(result.distance_m/1000).toFixed(1)} 公里</div>{result.limit!==null&&<span>{result.within_limit?'符合':'超出'} {result.limit} 分钟通勤上限</span>}<Button onClick={show}>查看详细路线</Button>
+    <Modal title="通勤详细路线" open={open} afterOpenChange={setShown} onCancel={close} footer={<Button onClick={close}>关闭</Button>} destroyOnHidden width={850}>
+      {open&&<><div className="route-detail-summary" aria-label="本次通勤结果"><strong>{result.minutes} 分钟 · {(result.distance_m/1000).toFixed(1)} 公里</strong><span>{mode}{result.limit!==null?' · '+(result.within_limit?'符合':'超出')+result.limit+' 分钟通勤上限':''}</span><div>出发地：{result.origin}</div><div>目的地：{result.destination}</div></div>
+      <div className="location-map-wrap"><div id={'xinglv-route-'+id} ref={ref} className="location-map" />{loading&&<div className="location-map-failure" role="status">正在加载路线地图…</div>}{error&&<div className="location-map-failure"><Alert type="warning" message={error}/></div>}{!loading&&!error&&<div className="location-map-tools"><Button aria-label="放大路线地图" icon={<Plus size={14}/>} onClick={()=>map.current?.zoomIn?.()}/><Button aria-label="缩小路线地图" icon={<Minus size={14}/>} onClick={()=>map.current?.zoomOut?.()}/></div>}</div>
+      <p className="muted">数据为地图服务估算；逐段导航、换乘详情尚未接入。</p></>}
+    </Modal></div>
 }
