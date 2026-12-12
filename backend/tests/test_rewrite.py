@@ -650,6 +650,37 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("页面开发",text)
             self.assertIn("相邻文字不修改",text)
 
+    def test_v8_format_only_and_source_gaps(self):
+        from rewrite import normalize_draft_format, unchanged_text, same_structure
+        source="• 使用 React 开发页面。\n• 参与接口联调。"
+        candidate="  • 使用 React\n开发页面。\n\n  • 参与接口联调。"
+        normalized=normalize_draft_format(source,candidate)
+        self.assertTrue(unchanged_text(source,normalized))
+        self.assertTrue(same_structure(source,normalized))
+        from rewrite_policy import semantic_review
+        with patch("model_gateway.chat_completion",return_value={"message":{"content":json.dumps({"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["原文无量化指标","原文未区分个人与团队"]},ensure_ascii=False)}}):
+            review=semantic_review(source,normalized,"突出成果",["quantify"])
+            self.assertEqual(review["fact_status"],"consistent")
+            self.assertEqual(len(review["source_gaps"]),2)
+            self.assertEqual(review["feedback"],[])
+
+    def test_v8_source_gaps_do_not_block_safe_rewrite(self):
+        original="- 负责 React 页面开发。\n- 参与接口联调。"
+        async def model(_prompt,_source,emit):
+            emit(json.dumps({"text":"- 基于 React 负责页面开发，并参与接口联调。","evidence":["负责 React 页面开发。"],"concerns":["原文没有量化指标"]},ensure_ascii=False))
+        review={"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["原文没有量化指标"]}
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",return_value=review):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"突出成果","shortcut_ids":["quantify"]}
+            run=self.create(client)
+            result=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(result["state"],"pending")
+            reply=next(m for m in client.get("/api/chat/session/messages").json() if m["suggestion_id"]==run)
+            self.assertEqual(reply["evaluation"]["source_gaps"],["原文没有量化指标"])
+            self.assertEqual(self.action(client,run,"apply",0).status_code,200)
+
     def test_rewrite_context_budget_full_source_and_optional_parent(self):
         from context_engine import compact_reference, rewrite_messages
         from model_gateway import ModelGatewayError

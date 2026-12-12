@@ -10,7 +10,7 @@ import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobResultCard } from '../jobs/Jobs'
 import { type SuggestionAction } from '../resumes/rewriteApi'
-import { diffCharacters } from './rewriteDiff'
+import { alignParagraphs, diffCharacters } from './rewriteDiff'
 import { activeChatStates, skills, structuredRequestText, type ChatControl, type Session, type Skill, type Slots } from './conversation'
 
 function MessageRow({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
@@ -107,7 +107,7 @@ type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel' | 'retry'
 
 function RewritePrompt({ message, command, stream }: {
   message: Session['messages'][number]
-  stream?: { generation: number; text: string; reconnecting?: boolean }
+  stream?: { generation: number; text: string; reconnecting?: boolean; phase?: string }
   command: (run: string, generation: number, action: RewriteAction, jd?: string) => Promise<void>
 }) {
   const [jd, setJd] = useState('')
@@ -134,11 +134,10 @@ function RewritePrompt({ message, command, stream }: {
   </MessageRow>
   if (pending) return <MessageRow role="assistant">
     <section className="rewrite-reply-card" aria-busy="true">
-      <strong role="status">正在生成改写建议</strong>
+      <strong role="status">{stream?.phase === 'SEMANTIC_REVIEW' ? '正在核对候选稿' : stream?.generation && stream.generation > 1 ? '正在根据反馈优化' : '正在生成改写建议'}</strong>
       <RewriteSectionTitle title={message.section_title} />
       {stream?.reconnecting && <p role="status">连接中断，正在重连…</p>}
-      {stream?.generation === generation ? <AssistantReply text={stream.text} streaming /> :
-        <span className="caret" aria-hidden="true" />}
+      <span className="caret" aria-hidden="true" />
     </section>
     <div className="rewrite-suggestion-actions">
       {message.rewrite_mode === 'targeted' && <Button tone="quiet" disabled={busy}
@@ -184,8 +183,6 @@ function RewriteSectionTitle({ title }: { title?: string }) {
 function RewriteComparison({ original, revised }: { original: string; revised: string }) {
   const rows = useMemo(() => {
     const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim().split('\n')
-    const before = lines(original)
-    const after = lines(revised)
     const read = (value = '') => {
       const indent = (value.match(/^[ \t]*/)?.[0] ?? '').replace(/\t/g, '    ').length
       const line = value.trim()
@@ -196,9 +193,23 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
       const isHeading = !marker && (replyHeadings.has(heading.replace(/[：:]$/, '')) || /^#{1,6}\s/.test(line))
       return { marker, list, indent, heading: isHeading, text: marker ? line.slice(marker.length) : isHeading ? heading : line }
     }
-    return Array.from({ length: Math.max(before.length, after.length) }, (_, index) => {
-      const left = read(before[index])
-      const right = read(after[index])
+    const paragraphs = (text: string) => {
+      const out: ReturnType<typeof read>[] = []
+      let continuation = false
+      for (const raw of lines(text)) {
+        if (!raw.trim()) { continuation = false; continue }
+        const item = read(raw)
+        if (continuation && !item.list && !item.heading && out.at(-1)?.list) {
+          const previous = out.at(-1)!
+          previous.text += ' ' + item.text
+        } else out.push(item)
+        continuation = Boolean(out.at(-1)?.list)
+      }
+      return out
+    }
+    return alignParagraphs(paragraphs(original), paragraphs(revised)).map(([a,b]) => {
+      const left = a ?? read()
+      const right = b ?? read()
       const [deleted, inserted] = diffCharacters(left.text, right.text)
       return [{ ...left, segments: deleted }, { ...right, segments: inserted }] as const
     })
@@ -234,7 +245,7 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   if (!findings.length) return <p className="rewrite-review-error">此历史建议的拦截明细未记录，请继续优化后重新核对。</p>
   return <ul className="rewrite-review-error">
     {findings.map((finding, index) => <li key={`${finding.code}-${index}`}>
-      {finding.code === 'INSUFFICIENT_REWRITE' ? '正文改写幅度不足，请继续优化。'
+      {finding.code === 'INSUFFICIENT_REWRITE' ? (finding.values.length ? finding.values.join('；') : '正文改写幅度不足，请继续优化。')
         : ['PDF_LAYOUT_UNSAFE', 'CONCISE_TARGET_MISSED', 'CONTRIBUTION_TARGET_MISSED', 'DRAFT_PARTIAL'].includes(finding.code) && 'values' in finding
           ? finding.values.join('；')
         : finding.code === 'UNSUPPORTED_LINE_QUANTITIES' ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
@@ -311,6 +322,7 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
       <ol>{message.paragraph_evidence?.map((quotes, index) =>
         <li key={index}>第 {index + 1} 段：{quotes.join(' / ')}</li>)}</ol>
     </details>}
+    {!!message.evaluation?.source_gaps?.length && <details className="rewrite-evaluation-summary"><summary>可补充原始资料（不影响当前事实核对）</summary><ul>{message.evaluation.source_gaps.map((gap,i)=><li key={i}>{gap}</li>)}</ul></details>}
     {review && <RewriteReviewFindings findings={findings} />}
     {review && question &&
       <div className="rewrite-review-actions">

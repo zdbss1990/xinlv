@@ -552,7 +552,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             "\n以优化目标为主，保留真实事实与业务含义。可合理合并或拆分段落，不强制与原文条目数一致。"
             "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。"
             "输出 JSON 对象：text（完整成稿）、evidence（原文短引用，可为空）、concerns（具体疑点，可为空）、"
-            "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。"
+            "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。原文已有的职责边界、缺少数字不是候选错误：保留原意，缺数字只写入 metric_hints。concerns 仅记录候选新增或改变的事实。"
         )
     elif template >= FREE_DRAFT_VERSION:
         prompt += (
@@ -697,9 +697,7 @@ QUANTITY = re.compile(r"\d+(?:\.\d+)?%?")
 
 def unchanged_text(original, proposed):
     # Match the comparison view, which trims the exterior of each line.
-    return [line.strip() for line in original.strip().splitlines()] == [
-        line.strip() for line in proposed.strip().splitlines()
-    ]
+    return re.sub(r"\s+", "", original) == re.sub(r"\s+", "", proposed)
 
 
 def unsupported_terms(original, proposed):
@@ -832,16 +830,28 @@ def free_draft_findings(original, candidate, shortcut_ids):
 
 def normalize_draft_format(original, proposed):
     """Only normalize list markers when ordinal layout is unambiguous."""
-    before, after = original.splitlines(), proposed.splitlines()
-    if len(before) != len(after):
-        return proposed
-    for i,(source,target) in enumerate(zip(before,after)):
+    before = original.splitlines()
+    # Blank lines are presentation, not extra business paragraphs. Preserve source blank slots.
+    raw_after = [line.rstrip() for line in proposed.splitlines() if line.strip()]
+    parsed, _ = semantic_pdf_lines("\n".join(raw_after), standalone_prose=True)
+    after = raw_after if len(raw_after) == sum(bool(x.strip()) for x in before) else parsed
+    if len(after) != sum(bool(x.strip()) for x in before):
+        return "\n".join(raw_after)
+    output = []
+    iterator = iter(after)
+    for source in before:
+        if not source.strip():
+            output.append(source)
+            continue
+        target = next(iterator).strip()
         marker = LIST_PREFIX.match(source)
-        if marker and target.strip():
-            current = LIST_PREFIX.match(target.strip())
-            body = target.strip()[current.end():] if current else target.strip()
-            after[i] = marker[0] + body
-    return "\n".join(after)
+        if marker and target:
+            current = LIST_PREFIX.match(target)
+            target = marker[0] + (target[current.end():] if current else target)
+        else:
+            target = source[:len(source)-len(source.lstrip(" \t"))] + target
+        output.append(target)
+    return "\n".join(output)
 
 
 def evaluate_draft(original, candidate, shortcut_ids=()):
@@ -1192,6 +1202,12 @@ def _evaluate_chain(state):
         current = run_row(conn,row["id"])
         if current["status"] != "running" or current["generation"] != row["generation"]:
             return {"chain_action":"end"}
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current=run_row(conn,row["id"])
+        if current["status"]!="running" or current["generation"]!=row["generation"]:
+            return {"chain_action":"end"}
+        event(conn,row["id"],"running","SEMANTIC_REVIEW",generation=row["generation"])
     try:
         review = semantic_review(prepared["model_input"],result.text,row["instruction"],prepared["shortcut_ids"])
     except (ModelGatewayError, ValueError, KeyError, TypeError):
@@ -1199,6 +1215,10 @@ def _evaluate_chain(state):
     evaluation = {**(generated.get("evaluation") or {}),"semantic_verified":review["fact_status"]=="consistent",
                   "semantic_review":review,"review_temperature":settings_for(prepared["shortcut_ids"],prepared["instruction"],"evaluate")}
     findings = list(generated["findings"])
+    if review["fact_status"] == "consistent":
+        concerns = set(result.concerns)
+        findings = [item for item in findings if not (item["code"]=="MODEL_CONCERNS" and item.get("values") and all(value in concerns for value in item["values"]))]
+        evaluation["source_gaps"] = review.get("source_gaps",[])
     if review["fact_status"] != "consistent":
         findings.append({"code":"MODEL_CONCERNS","values":review["feedback"] or ["事实一致性尚未确认。"]})
     if review["goal_status"] != "met":
@@ -1225,12 +1245,12 @@ def _evaluate_chain(state):
                 layout_feedback=str(exc)
         retry = (not prepared.get("optimized") and not review.get("unavailable")
                  and row["generation"]==prepared["row"]["generation"]
-                 and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or bool(layout_feedback)))
+                 and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or bool(layout_feedback)))
         if layout_feedback:
             evaluation["layout_feedback"]=layout_feedback
         revised={**generated,"findings":findings,"evaluation":evaluation}
         if retry:
-            feedback = review["feedback"] + ([layout_feedback] if layout_feedback else [])
+            feedback = review["feedback"] + (["候选与原文仅有空白或折行变化；重组实际句子表达，保留事实。"] if generated["unchanged"] else []) + ([layout_feedback] if layout_feedback else [])
             conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?",(row["id"],))
             next_row=run_row(conn,row["id"])
             checkpoint(conn,next_row,"running","generate_candidate","MODEL_RETRYING",previous_reason="EVALUATOR_FEEDBACK",retry_count=1)

@@ -1,6 +1,7 @@
 type Segment = { text: string; changed: boolean }
 
 export function diffCharacters(original: string, revised: string): [Segment[], Segment[]] {
+  if (canonical(original) === canonical(revised)) return [[{text:original,changed:false}],[{text:revised,changed:false}]]
   const before = Array.from(original)
   const after = Array.from(revised)
   const left: Segment[] = []
@@ -58,4 +59,32 @@ export function diffCharacters(original: string, revised: string): [Segment[], S
   append(left, suffix, false)
   append(right, suffix, false)
   return [left, right]
+}
+
+const canonical = (text: string) => text.replace(/\s+/gu, '')
+
+/** Stable monotonic paragraph alignment: blank lines never offset later paragraphs. */
+export function alignParagraphs<T extends {text: string}>(before: T[], after: T[]): [T | undefined, T | undefined][] {
+  const a = before.map(x => canonical(x.text)), b = after.map(x => canonical(x.text))
+  const n = a.length, m = b.length
+  const exact = new Uint16Array((n+1)*(m+1))
+  const at = (i:number,j:number) => i*(m+1)+j
+  for (let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--)
+    exact[at(i,j)] = a[i]===b[j] ? exact[at(i+1,j+1)]+1 : Math.max(exact[at(i+1,j)],exact[at(i,j+1)])
+  const anchors: [number,number][] = []
+  let i=0,j=0
+  while(i<n&&j<m){
+    if(a[i]===b[j]) {anchors.push([i++,j++]);continue}
+    if(exact[at(i+1,j)]>=exact[at(i,j+1)]) i++; else j++
+  }
+  anchors.push([n,m])
+  const out: [T|undefined,T|undefined][]=[]
+  let x=0,y=0
+  for(const [p,q] of anchors){
+    // Pair only the unmatched ranges between unchanged anchors, not global row indices.
+    for(let k=0;k<Math.max(p-x,q-y);k++) out.push([x+k<p?before[x+k]:undefined,y+k<q?after[y+k]:undefined])
+    if(p<n&&q<m) out.push([before[p],after[q]])
+    x=p+1;y=q+1
+  }
+  return out
 }

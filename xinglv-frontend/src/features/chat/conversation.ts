@@ -58,7 +58,7 @@ export type Message = {
   suggestion_state?: string
   metric_hints?: string[]
   paragraph_evidence?: string[][]
-  evaluation?: {method: string; score: number; threshold: number; technical_coverage: number; text_overlap: number; semantic_verified: boolean; goal_notes: string[]; semantic_review?: {fact_status:string;goal_status:string;feedback:string[]}; layout_adjustment?: {font_fallback:boolean;size_adjusted:boolean}} | null
+  evaluation?: {method: string; score: number; threshold: number; technical_coverage: number; text_overlap: number; semantic_verified: boolean; goal_notes: string[]; source_gaps?: string[]; semantic_review?: {fact_status:string;goal_status:string;feedback:string[]}; layout_adjustment?: {font_fallback:boolean;size_adjusted:boolean}} | null
   review_findings?: (
     { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS' | 'INSUFFICIENT_REWRITE' | 'PDF_LAYOUT_UNSAFE' | 'CONCISE_TARGET_MISSED' | 'CONTRIBUTION_TARGET_MISSED' | 'DRAFT_PARTIAL'; values: string[] } |
     { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }
@@ -114,59 +114,6 @@ export function restoreSessions(saved: Session[]): Session[] {
       : session.title
     return { ...session, title, messages, run: undefined }
   })
-}
-
-export function createRun(id: string, skill: Skill, query: string, slots: Slots): Run {
-  if (skill === '岗位筛选') {
-    const limit = Number(slots.commute)
-    const minimum = Number(slots.salary)
-    const requestedRole = query.includes('产品') ? '产品' : query.includes('前端') ? '前端' : ''
-    const selected = jobs.filter(job =>
-      (!slots.city || job.city.includes(slots.city)) &&
-      (!minimum || job.max >= minimum) &&
-      (!slots.commute.trim() || job.commute === null || job.commute <= limit) &&
-      (!requestedRole || job.title.includes(requestedRole)),
-    )
-    const uncertain = selected.filter(job => job.commute === null || (minimum && job.min < minimum)).length
-    return {
-      id, skill, status: 'running', cursor: 0,
-      progress: `已读取 ${jobs.length} 个示例岗位，正在按已填条件筛选。\n正在核对薪资区间与参考通勤，缺失信息保留待确认。`,
-      response: selected.length
-        ? `筛出了 ${selected.length} 个示例岗位可进一步核对。${uncertain ? `其中 ${uncertain} 个岗位的薪资或通勤仍需确认。` : '通勤时间为示例估算。'}`
-        : '暂未找到符合当前条件的示例岗位，可以调整城市、薪资或通勤上限。',
-      jobIds: selected.map(job => job.id),
-    }
-  }
-  const responses: Record<Exclude<Skill, '岗位筛选'>, [string, string]> = {
-    简历优化: ['正在梳理项目职责与可验证的成果。', '建议把项目描述拆成背景、个人行动和验收结果。可以从「我的简历」选择具体段落继续。'],
-    面试准备: ['正在整理自我介绍、项目追问和复习方向。', '先准备 60 秒自我介绍，接着练习一个项目案例：目标、难点、决策和结果。你也可以到「模拟面试」开始练习。'],
-    自由对话: ['正在整理你的求职问题。', '这是本地示例对话。你可以切换到岗位筛选、简历优化或面试准备，体验对应模块。'],
-  }
-  const [progress, response] = responses[skill]
-  return { id, skill, status: 'running', cursor: 0, progress, response }
-}
-
-export type RunAction = 'tick' | 'pause' | 'resume' | 'stop'
-export function transition(session: Session, action: RunAction, increment = 1): Session {
-  const run = session.run
-  if (!run) return session
-  if (action === 'pause') return run.status === 'running' ? { ...session, run: { ...run, status: 'paused' } } : session
-  if (action === 'resume') return run.status === 'paused' ? { ...session, run: { ...run, status: 'running' } } : session
-  const total = run.progress.length + run.response.length
-  const cursor = action === 'stop' ? run.cursor : Math.min(run.cursor + increment, total)
-  if (action === 'tick' && run.status !== 'running') return session
-  if (action === 'tick' && cursor < total) return { ...session, run: { ...run, cursor } }
-  return {
-    ...session,
-    run: undefined,
-    messages: [...session.messages, {
-      id: run.id, role: 'assistant',
-      text: run.response.slice(0, Math.max(0, cursor - run.progress.length)),
-      progress: run.progress.slice(0, cursor),
-      partial: action === 'stop',
-      jobIds: action === 'tick' ? run.jobIds : undefined,
-    }],
-  }
 }
 
 // An explicit follow-up is not a new general question; ambiguous questions stay in the normal router.

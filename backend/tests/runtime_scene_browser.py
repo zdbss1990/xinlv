@@ -29,8 +29,18 @@ frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
 
 async def model(_prompt, source, emit):
     revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace("负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
+    revised = revised.replace("\n","\n\n")
     emit(json.dumps({"text": revised,
                      "evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
+
+
+review_started=threading.Event()
+review_release=threading.Event()
+def controlled_review(*_):
+    review_started.set()
+    if not review_release.wait(20):
+        raise ValueError("review test latch timed out")
+    return {"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["无量化指标"]}
 
 
 def sock():
@@ -48,7 +58,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
     ui.close()
     url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app,log_level="warning"))
-    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model), patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), patch("rewrite_policy.semantic_review",return_value={"fact_status":"consistent","goal_status":"met","feedback":[]}):
+    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model), patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), patch("rewrite_policy.semantic_review",side_effect=controlled_review):
         thread=threading.Thread(target=server.run,kwargs={"sockets":[api]},daemon=True)
         thread.start()
         web=subprocess.Popen(["node",str(vite),"--host","127.0.0.1","--port",str(port),"--strictPort"],cwd=frontend,
@@ -90,6 +100,11 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 assert created.status==202,created.text()
                 run=created.json()["run_id"]
                 suggestion_path=f"/api/rewrite/{session}/suggestions/{run}"
+                assert review_started.wait(10), "independent review did not start"
+                page.reload()
+                expect(page.get_by_text("正在核对候选稿",exact=True)).to_be_visible(timeout=10000)
+                expect(page.get_by_text("基于 React 开发页面。",exact=False)).to_have_count(0)
+                review_release.set()
                 page.wait_for_function("async path => {const r=await fetch(path);return r.ok && (await r.json()).state==='pending'}",arg=suggestion_path)
                 page.reload()
                 compare=page.locator(".rewrite-comparison")
@@ -104,6 +119,9 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
                 expect(before).to_have_text(["1.","2.","-","-"])
                 expect(after).to_have_text(["1.","2.","-","-"])
+                unchanged=compare.locator(".rewrite-list-line").filter(has_text="维护项目版本。")
+                expect(unchanged).to_have_count(2)
+                expect(unchanged.locator("del,ins")).to_have_count(0)
                 if evidence := os.getenv("XINGLV_RT_EVIDENCE"):
                     compare.screenshot(path=str(Path(evidence)/"scenario-01-comparison.png"),animations="disabled")
                 page.get_by_role("button",name="确认替换",exact=True).click()
@@ -113,6 +131,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 assert page.request.get(url+doc_path+"/pdf/2").body()==raw
                 print("RT-SCENE-BROWSER PASS: real Chromium comparison markers, confirmation, undo; actual API + controlled model")
         finally:
+            review_release.set()
             web.terminate()
             web.wait(timeout=10)
             server.should_exit=True

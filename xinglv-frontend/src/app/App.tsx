@@ -182,7 +182,7 @@ export function App({ signOut }: { signOut: () => void }) {
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
   }, [session.id, setSessions])
 
-  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; text: string; reconnecting?: boolean }>>({})
+  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; text: string; reconnecting?: boolean; phase?: string }>>({})
   const liveRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
     ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))
     .map(message => message.rewrite_run).join(',')
@@ -204,13 +204,9 @@ export function App({ signOut }: { signOut: () => void }) {
           lastStatus = undefined
           setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, text: '' } }))
         }
-        if (result.delta !== undefined) {
-          const delta = result.delta
-          setRewriteStreams(current => ({
-            ...current, [run]: { generation: result.generation, text: (current[run]?.text ?? '') + delta },
-          }))
-          return
-        }
+        if (result.delta !== undefined) return
+        if (result.reason === 'SEMANTIC_REVIEW' || result.reason === 'MODEL_RETRYING' || result.reason === 'MODEL_REQUESTED')
+          setRewriteStreams(current => ({ ...current,[run]:{generation:result.generation,text:'',phase:result.reason} }))
         if (lastStatus === result.status) return
         lastStatus = result.status
         terminal = !['queued', 'running', 'waiting_input'].includes(result.status)
@@ -218,7 +214,7 @@ export function App({ signOut }: { signOut: () => void }) {
       }, connected => {
         if (terminal && connected) refresh()
         setRewriteStreams(current => ({
-          ...current, [run]: { generation, text: current[run]?.text ?? '', reconnecting: !connected },
+          ...current, [run]: { ...current[run], generation, text: '', reconnecting: !connected },
         }))
       })
       return stop
