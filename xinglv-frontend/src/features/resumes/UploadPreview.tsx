@@ -165,8 +165,8 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (!incoming) return
     if (incoming.status === 'ready') {
       selectReference({ id: incoming.id, name: incoming.name, blocks: [] })
-    } else {
-      setError(incoming.status === 'cancelled' ? '已停止导入简历。' : '简历处理失败，请检查文件后重试。')
+    } else if (incoming.status !== 'cancelled') {
+      setError('简历处理失败，请检查文件后重试。')
     }
   }, [pendingUpload, incoming])
   useEffect(() => {

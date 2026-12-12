@@ -401,11 +401,11 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initia
   const label = state.status === 'paused'
     ? state.reason === 'WORKER_RESTART' ? '服务重启已暂停，继续会重新生成' : '已暂停，继续会重新生成'
     : state.status === 'waiting_input' ? '等待附件解析完成…'
-      : state.status === 'queued' ? '等待生成…' : state.status === 'running' ? '正在生成回复…' : '正在同步回复…'
+      : state.status === 'queued' || state.status === 'running' ? '' : '正在同步回复…'
   return <MessageRow role="assistant">
     <div className="rewrite-reply-card" aria-label="问答执行状态">
-      <span role="status">{offline ? '连接中断，正在重连…' : label}</span>
-      {state.text && <AssistantReply text={state.text} streaming={state.status === 'running'} />}
+      {(offline || label) && <span role="status">{offline ? '连接中断，正在重连…' : label}</span>}
+      {(state.text || (!offline && !label)) && <AssistantReply text={state.text} streaming={state.status === 'running' || state.status === 'queued'} />}
       {error && <p role="alert">{error}</p>}
     </div>
   </MessageRow>
@@ -590,7 +590,6 @@ export function Composer({ skill, setSkill, slots, setSlots, model, openModel, a
   return <div className="composer-shell">
     <form className={`composer ${jobMode ? 'composer-job-mode' : ''}`} onSubmit={event => { event.preventDefault(); submit() }}>
       {sendError && <p role="alert">{sendError}</p>}
-      {sending && <p role="status">正在等待回复…</p>}
       {resumeImport(<div className="skill-control"><SlidersHorizontal size={14} /><Choice label="技能" value={skill} disabled={Boolean(run)}
         options={skills} onChange={value => { setShowSlots(false); setSkill(value as Skill) }} /></div>, jobMode && <AntButton disabled={Boolean(run)} aria-expanded={showSlots} onClick={() => toggleSlots(!showSlots)}>
           {showSlots ? '收起筛选' : '更多筛选'} <ChevronDown size={13} aria-hidden="true" />

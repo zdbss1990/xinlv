@@ -26,6 +26,8 @@
 - 验收：HOME-FIRST-HOP / HOME-ROUTE-PREVIEW / HOME-PANEL-RUN-BROWSER / 前端 check，验证四入口、旧 ID 拒绝、跨 Tag 条件隔离、0 分钟、地图选点、暂停恢复。真实地图与真实岗位未验证。
 - [四入口现行 UI 截图](../images/ui-design/README.md#v4-四入口)。
 
+**HOME-COMPOSER-02【本轮 UI】** 发送/生成由同位按钮加载、暂停和继续图标反馈；助手流式光标和正文替代普通生成状态文案。主动停止附件导入仅清除待处理卡片，不报错，真实错误与恢复提示保留。无接口、数据或路由变更。验收 HOME-COMPOSER-BROWSER。
+
 ## 1. 工作台第一板块：入口校验、意图拦截与业务分发
 
 **HOME-GATE-01（已实现）**  用户点击发送后，前置校验通过才计算相似度。入口拦截采用双指针；最终 Tag 经放行或用户确认后，才进入业务 Router。
