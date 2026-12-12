@@ -498,7 +498,10 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError || '正在准备对话…'}
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div> : page === 'workspace' ? <div className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} commuteJob={target => {
+            setSlots(current => ({ ...current, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
+            setSkill('核对通勤')
+          }} openFile={id => { setRequestedPreview({ id }); openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf) => void continueSuggestion(id, instruction, fitToPdf)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>
@@ -524,7 +527,10 @@ export function App({ signOut }: { signOut: () => void }) {
               }} />} openModel={() => setModelOpen(true)}
             run={activeRun} commandBusy={commandBusy || decisionBusy} send={send}
             pause={() => void runCommand('pause')} resume={() => void runCommand('resume')} stop={() => void runCommand('stop')} />
-        </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} />
+        </div> : page === 'discover' ? <Discover applications={applications} add={add} resumes={resumeLibrary} initialJobId={discoveryJob} commuteJob={target => {
+          setSlots(current => ({ ...current, destination: [target.city, target.district, target.company].filter(Boolean).join(' ') }))
+          setSkill('核对通勤'); navigate('workspace')
+        }} />
           : page === 'applications' ? <Applications entries={applications}
             update={entry => setApplications(current => current.map(item => item.jobId === entry.jobId ? entry : item))}
             discover={() => navigate('discover')} prepare={job => { navigate('interviews'); setInterviewTitle(job.title) }} />

@@ -816,3 +816,53 @@
   .composer-job-filters { grid-template-columns: minmax(0, 1fr); }
   .composer-commute-options { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Confirmed workspace prototype v2: in-place filters, vertical commute form. */
+.workspace-structured-form { border-top: 1px solid var(--color-line); margin-top: 12px; padding-top: 12px; }
+.composer-job-mode .composer-job-filters { padding: 0 0 12px; gap: 12px; }
+.composer .workspace-structured-form .ant-select, .composer .workspace-structured-form .ant-input-affix-wrapper,
+.composer .workspace-structured-form .ant-input { width: 100%; min-height: 40px; }
+.composer .workspace-structured-form .ant-select-selector { min-height: 40px; align-items: center; }
+.composer .inline-filter-panel { width: 100%; padding: 14px; border-radius: 10px; background: #f7f9fc; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+.inline-filter-panel .composer-filter-field { grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 5px; }
+.inline-filter-panel .composer-filter-field:last-of-type, .inline-filter-panel .composer-filter-actions { grid-column: 1 / -1; }
+.inline-filter-panel .composer-filter-actions { border: 0; padding-top: 2px; }
+.composer-filter-summary { display: flex; flex-wrap: wrap; gap: 5px; }
+.composer-filter-summary .ant-tag { margin: 0; border-radius: 5px; }
+.composer-commute-mode .composer-commute-filters { gap: 14px; }
+.composer-commute-mode .composer-commute-options { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.composer-commute-mode .composer-tools > .ant-btn-primary { width: 100%; min-height: 40px; }
+.composer-commute-mode .composer-tools:has(> .ant-btn-primary) .composer-spacer { display: none; }
+.composer-commute-mode textarea.composer-message-input { min-height: 42px; max-height: 100px; }
+@container (max-width: 580px) { .composer .inline-filter-panel { grid-template-columns: minmax(0, 1fr); } }
+.job-result-list { display: grid; gap: 12px; }
+.job-result-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--color-line); border-radius: 12px; background: white; }
+.job-result-title { font-size: 18px; font-weight: 650; color: var(--color-text); }
+.job-result-title .ant-btn { font-size: inherit; font-weight: inherit; height: auto; padding: 0; text-align: left; white-space: normal; }
+.job-result-salary { font-size: 20px; color: var(--color-brand); }
+.job-result-location { display: flex; gap: 6px; align-items: center; color: var(--color-muted); }
+.job-result-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.job-result-tags:empty { display: none; }
+.job-result-commute { border-top: 1px solid var(--color-line); padding-top: 12px; display: grid; gap: 9px; }
+.job-result-commute-heading { display: flex; justify-content: space-between; align-items: center; color: var(--color-muted); }
+.job-commute-entry.ant-btn { display: flex; justify-content: space-between; align-items: center; text-align: left; white-space: normal; height: auto; padding: 12px; }
+.job-commute-entry strong { display: flex; gap: 6px; align-items: center; color: var(--color-brand); }
+.job-commute-entry small { display: block; color: var(--color-muted); margin-top: 4px; }
+.attachment-file-icon { display: grid; place-items: center; flex: 0 0 36px; height: 40px; border-radius: 6px; background: #e8efff; color: var(--color-brand); }
+.resume-toolbar-files .composer-attachment-card { flex-basis: 300px; min-height: 62px; gap: 10px; padding: 9px 36px 9px 10px; }
+.composer-attachment-card .ant-btn.attachment-more { border: 0; box-shadow: none; background: transparent; inset-block-end: 5px; }
+.composer-attachment-card .ant-btn.attachment-dismiss { inset-block-start: 4px; inset-inline-end: 5px; }
+/* Unlayered overrides take precedence over Ant Design button positioning. */
+.composer .workspace-structured-form .ant-input-affix-wrapper > .ant-input { min-height: 0; }
+.composer .workspace-structured-form .ant-input-affix-wrapper { height: 40px; }
+.composer .workspace-structured-form .ant-select { height: 40px; }
+.composer .workspace-structured-form .ant-select-selector { height: 40px !important; }
+.resume-toolbar-files .composer-attachment-card { position: relative; }
+.composer-attachment-card .ant-btn.attachment-dismiss,
+.composer-attachment-card .ant-btn.attachment-more { position: absolute; width: 22px; height: 22px; min-width: 0; inset-inline-end: 6px; }
+.composer-attachment-card .ant-btn.attachment-dismiss { background: #dfe7f3; }
+.composer-attachment-card .ant-btn.attachment-more { inset-block-end: 4px; }
+.place-input-row { display: flex; gap: 9px; align-items: center; }
+.place-input-row > svg { color: var(--color-brand); flex-shrink: 0; }
+.place-input-row .ant-select { flex: 1; min-width: 0; }
+.composer-job-mode .composer-filter-field > span:first-child { color: var(--color-muted); }

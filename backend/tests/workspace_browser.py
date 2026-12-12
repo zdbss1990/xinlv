@@ -50,7 +50,7 @@ with sync_playwright() as playwright:
         ui.close()
         url = f"http://127.0.0.1:{ui_port}"
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-        with patch("app.DATABASE", str(Path(folder) / "browser.sqlite3")), patch("chat_runtime.stream_chat_completion", controlled_stream):
+        with patch("app.DATABASE", str(Path(folder) / "browser.sqlite3")), patch("chat_runtime.stream_chat_completion", controlled_stream), patch.dict(os.environ, {"XINGLV_MAP_ENABLED": "0"}):
             thread = threading.Thread(target=server.run, kwargs={"sockets": [api]}, daemon=True)
             thread.start()
             process = subprocess.Popen(["node", str(vite), "--host", "127.0.0.1", "--port", str(ui_port), "--strictPort"],
@@ -126,25 +126,37 @@ with sync_playwright() as playwright:
                     expect(anchors.get_by_role("button", name="跳转第 1 轮消息")).to_have_attribute("aria-current", "location")
                     composer.get_by_text("自由对话", exact=True).click()
                     page.get_by_text("岗位筛选", exact=True).click()
-                    composer.get_by_label("工作地点", exact=True).fill("北京")
+                    composer.get_by_role("combobox", name="工作地点", exact=True).click()
+                    page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^北京$")).click()
                     composer.get_by_label("岗位名称", exact=True).fill("AI应用开发")
-                    composer.get_by_label("最低月薪", exact=True).fill("30")
-                    composer.get_by_label("最高月薪", exact=True).fill("20")
-                    expect(send).to_be_disabled()
-                    composer.get_by_label("最高月薪", exact=True).fill("40")
+                    composer.get_by_role("combobox", name="薪资待遇", exact=True).click()
+                    page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^20–30K$")).click()
                     composer.get_by_role("button", name="更多筛选").click()
-                    page.get_by_label("指定公司", exact=True).fill("测试公司")
-                    page.get_by_role("button", name=re.compile(r"应\s*用")).click()
+                    inline = composer.get_by_role("group", name="编辑筛选条件")
+                    expect(inline).to_be_visible()
+                    assert inline.evaluate("el => !!el.closest('.composer') && getComputedStyle(el).gridTemplateColumns.split(' ').length === 2")
+                    evidence = os.getenv("XINGLV_UI_EVIDENCE")
+                    if evidence:
+                        Path(evidence).mkdir(parents=True, exist_ok=True)
+                        page.locator(".ant-select-dropdown:visible").wait_for(state="hidden")
+                        composer.screenshot(path=str(Path(evidence) / "job-filters.png"))
+                    inline.get_by_label("指定公司", exact=True).fill("测试公司")
+                    inline.get_by_role("button", name="重置更多条件").click()
+                    expect(inline.get_by_label("指定公司", exact=True)).to_have_value("")
+                    inline.get_by_label("指定公司", exact=True).fill("测试公司")
+                    inline.get_by_role("button", name="应用筛选").click()
+                    expect(inline).to_have_count(0)
                     expect(composer.get_by_label("已选条件")).to_contain_text("测试公司")
+                    expect(composer.get_by_label("已选条件").locator(".ant-tag")).to_have_count(4)
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as job_request:
                         send.click()
-                    assert job_request.value.post_data_json["conditions"] == {"city": "北京", "job_title": "AI应用开发", "salary_min_k": 30, "salary_max_k": 40, "company_name": "测试公司"}
+                    assert job_request.value.post_data_json["conditions"] == {"city": "北京", "job_title": "AI应用开发", "salary_min_k": 20, "salary_max_k": 30, "company_name": "测试公司"}
                     expect(page.get_by_text("岗位连接器尚未配置", exact=False)).to_be_visible()
                     composer.get_by_text("岗位筛选", exact=True).click()
                     page.get_by_text("核对通勤", exact=True).click()
                     expect(commute_send).to_be_disabled()
-                    composer.get_by_label("出发地", exact=True).fill("北京市海淀区西二旗")
-                    composer.get_by_label("目标公司或地址", exact=True).fill("北京市海淀区测试公司")
+                    composer.get_by_role("combobox", name="出发地", exact=True).fill("北京市海淀区西二旗")
+                    composer.get_by_role("combobox", name="目标公司或地址", exact=True).fill("北京市海淀区测试公司")
                     alignment = composer.locator(".travel-label").evaluate_all("""labels => labels.map(label => {
                         const icon = label.querySelector("svg").getBoundingClientRect();
                         const range = document.createRange();
@@ -156,12 +168,55 @@ with sync_playwright() as playwright:
                     })""")
                     assert len(alignment) == 3 and all(max(delta) <= 3 for delta in alignment), alignment
                     composer.get_by_role("radio", name="驾车").check()
-                    composer.get_by_label("通勤上限", exact=True).fill("40")
+                    composer.get_by_role("combobox", name="通勤上限", exact=True).click()
+                    page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").filter(has_text=re.compile("^40 分钟$")).click()
+                    expect(composer.get_by_text("地图服务未配置，可手动填写").first).to_be_visible()
+                    if evidence:
+                        composer.screenshot(path=str(Path(evidence) / "commute.png"))
                     with page.expect_request(lambda req: req.method == "POST" and "/messages?stream=true" in req.url) as commute_request:
                         commute_send.click()
                     assert commute_request.value.post_data_json["conditions"] == {"origin": "北京市海淀区西二旗", "destination": "北京市海淀区测试公司", "travel_mode": "driving", "commute_max_minutes": 40}
                     expect(page.get_by_text("地图路线服务尚未接入", exact=False)).to_be_visible()
-                    print("PASS: 岗位筛选、薪资校验、通勤结构化字段和消息锚点")
+                    page.set_viewport_size({"width": 850, "height": 900})
+                    composer.get_by_text("核对通勤", exact=True).click()
+                    page.get_by_text("岗位筛选", exact=True).click()
+                    composer.get_by_role("button", name="更多筛选").click()
+                    expect(inline).to_be_visible()
+                    assert inline.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                    if evidence:
+                        page.locator(".ant-select-dropdown:visible").wait_for(state="hidden")
+                        composer.screenshot(path=str(Path(evidence) / "job-filters-narrow.png"))
+                    composer.get_by_role("button", name="收起筛选").click()
+                    composer.get_by_text("岗位筛选", exact=True).click()
+                    page.get_by_text("自由对话", exact=True).click()
+                    import fitz
+                    with fitz.open() as pdf:
+                        pdf.new_page().insert_text((50, 50), "Resume UI test")
+                        raw = pdf.tobytes()
+                    page.locator('input[accept=".pdf,.docx,.txt,.md"]').set_input_files({"name": "resume-ui-check.pdf", "mimeType": "application/pdf", "buffer": raw})
+                    attachment = composer.locator(".composer-attachment-card").filter(has_text="resume-ui-check.pdf")
+                    expect(attachment.get_by_text("可发送", exact=True)).to_be_visible(timeout=15000)
+                    assert attachment.evaluate("el => el.getBoundingClientRect().bottom <= document.querySelector('.composer-message-input').getBoundingClientRect().top")
+                    dismiss = attachment.get_by_role("button", name="从本条消息移除 resume-ui-check.pdf")
+                    assert dismiss.evaluate("el => getComputedStyle(el).opacity") == "0"
+                    attachment.hover(position={"x": 10, "y": 10})
+                    expect(dismiss).to_have_css("opacity", "1")
+                    assert dismiss.evaluate("el => {const a=el.getBoundingClientRect(), b=el.closest('.composer-attachment-card').getBoundingClientRect();return b.right-a.right<12 && a.top-b.top<12}")
+                    if evidence:
+                        composer.screenshot(path=str(Path(evidence) / "attachment.png"))
+                    dismiss.click()
+                    expect(attachment).to_have_count(0)
+                    page.set_viewport_size({"width": 1440, "height": 900})
+                    page.get_by_role("button", name="发现职位", exact=True).click()
+                    page.locator("button.job-result").first.click()
+                    result_card = page.get_by_label("岗位结果卡片")
+                    expect(result_card).to_be_visible()
+                    expect(result_card.get_by_text("本地示例职位")).to_be_visible()
+                    if evidence:
+                        result_card.screenshot(path=str(Path(evidence) / "job-result.png"))
+                    result_card.get_by_role("button", name=re.compile("核对通勤")).click()
+                    expect(composer.get_by_role("combobox", name="目标公司或地址")).not_to_have_value("")
+                    print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:
                 process.terminate()

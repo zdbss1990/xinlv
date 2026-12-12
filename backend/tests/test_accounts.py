@@ -37,6 +37,15 @@ class AccountTest(unittest.TestCase):
         client.headers["X-CSRF-Token"] = result.json()["csrf_token"]
         return result.json()["user"]["id"]
 
+    def test_map_suggestions_disabled_and_authenticated(self):
+        endpoint = "/api/maps/suggestions?query=西二旗&city=北京"
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        self.registered_client(self.client, "map-user")
+        with patch.dict("os.environ", {"XINGLV_MAP_ENABLED": "0", "XINGLV_BAIDU_MAP_AK": "not-live"}), patch("map_places.httpx.Client") as provider:
+            result = self.client.get(endpoint)
+            self.assertEqual(result.json(), {"available": False, "items": []})
+            provider.assert_not_called()
+
     def test_vertical_uploaded_pdf_isolation_and_logout(self):
         """AUTH-01 OWN-01: A uploads/previews, B denied, A's old session stops."""
         self.assertEqual(self.client.get("/api/resumes").status_code, 401, "Step 1 expected anonymous private API to return 401")

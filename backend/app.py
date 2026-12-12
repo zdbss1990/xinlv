@@ -20,6 +20,7 @@ from chat import router as chat_router
 from chat_runtime import recover as recover_chat, router as chat_runtime_router, supervise as supervise_chat
 from rewrite import router as rewrite_router, execute as execute_rewrite
 from models import router as models_router
+from map_places import router as map_router
 from fastapi import Depends, BackgroundTasks, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from accounts import router as account_router
@@ -208,6 +209,7 @@ app.include_router(chat_router)
 app.include_router(chat_runtime_router)
 app.include_router(rewrite_router)
 app.include_router(models_router)
+app.include_router(map_router)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("XINGLV_ALLOWED_HOSTS", "127.0.0.1,localhost,testserver").split(","))
 
 

@@ -255,10 +255,10 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     </div>
     <div className="resume-file-strip resume-toolbar-files" aria-label="简历文件">
       {uploading && <div className="resume-file-card composer-attachment-card" role="status">
-        <FileText size={19} aria-hidden="true" />
+        <span className="attachment-file-icon"><FileText size={22} aria-hidden="true" /></span>
         <div className="min-w-0 flex-1">
           <Tooltip title={uploading.name}><span className="block truncate">{uploading.name}</span></Tooltip>
-          <span className="attachment-status">{uploading.percent < 100 ? `上传中 · ${uploading.percent}%` : '等待服务端接收'}</span>
+          <span className="attachment-status">{uploading.name.split('.').at(-1)?.toUpperCase()} · {uploading.percent < 100 ? `上传中 · ${uploading.percent}%` : '等待服务端接收'}</span>
           <Progress percent={uploading.percent} showInfo={false} size="small" style={{ margin: 0 }} />
         </div>
       </div>}
@@ -280,12 +280,12 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
           IDENTIFIED_EMPTY_TEXT: '文件没有正文。',
         } as Record<string, string>)[file.reason] || (file.status === 'failed' ? '文件损坏、受保护或暂时无法转换。' : status)
         return <div key={file.id} className="resume-file-card composer-attachment-card">
-          <FileText size={19} aria-hidden="true" />
+          <span className="attachment-file-icon"><FileText size={22} aria-hidden="true" /></span>
           <div className="min-w-0 flex-1">
             {file.status === 'ready' ? <Tooltip title={file.name}><AntButton type="text" size="small" className="resume-file-name"
               onClick={() => (previewing ? closeDrawer() : show(file.id))}>{file.name}</AntButton></Tooltip>
               : <span className="block truncate" title={file.name}>{file.name}</span>}
-            <Tooltip title={detail}><span className="attachment-status" role="status">{status}</span></Tooltip>
+            <Tooltip title={detail}><span className="attachment-status" role="status"><span className="attachment-file-type">{file.name.split('.').at(-1)?.toUpperCase()} · </span><span>{status}</span></span></Tooltip>
             {file.status === 'running' && (pages ?
               <Progress percent={Math.round(completed / pages * 100)} status={completed === pages ? 'active' : 'normal'}
                 showInfo={false} size="small" style={{ margin: 0 }} />
