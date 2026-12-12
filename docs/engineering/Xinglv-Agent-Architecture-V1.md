@@ -184,3 +184,6 @@
 
 ## 后续实施记录
 - [Runtime V1 · 业务场景 01](Xinglv-Agent-Runtime-V1.md)：三节点 LangGraph 接入和列表保真，完整 Runtime 尚未实现。
+
+## 记忆与上下文二级设计
+[行履 Agent Memory 与 Context Engineering V1](Xinglv-Agent-Memory-Architecture-V1.md) 为 L3、L7 记忆治理及上下文的后续实现规格，含八张可编辑 SVG 图和本轮实施边界。

@@ -152,15 +152,17 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             refs["conditions"] = conditions
             if route_score:
                 refs["routing"] = route_score
-        if route == "general_qa":
-            refs["history"] = [entry[0] for entry in reversed(conn.execute(
-                """SELECT m.id FROM messages m JOIN runs r ON r.id=m.run_id
-                   WHERE m.session_id=? AND r.name='general_qa' AND r.status='succeeded'
-                   ORDER BY m.rowid DESC LIMIT 20""", (session,)).fetchall())]
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, route, "queued", 1, "MESSAGE_ACCEPTED"))
         record_user_message(conn, actor, run, session, run, text, profile_sequence=True)
+        history_reply = False
         preference_reply = conversation_reply(conn, actor, run, text) if requested_tag in {None, "free_chat"} else None
+        if not preference_reply and requested_tag in {None,"free_chat"} and not request.attachment:
+            from memory_engine import first_message_request
+            if first_message_request(text):
+                old=conn.execute("SELECT body FROM messages WHERE session_id=? AND role='user' AND id<>? ORDER BY rowid LIMIT 1",(session,run)).fetchone()
+                history_reply = True
+                preference_reply = "本会话最早一条消息是："+old[0] if old else "本会话还没有更早的消息。"
         if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
             context = interview_context(conn, actor.id, text, refs["attachment"],
                                         source["generation"] if source else None, refs["version"])
@@ -175,7 +177,7 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
                          (run, request.attachment, source["name"]))
         row = get_run(conn, run)
         if preference_reply:
-            result = finish(conn, row, "succeeded", "PROFILE_UPDATED", preference_reply)
+            result = finish(conn, row, "succeeded", "HISTORY_RETRIEVED" if history_reply else "PROFILE_UPDATED", preference_reply)
         elif reason == "ATTACHMENT_NOT_READY":
             result = transition(conn, row, "waiting_input", reason)
         elif reason is None or (version and reason in {"ANCHOR_UNAVAILABLE", "TEXT_UNAVAILABLE"}):
@@ -284,12 +286,9 @@ def build_input(conn, row):
                 finish(conn, row, "succeeded", reason, reply, attachment=refs["attachment"])
                 return None
         return model_messages([], text, evidence_for(conn, source, refs))
-    history = []
-    for message_id in refs.get("history", []):
-        msg = conn.execute("SELECT role, body AS content FROM messages WHERE id=? AND session_id=?",
-                           (message_id, row["session_id"])).fetchone()
-        if msg:
-            history.append(dict(msg))
+    from memory_engine import history_for
+    position = conn.execute("SELECT rowid FROM messages WHERE id=?",(row["id"],)).fetchone()[0]
+    history = history_for(conn,row["session_id"],position) if row["name"]=="general_qa" else []
     return model_messages(history, text, None)
 
 
@@ -308,6 +307,26 @@ async def generate(row, messages):
         parts.append(delta)
 
     try:
+        refs=json.loads(row["input_ref"])
+        if row["name"]=="general_qa" and refs.get("tag_id") in {None,"free_chat"} and not refs.get("attachment"):
+            from memory_engine import classify_preference,apply_operations
+            from profiles import KEYS
+            with db() as conn:
+                current=conn.execute("SELECT m.body,s.owner_user_id FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.id=?",(row["id"],)).fetchone()
+            if current and current["owner_user_id"]:
+                try:
+                    operations=await asyncio.to_thread(classify_preference,current["body"])
+                    if operations:
+                        with db() as conn:
+                            conn.execute("BEGIN IMMEDIATE")
+                            if not owns(conn,row) or not conn.execute("SELECT 1 FROM sessions s JOIN users u ON u.id=s.owner_user_id WHERE s.id=? AND s.owner_user_id=? AND u.status='active'",(row["session_id"],current["owner_user_id"])).fetchone():
+                                return
+                            results=apply_operations(conn,current["owner_user_id"],row["id"],operations)
+                            reply="；".join(("已更新" if r["status"]=="applied" else "已有较新设置，未覆盖")+ "「"+KEYS[r["key"]]+"」" for r in results)
+                            finish(conn,row,"succeeded","PROFILE_UPDATED",reply)
+                        return
+                except (ModelGatewayError,ValueError,TypeError,KeyError,HTTPException):
+                    LOG.warning("memory_extract_unavailable run_id=%s",row["id"])
         await stream_chat_completion(messages, on_delta, max_tokens=512, json_output=False)
         reply = "".join(parts)
         if not reply.strip():

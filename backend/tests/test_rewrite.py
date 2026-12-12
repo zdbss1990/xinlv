@@ -607,6 +607,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(temps,[.5,.3])
             self.assertIn("重组句子，减少重复",prompts[1])
             self.assertIn("候选稿",prompts[1])
+            self.assertNotIn("previous_draft",prompts[1])
             self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["state"],"pending")
             self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["generation"],2)
             child=self.create(client,text="再简洁一点",parent_suggestion=run)

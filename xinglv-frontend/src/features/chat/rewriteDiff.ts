@@ -1,6 +1,6 @@
 type Segment = { text: string; changed: boolean }
 
-export function diffCharacters(original: string, revised: string): [Segment[], Segment[]] {
+function diffCore(original: string, revised: string): [Segment[], Segment[]] {
   if (canonical(original) === canonical(revised)) return [[{text:original,changed:false}],[{text:revised,changed:false}]]
   const before = Array.from(original)
   const after = Array.from(revised)
@@ -59,6 +59,24 @@ export function diffCharacters(original: string, revised: string): [Segment[], S
   append(left, suffix, false)
   append(right, suffix, false)
   return [left, right]
+}
+
+// Compare non-whitespace characters, then project the change flags onto the exact display text.
+export function diffCharacters(original: string, revised: string): [Segment[], Segment[]] {
+  const [a,b] = diffCore(canonical(original), canonical(revised))
+  const project = (text:string, segments:Segment[]) => {
+    const flags = segments.flatMap(segment => Array.from(segment.text, () => segment.changed))
+    let i=0
+    const out:Segment[]=[]
+    for(const c of Array.from(text)){
+      const changed = /\s/u.test(c) ? false : Boolean(flags[i++])
+      const last=out.at(-1)
+      if(last?.changed===changed) last.text+=c
+      else out.push({text:c,changed})
+    }
+    return out
+  }
+  return [project(original,a),project(revised,b)]
 }
 
 const canonical = (text: string) => text.replace(/\s+/gu, '')

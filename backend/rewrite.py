@@ -553,7 +553,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     if template == EVALUATED_DRAFT_VERSION:
         prompt += (
             "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；默认保留原条目及列表层级以便原位替换，不要求每条都改变。"
-            "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。"
+            "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。比如原句：使用缓存组件，支持读取历史记录。可改为：通过缓存组件实现历史记录读取。示例仅演示重构方法，不是用户事实。"
             "输出 JSON 对象：text（完整成稿）、evidence（原文短引用，可为空）、concerns（具体疑点，可为空）、"
             "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。原文已有的职责边界、缺少数字不是候选错误：保留原意，缺数字只写入 metric_hints。concerns 仅记录候选新增或改变的事实。"
         )
@@ -623,6 +623,8 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
                 failure = "OUTPUT_PROTOCOL_MISMATCH"
             return recover_draft(original, stream, capture, failure)
         if template == EVALUATED_DRAFT_VERSION:
+            if capture is not None:
+                capture.update(raw=stream.raw[:65536],raw_truncated=len(stream.raw)>65536)
             raw = stream.raw.strip()
             if raw.startswith("```") and raw.endswith("```"):
                 raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
@@ -1258,7 +1260,7 @@ def _evaluate_chain(state):
         conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?, 'semantic_evaluator',?, 'recorded',0,?)",
                      (row["id"],row["generation"],json.dumps(review,ensure_ascii=False),review["fact_status"]))
         # Layout is independent of generation quality; only validate at publish.
-        retry = (not prepared.get("optimized") and not review.get("unavailable")
+        retry = (not prepared.get("optimized") and (not review.get("unavailable") or generated["unchanged"])
                  and row["generation"]==prepared["row"]["generation"]
                  and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}
@@ -1276,9 +1278,9 @@ def _evaluate_chain(state):
                 base_instruction=prefix+suffix
             return {"generated":revised,"chain_fallback":revised,"chain_action":"optimize",
                     "prepared":{**prepared,"row":dict(next_row),"optimized":True,
-                                "instruction":base_instruction+"\n基于上一份候选稿，仅针对评价反馈修改，不改变原文事实。\n"
+                                "instruction":base_instruction+("\n上一份候选稿仅复制原文，本次从原文重新构思句子，不复用失败稿。每条可优化的内容先找动作、问题、方法、结果，再重新组织成自然表达；不要只换空格、标点或连接词。\n" if generated["unchanged"] else "\n基于上一份候选稿，仅针对评价反馈修改，不改变原文事实。\n")
                                 +json.dumps({"feedback":feedback},ensure_ascii=False)
-                                +PARENT_MARKER+result.text+PARENT_END}}
+                                +("" if generated["unchanged"] else PARENT_MARKER+result.text+PARENT_END)}}
         if fallback and review["fact_status"]!="consistent" and fallback.get("evaluation",{}).get("semantic_verified"):
             revised={**fallback,"row":row}
         return {"generated":revised,"chain_action":"publish"}

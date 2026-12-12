@@ -16,3 +16,11 @@ test('真实内容修改仍标记差异',()=>{
   assert.equal(a.filter(x=>x.changed).map(x=>x.text).join(''),'参与')
   assert.equal(b.filter(x=>x.changed).map(x=>x.text).join(''),'主导')
 })
+
+test('混合真实改写和空白变化时不标记空白', () => {
+  const [before,after] = diffCharacters('负责 React  开发。', '负责 React 实现。')
+  assert.equal(before.map(s=>s.text).join(''), '负责 React  开发。')
+  assert.equal(after.map(s=>s.text).join(''), '负责 React 实现。')
+  assert.equal(before.filter(s=>s.changed).map(s=>s.text).join(''), '开发')
+  assert.equal(after.filter(s=>s.changed).map(s=>s.text).join(''), '实现')
+})

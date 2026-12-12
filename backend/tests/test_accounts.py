@@ -229,6 +229,22 @@ class AccountTest(unittest.TestCase):
         self.assertIs(result["jobs.accept_remote"]["value"], False)
         self.assertEqual(result["jobs.commute_max_minutes"]["value"], 0)
 
+    def test_memory_first_message_after_many_turns(self):
+        self.registered_client(self.client,"history-owner")
+        self.registered_client(self.b,"history-other")
+        original=self.client.post("/api/chat/history-session/messages?stream=true",json={"text":"以后主要投前端开发"},headers=command()).json()
+        self.assertEqual(original["reason"],"PROFILE_UPDATED")
+        with app.db() as conn:
+            for i in range(99):
+                run=uuid.uuid4().hex
+                conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)",(run,"history-session",uuid.uuid4().hex,"general_qa","succeeded",1,"MODEL_REPLIED"))
+                conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)",(run,"history-session",run,"user",f"后续第{i}轮"))
+        result=self.client.post("/api/chat/history-session/messages?stream=true",json={"text":"我第一轮说了什么？"},headers=command()).json()
+        self.assertEqual(result["reason"],"HISTORY_RETRIEVED")
+        history=self.client.get("/api/chat/history-session/messages").json()
+        self.assertIn("以后主要投前端开发",history[-1]["text"])
+        self.assertEqual(self.b.get("/api/chat/history-session/messages").status_code,404)
+
     def test_new_context_one_batch_and_explicit_language(self):
         self.registered_client(self.client, "context")
         self.assertEqual(self.client.put("/api/me/profile-card/fields/career.primary_role", json={"expected_revision": 0, "value": "前端全栈"}, headers=command()).status_code, 200)

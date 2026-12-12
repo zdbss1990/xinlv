@@ -185,7 +185,7 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
     const lines = (text: string) => text.replace(/\r\n?/g, '\n').trim().split('\n')
     const read = (value = '') => {
       const indent = (value.match(/^[ \t]*/)?.[0] ?? '').replace(/\t/g, '    ').length
-      const line = value.trim()
+      const line = value.trim().replace(/(?<=\p{Script=Han})[ \t]+(?=\p{Script=Han})/gu, '')
       const ordered = orderedMarker.exec(line)?.[0]
       const marker = ordered ?? unorderedMarker.exec(line)?.[0]
       const list = ordered ? 'ol' : marker ? 'ul' : undefined

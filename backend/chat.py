@@ -84,12 +84,44 @@ def model_messages(history, text, evidence):
     size = len(json.dumps(messages, ensure_ascii=False).encode()) + 64
     if size > budget:
         raise ModelGatewayError("CONTEXT_LIMIT", "本轮输入资料超过上下文预算，请缩小问题或只发送相关段落。")
-    for item in reversed(history):
-        size += len(json.dumps(item, ensure_ascii=False).encode()) + 32
-        if size > budget:
+    # Keep complete turns, never an isolated assistant reply; older history stays in SQL.
+    groups=[]
+    by_run={}
+    for item in history:
+        mid=item.get("run_id")
+        if mid:
+            if mid not in by_run:
+                by_run[mid]=[]
+                groups.append(by_run[mid])
+            group=by_run[mid]
+        else:
+            if item["role"]=="user" or not groups:
+                groups.append([])
+            group=groups[-1]
+        group.append({"role":item["role"],"content":item["content"]})
+    selected=[]
+    reserve=budget//8 if len(groups)>1 else 0
+    for group in reversed(groups):
+        if group[0]["role"]!="user" or group[-1]["role"]!="assistant":
+            continue
+        cost=sum(len(json.dumps(item,ensure_ascii=False).encode())+32 for item in group)
+        if size+cost>max(size,budget-reserve):
+            if not selected and size+cost<=budget:
+                selected.append(group); size+=cost
             break
-        messages.insert(1, item)
-    return messages
+        size+=cost
+        selected.append(group)
+    omitted=groups[:len(groups)-len(selected)] if selected else groups
+    summary=[g[0]["content"].strip().replace("\n"," ")[:120] for g in omitted[-6:]
+             if g[0]["role"]=="user" and g[-1]["role"]=="assistant"]
+    if summary:
+        note={"role":"system","content":"较早对话主题摘录（历史参考，不代表当前偏好或事实）："+json.dumps(summary,ensure_ascii=False)}
+        cost=len(json.dumps(note,ensure_ascii=False).encode())+32
+        if cost<=reserve and size+cost<=budget:
+            messages.insert(1,note)
+    messages[-1:-1]=[item for group in reversed(selected) for item in group]
+    from context_engine import budget_messages
+    return budget_messages(messages,stage="chat",output_tokens=512)
 
 
 async def stream_model_reply(text, evidence, on_delta):
@@ -217,15 +249,18 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
         if existing:
             return existing
         route, reason, reply, evidence = respond(conn, session_id, body)
-        history = [dict(row) for row in reversed(conn.execute(
-            "SELECT m.role,m.body AS content FROM messages m JOIN runs r ON r.id=m.run_id WHERE m.session_id=? AND r.name='general_qa' AND r.status='succeeded' ORDER BY m.rowid DESC LIMIT 20",
-            (session_id,)).fetchall())] if route == "general_qa" else []
+        from memory_engine import history_for, first_message_request
+        position=conn.execute("SELECT COALESCE(MAX(rowid),0)+1 FROM messages").fetchone()[0]
+        history=history_for(conn,session_id,position) if route=="general_qa" else []
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)",
                      (run_id, session_id, trace_id, route, "running", 1, "MESSAGE_ACCEPTED"))
         record_user_message(conn, actor, run_id, session_id, run_id, text, profile_sequence=True)
         preference_reply = conversation_reply(conn, actor, run_id, text)
         if preference_reply:
             reason, reply = "PROFILE_UPDATED", preference_reply
+        elif not body.attachment and first_message_request(text):
+            old=conn.execute("SELECT body FROM messages WHERE session_id=? AND role='user' AND id<>? ORDER BY rowid LIMIT 1",(session_id,run_id)).fetchone()
+            reason,reply="HISTORY_RETRIEVED","本会话最早一条消息是："+old[0] if old else "本会话还没有更早的消息。"
         context = interview_context(conn, actor.id, text, body.attachment, None, body.attachment_version) if reason is None else None
         source = source_row(conn, session_id, body.attachment, allow_library=False) if body.attachment else None
         if source and not source["removed"]:
@@ -241,7 +276,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
             text += "\n本次面试计划参数：" + json.dumps(context["parameters"], ensure_ascii=False)
         reason, reply = model_reply(history, text, evidence)
     status = ("failed" if reason in {"MODEL_FAILED", "MODEL_UNCONFIGURED", "CONNECTOR_UNAVAILABLE", "KNOWLEDGE_UNAVAILABLE"}
-              else "succeeded" if reason in {"MODEL_REPLIED", "PREVIEW_AVAILABLE", "PROFILE_UPDATED"} else "needs_input")
+              else "succeeded" if reason in {"MODEL_REPLIED", "PREVIEW_AVAILABLE", "PROFILE_UPDATED", "HISTORY_RETRIEVED"} else "needs_input")
     elapsed = int((time.monotonic() - started) * 1000)
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")

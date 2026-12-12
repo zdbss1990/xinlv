@@ -29,7 +29,7 @@ LANGUAGE_NAMES = {"中文": "zh-CN", "英语": "en", "英文": "en"}
 
 
 class Change(BaseModel):
-    operation: Literal["set", "append"] = "set"
+    operation: Literal["set", "append", "remove"] = "set"
     value: JsonValue
     expected_revision: int = Field(ge=0)
 
@@ -88,7 +88,7 @@ def read_fields(conn, user_id, keys):
 
 def change_field(conn, user_id, key, operation, value, op_id, *, expected=None, message_id=None):
     check_key(key)
-    if operation not in {"set", "append", "clear"} or operation == "append" and key not in LIST_LENGTHS:
+    if operation not in {"set", "append", "remove", "clear"} or operation in {"append", "remove"} and key not in LIST_LENGTHS:
         raise HTTPException(422, "INVALID_PROFILE_OPERATION")
     value = None if operation == "clear" else normalize(key, value)
     # The same SQLite transaction includes deduplication, ordering and field update.
@@ -116,17 +116,38 @@ def change_field(conn, user_id, key, operation, value, op_id, *, expected=None, 
                            (user_id,)).fetchone()[0]
     outcome = "stale" if row and seq <= row["last_event_seq"] else "applied"
     now = int(time.time())
+    # For collections replay ordered operations after the latest whole-field reset.
+    # A delayed append can coexist with a later append, but not resurrect a reset value.
+    if key in LIST_LENGTHS:
+        reset = conn.execute("""SELECT MAX(event_seq) FROM memory_events
+            WHERE user_id=? AND preference_key=? AND operation IN ('set','clear')""",(user_id,key)).fetchone()[0] or 0
+        outcome = "stale" if seq <= reset or conn.execute(
+            "SELECT 1 FROM memory_events WHERE user_id=? AND preference_key=? AND event_seq=?",(user_id,key,seq)).fetchone() else "applied"
     if outcome == "applied":
-        if operation == "append" and row and row["value_json"] is not None:
-            value = normalize(key, distinct(json.loads(row["value_json"]) + value))
+        conn.execute("INSERT INTO memory_events VALUES(?,?,?,?,?,?)",(user_id,key,seq,operation,json.dumps(value,ensure_ascii=False) if value is not None else None,message_id))
+        latest_seq, latest_message = seq, message_id
+        if key in LIST_LENGTHS:
+            value = None
+            events = conn.execute("""SELECT * FROM memory_events WHERE user_id=? AND preference_key=?
+                 ORDER BY event_seq""",(user_id,key))
+            for event in events:
+                v = json.loads(event["value_json"]) if event["value_json"] is not None else None
+                op = event["operation"]
+                if op in {"set","clear"}:
+                    value = v
+                elif op == "append":
+                    value = normalize(key, distinct((value or [])+v))
+                elif op == "remove":
+                    value = [x for x in (value or []) if x.casefold() not in {y.casefold() for y in v}] or None
+                latest_seq, latest_message = event["event_seq"], event["source_message_id"]
         revision += 1
-        source = "conversation" if message_id else "profile_form"
+        source = "conversation" if latest_message else "profile_form"
         conn.execute("""INSERT INTO user_preferences(user_id,preference_key,value_json,revision,last_event_seq,source,source_message_id,updated_at)
             VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(user_id,preference_key) DO UPDATE SET
             value_json=excluded.value_json,revision=excluded.revision,last_event_seq=excluded.last_event_seq,
             source=excluded.source,source_message_id=excluded.source_message_id,updated_at=excluded.updated_at""",
                      (user_id, key, json.dumps(value, ensure_ascii=False) if value is not None else None,
-                      revision, seq, source if value is not None else None, message_id if value is not None else None, now))
+                      revision, latest_seq, source if value is not None else None, latest_message if value is not None else None, now))
     conn.execute("""INSERT INTO profile_mutations(user_id,operation_id,request_digest,preference_key,outcome,resulting_revision,created_at)
         VALUES(?,?,?,?,?,?,?)""", (user_id, op_id, input_digest, key, outcome, revision, now))
     return {"status": outcome, "key": key, "revision": revision}
