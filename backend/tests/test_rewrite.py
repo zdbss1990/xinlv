@@ -546,7 +546,7 @@ class RewriteTest(unittest.TestCase):
         response={"text":"- 负责 React 页面开发和接口联调。","evidence":["负责 React 页面开发。"],"concerns":[]}
         async def model(_prompt,_source,emit):
             emit(json.dumps(response,ensure_ascii=False))
-        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model):
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",return_value={"fact_status":"consistent","goal_status":"met","feedback":[]}):
             source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
             self.doc=f"/api/rewrite/session/sources/{source}"
             section=client.get(self.doc).json()["sections"][0]
@@ -556,7 +556,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(result["state"],"pending")
             self.assertEqual(len(result["proposed"].splitlines()),1)
             reply=next(m for m in client.get("/api/chat/session/messages").json() if m["suggestion_id"]==run)
-            self.assertFalse(reply["evaluation"]["semantic_verified"])
+            self.assertTrue(reply["evaluation"]["semantic_verified"])
             response["text"]="- 独立主导 React 页面开发，提升 90%。"
             risky=self.create(client)
             result=client.get(f"/api/rewrite/session/suggestions/{risky}").json()
@@ -569,7 +569,7 @@ class RewriteTest(unittest.TestCase):
         async def model(_prompt,source,emit):
             self.assertIn("React",source)
             emit(json.dumps({"text":"- 负责 React 页面开发和接口联调。","evidence":["负责 React 页面开发。"],"concerns":[]},ensure_ascii=False))
-        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model):
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",return_value={"fact_status":"consistent","goal_status":"met","feedback":[]}):
             with fitz.open() as pdf:
                 page=pdf.new_page()
                 for i,line in enumerate(["项目经历","示例项目  2024.01-2024.06","项目业绩：","- 负责 React 页面开发。","- 负责 React 接口联调。"]):
@@ -587,6 +587,68 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(result["proposed"],"- 负责 React 页面开发和接口联调。")
             self.assertEqual(self.action(client,run,"apply",0).status_code,409)
             self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content,raw)
+
+    def test_evaluation_chain_feedback_and_policy(self):
+        from rewrite_policy import temperature
+        original="- 负责 React 页面开发。\n- 负责 React 接口联调。"
+        prompts=[]; temps=[]
+        async def model(prompt,source,emit):
+            prompts.append(prompt); temps.append(temperature.get())
+            text=original if len(prompts)==1 else "- 负责 React 页面开发和接口联调。"
+            emit(json.dumps({"text":text,"evidence":["负责 React 页面开发。"],"concerns":[]},ensure_ascii=False))
+        reviews=[{"fact_status":"consistent","goal_status":"revise","feedback":["重组句子，减少重复。"]},
+                 {"fact_status":"consistent","goal_status":"met","feedback":[]},{"fact_status":"consistent","goal_status":"met","feedback":[]}]
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",side_effect=reviews):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"","shortcut_ids":["highlight_results","quantify","detailed"]}
+            run=self.create(client)
+            self.assertEqual(temps,[.5,.3])
+            self.assertIn("重组句子，减少重复",prompts[1])
+            self.assertIn("候选稿",prompts[1])
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["state"],"pending")
+            self.assertEqual(client.get(f"/api/rewrite/session/runs/{run}").json()["generation"],2)
+            child=self.create(client,text="再简洁一点",parent_suggestion=run)
+            self.assertEqual(temps[-1],.3)
+            self.assertIn("上一轮评价",prompts[-1])
+            self.assertIn("previous_draft",prompts[-1])
+            self.assertIn("再简洁一点",prompts[-1])
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{child}").json()["state"],"pending")
+
+    def test_model_policy_review_gateway(self):
+        from rewrite_policy import semantic_review, settings_for
+        self.assertEqual(settings_for(["highlight_results","quantify","detailed"],""),.5)
+        self.assertEqual(settings_for(["detailed"],"再简洁一点"),.3)
+        with patch("model_gateway.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as client:
+            review=semantic_review("原文","候选","突出成果",["highlight_results"])
+            self.assertEqual(review["fact_status"],"consistent")
+            self.assertEqual(client.call_args.kwargs["temperature"],.1)
+            self.assertTrue(client.call_args.kwargs["json_output"])
+
+    def test_pdf_adaptive_fallback_font(self):
+        from pdf_blocks import extract_pdf_blocks
+        from rewrite_sections import group_blocks
+        from rewrite_pdf import make_plan,render
+        with fitz.open() as doc:
+            page=doc.new_page()
+            page.insert_text((40,50),"负责 React 页面开发工作。",fontname="china-s")
+            page.insert_text((40,100),"相邻文字不修改",fontname="china-s")
+            raw=doc.tobytes()
+            blocks=extract_pdf_blocks(page,1)
+        sections=group_blocks(blocks)
+        section=sections[0]
+        # Simulate a subset font not extractable from source. Retain real source coordinates.
+        for block in blocks:
+            if "React" in block["text"]:
+                for span in block["spans"]: span["font"]="UnavailableSubset"
+        target=section["text"].replace("页面开发工作","页面开发")
+        plan=make_plan(raw,blocks,section,target,adaptive=True)
+        self.assertTrue(plan[0]["font_fallback"])
+        with fitz.open(stream=render(raw,[plan]),filetype="pdf") as revised:
+            text=revised[0].get_text()
+            self.assertIn("页面开发",text)
+            self.assertIn("相邻文字不修改",text)
 
     def test_rewrite_context_budget_full_source_and_optional_parent(self):
         from context_engine import compact_reference, rewrite_messages

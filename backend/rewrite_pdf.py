@@ -67,7 +67,7 @@ def wrap_lines(text, font, size, widths):
     return result
 
 
-def make_plan(pdf_bytes, blocks, original, proposed):
+def make_plan(pdf_bytes, blocks, original, proposed, *, adaptive=False):
     from rewrite import semantic_pdf_lines
 
     if not pdf_bytes or original.get("rewrite_blocked"):
@@ -116,11 +116,24 @@ def make_plan(pdf_bytes, blocks, original, proposed):
                 target = target[2:]
             primary = spans[0]
             style = (primary["font"], primary["size"], primary["color"])
-            if not primary["size"] or any((span["font"], span["size"], span["color"]) != style for span in spans):
-                raise LayoutError("该段包含混合字号或字体，无法安全复用排版。")
-            font, _, _ = font_resource(document, page, primary["font"])
-            if any(not font.has_glyph(ord(character)) for character in target if not character.isspace()):
-                raise LayoutError("原字体缺少改写正文所需字形。")
+            if not primary["size"] or any((span["size"],span["color"]) != (primary["size"],primary["color"]) for span in spans):
+                raise LayoutError("该段包含混合字号或颜色，无法安全复用排版。")
+            font_name = primary["font"]
+            fallback = False
+            try:
+                if any(span["font"] != font_name for span in spans):
+                    raise LayoutError("该段包含混合字体。")
+                font, _, _ = font_resource(document, page, font_name)
+                if any(not font.has_glyph(ord(character)) for character in target if not character.isspace()):
+                    raise LayoutError("原字体缺少改写正文所需字形。")
+            except LayoutError:
+                if not adaptive:
+                    raise
+                font_name = "Heiti"
+                font, _, _ = font_resource(document,page,font_name)
+                if any(not font.has_glyph(ord(character)) for character in target if not character.isspace()):
+                    raise LayoutError("备用字体也缺少所需字形。")
+                fallback = True
             left = min(region["bbox"][0] for region in rows)
             right = max(region["bbox"][2] for region in rows)
             row_boxes = {tuple(region["bbox"]) for region in rows}
@@ -143,13 +156,19 @@ def make_plan(pdf_bytes, blocks, original, proposed):
                     raise LayoutError("替换可能影响相邻文字，无法安全排版。")
                 erase.append(list(removal))
             # Each replacement line stays within the original paragraph's horizontal extent.
+            size = primary["size"]
+            widths = [right - max(left,x) + .01 for x,_ in origins]
             try:
-                lines = wrap_lines(target, font, primary["size"], [right - max(left, x) + .01 for x, _ in origins])
+                lines = wrap_lines(target,font,size,widths)
             except LayoutError as error:
-                raise LayoutError(f"第 {group[0] + 1} 行：{error}") from error
-            operations.append({"page": page_number, "erase": erase, "origins": origins[:len(lines)],
-                               "lines": lines, "font": primary["font"], "size": primary["size"],
-                               "color": primary["color"]})
+                if not adaptive:
+                    raise LayoutError(f"第 {group[0]+1} 行：{error}") from error
+                size = round(size*.95,2)
+                lines = wrap_lines(target,font,size,widths)
+            operations.append({"page":page_number,"erase":erase,"origins":origins[:len(lines)],
+                               "lines":lines,"font":font_name,"size":size,"color":primary["color"],
+                               **({"font_fallback":True} if fallback else {}),
+                               **({"size_adjusted":True} if size != primary["size"] else {})})
     return operations
 
 

@@ -243,7 +243,8 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   </ul>
 }
 
-function RewriteReply({ message, settle, continueRewrite }: {
+function RewriteReply({ message, settle, continueRewrite, sessionId }: {
+  sessionId: string
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean) => void
@@ -302,6 +303,8 @@ function RewriteReply({ message, settle, continueRewrite }: {
       <Tag color={message.evaluation.score >= message.evaluation.threshold ? 'blue' : 'gold'}>
         信息覆盖信号 {message.evaluation.score}/100
       </Tag><span>非事实准确率，仍需核对原文。</span>
+      {message.evaluation.semantic_review && <Tag color={message.evaluation.semantic_review.fact_status === 'consistent' ? 'blue' : 'gold'}>语义审核：{message.evaluation.semantic_review.fact_status === 'consistent' ? '一致' : '待核对'} · {message.evaluation.semantic_review.goal_status === 'met' ? '目标达成' : '待优化'}</Tag>}
+      {(message.evaluation.layout_adjustment?.font_fallback || message.evaluation.layout_adjustment?.size_adjusted) && <span>原位适配：{message.evaluation.layout_adjustment.font_fallback ? '备用字体 ' : ''}{message.evaluation.layout_adjustment.size_adjusted ? '字号微调（5%）' : ''}，请确认版式。</span>}
     </div>}
     {Boolean(message.paragraph_evidence?.length) && <details className="rewrite-review-error">
       <summary>查看各段原文依据</summary>
@@ -335,6 +338,7 @@ function RewriteReply({ message, settle, continueRewrite }: {
         catch { setCopyStatus('复制失败，可选择正文手动复制。') }
       }}>{message.evaluation && review && !layoutOnly ? '复制候选稿' : '复制可用正文'}</Button>}
       {copyStatus && <span role="status">{copyStatus}</span>}
+      {state === 'pending' && message.evaluation?.layout_adjustment && <Button onClick={() => window.open(`/api/rewrite/${encodeURIComponent(sessionId)}/suggestions/${encodeURIComponent(message.suggestion_id!)}/pdf`, '_blank', 'noopener,noreferrer')}>预览替换效果</Button>}
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>
       <Button disabled={Boolean(action)} onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
       <Button tone="primary" disabled={Boolean(action) || state !== 'pending'} onClick={() => void submit('apply')}>
@@ -477,7 +481,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <div className="job-result-list">{jobs.filter(job => message.jobIds?.includes(job.id)).map(job => <JobResultCard key={job.id} job={job} open={() => openJob(job)}/>)}</div>}
-          {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
+          {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} sessionId={session.id} />}
           {message.map_route && <RouteCard result={message.map_route}/>}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],

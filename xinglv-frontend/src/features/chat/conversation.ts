@@ -58,7 +58,7 @@ export type Message = {
   suggestion_state?: string
   metric_hints?: string[]
   paragraph_evidence?: string[][]
-  evaluation?: {method: string; score: number; threshold: number; technical_coverage: number; text_overlap: number; semantic_verified: boolean; goal_notes: string[]} | null
+  evaluation?: {method: string; score: number; threshold: number; technical_coverage: number; text_overlap: number; semantic_verified: boolean; goal_notes: string[]; semantic_review?: {fact_status:string;goal_status:string;feedback:string[]}; layout_adjustment?: {font_fallback:boolean;size_adjusted:boolean}} | null
   review_findings?: (
     { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS' | 'INSUFFICIENT_REWRITE' | 'PDF_LAYOUT_UNSAFE' | 'CONCISE_TARGET_MISSED' | 'CONTRIBUTION_TARGET_MISSED' | 'DRAFT_PARTIAL'; values: string[] } |
     { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }
@@ -167,4 +167,14 @@ export function transition(session: Session, action: RunAction, increment = 1): 
       jobIds: action === 'tick' ? run.jobIds : undefined,
     }],
   }
+}
+
+// An explicit follow-up is not a new general question; ambiguous questions stay in the normal router.
+export function rewriteFollowup(text: string, messages: Message[]) {
+  const latest = messages.at(-1)
+  if (latest?.role !== 'assistant' || !latest.suggestion_id || !['pending','needs_review','unchanged','applied'].includes(latest.suggestion_state ?? '')) return undefined
+  const value = text.trim()
+  if (!(/^(?:再|继续|上一稿|刚才|这段|这版|上面|太长了|太短了)/.test(value) || /(?:那条|这一条|那一段|该条)/.test(value)) || !/(?:简洁|精简|简短|详细|改写|优化|润色|表达|突出|重写|换个说法|太长|太短)/.test(value)) return undefined
+  if (/[？?]|打分|评分|面试|岗位筛选|找工作/.test(value)) return undefined
+  return latest.suggestion_id
 }

@@ -5,7 +5,7 @@ import { BookOpen, BriefcaseBusiness, ClipboardList, Compass, FileText, Headphon
 import { Brand, Button, Drawer, IconButton, Modal } from '../components/ui'
 import { useLocalState } from '../lib/storage'
 import { Composer, Conversation } from '../features/chat/Chat'
-import { activeChatStates, buildWorkspaceConditions, defaultSlots, initialSessions, restoreSessions, skills, workspaceTags, type ChatControl, type WorkspaceTag, type Message, type Session, type Skill } from '../features/chat/conversation'
+import { activeChatStates, rewriteFollowup, buildWorkspaceConditions, defaultSlots, initialSessions, restoreSessions, skills, workspaceTags, type ChatControl, type WorkspaceTag, type Message, type Session, type Skill } from '../features/chat/conversation'
 import { type Application, type Job } from '../features/jobs/data'
 import { JobDetails, Queue } from '../features/jobs/Jobs'
 import { ResumeGallery, type UploadHistoryItem } from '../features/resumes/ResumeGallery'
@@ -282,7 +282,7 @@ export function App({ signOut }: { signOut: () => void }) {
         id: section.id, title: section.title, version: source.version, confirmed: true,
         parent: id, fitToPdf, shortcutIds: item.shortcut_ids,
       } })
-      setResumeInstruction({ text: [item.instruction, instruction].filter(Boolean).join('\n') })
+      setResumeInstruction({ text: instruction || item.instruction })
     } catch (error) { setChatError(String(error)) }
   }
 
@@ -425,6 +425,18 @@ export function App({ signOut }: { signOut: () => void }) {
         await rewriteRequest<RewriteRun>(`${session.id}/runs`, payload, pendingChat.current.key)
         pendingChat.current = undefined
         if (activeSession.current === session.id) selectResumeReference(undefined)
+        await refreshMessages()
+        return
+      }
+      const followup = !resumeReference && (skill === '自由对话' || skill === '简历优化') ? rewriteFollowup(text, session.messages) : undefined
+      if (followup) {
+        const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${followup}`)
+        const payload = { source_id: item.source_id, section_id: item.section_id, version: item.version,
+          text, shortcut_ids: item.shortcut_ids, confirmed: true, parent_suggestion: followup }
+        const fingerprint = session.id + JSON.stringify(payload)
+        if (pendingChat.current?.fingerprint !== fingerprint) pendingChat.current = {fingerprint,key:crypto.randomUUID()}
+        await rewriteRequest<RewriteRun>(`${session.id}/runs`,payload,pendingChat.current.key)
+        pendingChat.current = undefined
         await refreshMessages()
         return
       }

@@ -9,7 +9,7 @@
 <path d="M500 229 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="248" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="275.5" r="13" fill="#2456df"/><text x="61" y="280" text-anchor="middle" font-size="13" font-weight="700" fill="white">3</text><text x="86" y="282" font-size="18" fill="#172033">普通问答 max_tokens=512｜简历=8192｜连接测试=32</text>
 <path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">Temperature / top_p / seed 未显式配置</text>
+<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">Model Policy｜生成按目标0.2–0.6；评价0.1；优化0.3</text>
 <path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">SSE stream=true｜简历 json_object / 问答 text</text>
 <path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>

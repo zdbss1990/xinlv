@@ -11,7 +11,7 @@
 <path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">04 原文依据定位，失配转人工核对</text>
 <path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">05 Evaluator：信息覆盖信号 + 事实风险</text>
+<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">05 Evaluator：独立语义审核 + 覆盖信号；反馈优化一次</text>
 <path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="476" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="503.5" r="13" fill="#2456df"/><text x="61" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="white">6</text><text x="86" y="510" font-size="18" fill="#172033">06 独立 PDF 布局适配</text>
 <path d="M500 533 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>

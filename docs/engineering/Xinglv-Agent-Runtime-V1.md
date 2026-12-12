@@ -74,3 +74,7 @@
 ## RES-EVALUATE-08 / CTX-REWRITE-02 · 目标驱动生成
 
 新任务默认 V8，生成协议、轻量覆盖阈值、事实风险及 PDF 适配分离。原位精简使用 V5。具体规格与上下文预算见 [技术实现总册 V1](Xinglv-Implementation-Atlas-V1.md#本轮架构决议--res-evaluate-08--ctx-rewrite-02)。无新表。
+
+## RES-CHAIN-09 · 生成和评价节点闭环
+
+新 V8 Graph: prepare → generate → evaluate → validate_publish，evaluate 可以将具体反馈通过条件边返回 generate 一次；持久化 semantic_evaluator 节点及最终 evaluation。独立参数策略见 backend/rewrite_policy.py。旧稿与任务绑定沿用 parent_suggestion 和版本约束。PDF 候选预览及字体适配见 [技术实现总册](Xinglv-Implementation-Atlas-V1.md)。

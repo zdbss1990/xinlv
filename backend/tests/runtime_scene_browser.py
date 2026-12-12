@@ -48,7 +48,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
     ui.close()
     url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app,log_level="warning"))
-    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model), patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}):
+    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model), patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), patch("rewrite_policy.semantic_review",return_value={"fact_status":"consistent","goal_status":"met","feedback":[]}):
         thread=threading.Thread(target=server.run,kwargs={"sockets":[api]},daemon=True)
         thread.start()
         web=subprocess.Popen(["node",str(vite),"--host","127.0.0.1","--port",str(port),"--strictPort"],cwd=frontend,
@@ -94,6 +94,11 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 page.reload()
                 compare=page.locator(".rewrite-comparison")
                 expect(compare).to_be_visible()
+                preview=page.request.get(url+f"/api/rewrite/{session}/suggestions/{run}/pdf")
+                assert preview.ok,preview.text()
+                with fitz.open(stream=preview.body(),filetype="pdf") as pdf:
+                    assert "基于 React" in pdf[0].get_text()
+                expect(page.get_by_role("button",name="预览替换效果")).to_be_visible()
                 expect(page.get_by_text("信息覆盖信号",exact=False)).to_be_visible()
                 before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")

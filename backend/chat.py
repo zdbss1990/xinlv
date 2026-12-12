@@ -95,7 +95,9 @@ def model_messages(history, text, evidence):
 async def stream_model_reply(text, evidence, on_delta):
     from context_engine import rewrite_messages
     messages = rewrite_messages(text, evidence)
-    await stream_chat_completion(messages, on_delta, max_tokens=8192)
+    from rewrite_policy import temperature
+    value = temperature.get()
+    await stream_chat_completion(messages, on_delta, max_tokens=8192, **({"temperature":value} if value is not None else {}))
 
 
 def model_reply(history, text, evidence):

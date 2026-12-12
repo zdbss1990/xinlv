@@ -7,9 +7,9 @@
 <path d="M500 153 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="172" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="199.5" r="13" fill="#2456df"/><text x="61" y="204" text-anchor="middle" font-size="13" font-weight="700" fill="white">2</text><text x="86" y="206" font-size="18" fill="#172033">prepare｜归属、选区、版本、标签、JD；缺失则停止</text>
 <path d="M500 229 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="248" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="275.5" r="13" fill="#2456df"/><text x="61" y="280" text-anchor="middle" font-size="13" font-weight="700" fill="white">3</text><text x="86" y="282" font-size="18" fill="#172033">generate｜Prompt、DeepSeek SSE、解析、审核、有限重试</text>
+<rect x="36" y="248" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="275.5" r="13" fill="#2456df"/><text x="61" y="280" text-anchor="middle" font-size="13" font-weight="700" fill="white">3</text><text x="86" y="282" font-size="18" fill="#172033">generate → evaluate｜独立语义审查、反馈优化一次</text>
 <path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">validate_publish｜二次核版、PDF 校验、持久化候选</text>
+<rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">validate_publish｜版本、PDF 计划、候选发布</text>
 <path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">END｜终态</text>
 <path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>

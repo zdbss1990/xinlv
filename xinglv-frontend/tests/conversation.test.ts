@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRun, defaultSlots, buildWorkspaceConditions, structuredRequestText, transition, type Session } from '../src/features/chat/conversation.ts'
+import { rewriteFollowup, createRun, defaultSlots, buildWorkspaceConditions, structuredRequestText, transition, type Session } from '../src/features/chat/conversation.ts'
 
 function session(): Session {
   return { id: 'session', title: '测试', messages: [], run: createRun('run', '岗位筛选', '产品', defaultSlots) }
@@ -62,4 +62,13 @@ test('岗位与通勤只发送本场景字段，结构化表单可独立发出�
   assert.deepEqual(buildWorkspaceConditions('自由对话', {...slots, commuteEnabled:true}), {})
   assert.equal(structuredRequestText('岗位筛选', defaultSlots, ''), '')
 
+})
+
+test('明确的简历追问继承最近候选；新任务、评分、非末轮候选不继承',()=>{
+  const history: import('../src/features/chat/conversation.ts').Message[] = [{id:'a',role:'assistant',text:'候选正文',suggestion_id:'candidate',suggestion_state:'pending'}]
+  assert.equal(rewriteFollowup('再简洁一点',history),'candidate')
+  assert.equal(rewriteFollowup('MCP 那条再详细一些',history),'candidate')
+  assert.equal(rewriteFollowup('给这段简历打分',history),undefined)
+  assert.equal(rewriteFollowup('帮我准备后端面试',history),undefined)
+  assert.equal(rewriteFollowup('再简洁一点',[...history,{id:'b',role:'assistant',text:'另一项任务'}]),undefined)
 })

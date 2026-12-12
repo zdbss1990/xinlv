@@ -890,7 +890,7 @@ def pdf_plan(conn, row, proposed):
         raise LayoutError("找不到原 PDF 选区。")
     pdf_bytes = source_pdf(conn, row["source_id"])
     with PDF_LOCK:
-        plan = make_plan(pdf_bytes, blocks, original, proposed)
+        plan = make_plan(pdf_bytes, blocks, original, proposed, adaptive=row["prompt_template_version"] == EVALUATED_DRAFT_VERSION)
         if plan:
             render(pdf_bytes, [plan])
         return plan
@@ -995,6 +995,24 @@ def _prepare_rewrite(state):
         if boundaries and not recoverable:
             instruction += "\n以下是同一经历的跨页原句。它们的分片需要保留原文，仅重写其余条目。\n"
             instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
+        if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
+            from rewrite_policy import plan_instruction
+            instruction = plan_instruction(shortcut_ids, manual_instruction) + "\n" + instruction
+            previous_id = row["parent_suggestion"] or run
+            previous = conn.execute("""SELECT json_extract(payload,'$.review_findings') AS findings,
+                json_extract(payload,'$.evaluation') AS evaluation FROM events WHERE run_id=?
+                AND (json_extract(payload,'$.evaluation') IS NOT NULL OR json_extract(payload,'$.review_findings') IS NOT NULL)
+                ORDER BY id DESC LIMIT 1""",(previous_id,)).fetchone()
+            if previous:
+                instruction += "\n上一轮评价（仅改进依据，非事实）："+json.dumps(dict(previous),ensure_ascii=False)[:4000]
+            if row["generation"] > 1:
+                diag = conn.execute("SELECT input_ref FROM nodes WHERE run_id=? AND name='rewrite_diagnostic' ORDER BY id DESC LIMIT 1",(run,)).fetchone()
+                prior_review=conn.execute("SELECT input_ref FROM nodes WHERE run_id=? AND name='semantic_evaluator' ORDER BY id DESC LIMIT 1",(run,)).fetchone()
+                if prior_review:
+                    instruction += "\n上一轮语义评价："+prior_review[0][:3000]
+                if diag:
+                    detail=json.loads(diag[0])
+                    instruction += "\n重试诊断："+str(detail.get("reason",""))+"；"+json.dumps(detail.get("issues",[]),ensure_ascii=False)[:1000]
         if row["parent_suggestion"]:
             parent = conn.execute(
                 "SELECT proposed FROM rewrite_suggestions WHERE id=?", (row["parent_suggestion"],)
@@ -1046,12 +1064,18 @@ def _generate_rewrite(state):
     partial_fallback = None
     while True:
         capture = {}
-        reason, result = rewrite_candidate(
-            model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
-            capture=capture,
-            **({"template": row["prompt_template_version"]}
-               if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
-        )
+        from rewrite_policy import temperature, settings_for
+        temp = settings_for(shortcut_ids, row["instruction"], "optimize" if prepared.get("optimized") else "generate") if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else None
+        token = temperature.set(temp)
+        try:
+            reason, result = rewrite_candidate(
+                model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
+                capture=capture,
+                **({"template": row["prompt_template_version"]}
+                   if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
+            )
+        finally:
+            temperature.reset(token)
         free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
         if reason == "MODEL_REPLIED" and boundaries and not free_draft:
             protected = {fragment for fragment, _ in boundaries}
@@ -1106,8 +1130,8 @@ def _generate_rewrite(state):
                 return {}
             audit(conn, row, "generate_candidate", retry_reason.lower(), started,
                   first_delta_ms=first_delta_ms, retry_count=retry_count,
-                  prompt_template_version=row["prompt_template_version"])
-            if (capture and capture.get("partial") and not capture.get("missing_units")) or retry_count or row["prompt_template_version"] < 5 or not (
+                  prompt_template_version=row["prompt_template_version"], temperature=temp)
+            if (capture and capture.get("partial") and not capture.get("missing_units")) or retry_count or prepared.get("optimized") or row["prompt_template_version"] < 5 or not (
                 reason in retryable or retry_reason != reason
             ):
                 break
@@ -1148,6 +1172,84 @@ def _generate_rewrite(state):
     return {"generated": {"row": dict(row), "reason": reason, "result": result, "findings": findings, "unchanged": unchanged, "free_draft": free_draft, "evaluation": evaluation}}
 
 
+def _evaluate_chain(state):
+    """Independent semantic reviewer for V8, with one bounded feedback cycle."""
+    from app import db
+    from rewrite_policy import semantic_review, settings_for
+    from model_gateway import ModelGatewayError
+    generated = state.get("generated")
+    prepared = state["prepared"]
+    if not generated or generated["row"]["prompt_template_version"] != EVALUATED_DRAFT_VERSION:
+        return {"chain_action":"publish"}
+    row = generated["row"]
+    fallback = state.get("chain_fallback")
+    if generated["reason"] != "MODEL_REPLIED":
+        if fallback:
+            return {"generated":{**fallback,"row":row},"chain_action":"publish"}
+        return {"chain_action":"publish"}
+    result = generated["result"]
+    with db() as conn:
+        current = run_row(conn,row["id"])
+        if current["status"] != "running" or current["generation"] != row["generation"]:
+            return {"chain_action":"end"}
+    try:
+        review = semantic_review(prepared["model_input"],result.text,row["instruction"],prepared["shortcut_ids"])
+    except (ModelGatewayError, ValueError, KeyError, TypeError):
+        review = {"fact_status":"uncertain","goal_status":"met","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
+    evaluation = {**(generated.get("evaluation") or {}),"semantic_verified":review["fact_status"]=="consistent",
+                  "semantic_review":review,"review_temperature":settings_for(prepared["shortcut_ids"],prepared["instruction"],"evaluate")}
+    findings = list(generated["findings"])
+    if review["fact_status"] != "consistent":
+        findings.append({"code":"MODEL_CONCERNS","values":review["feedback"] or ["事实一致性尚未确认。"]})
+    if review["goal_status"] != "met":
+        findings.append({"code":"INSUFFICIENT_REWRITE","values":review["feedback"] or ["未达到本轮写作目标。"]})
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current=run_row(conn,row["id"])
+        if current["status"]!="running" or current["generation"]!=row["generation"]:
+            return {"chain_action":"end"}
+        try:
+            bound(conn,current)
+        except HTTPException as exc:
+            fail(conn,row,str(exc.detail),"简历来源或版本已变化，请重新选择。")
+            return {"chain_action":"end"}
+        # Persist review for later retries and follow-up rounds; not in general process logs.
+        conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?, 'semantic_evaluator',?, 'recorded',0,?)",
+                     (row["id"],row["generation"],json.dumps(review,ensure_ascii=False),review["fact_status"]))
+        # A genuine layout error is separate from quality; feed it back once only if actionable.
+        layout_feedback = None
+        if review["fact_status"]=="consistent" and not findings and not generated["unchanged"]:
+            try:
+                pdf_plan(conn,row,result.text)
+            except (LayoutError,RuntimeError,ValueError) as exc:
+                layout_feedback=str(exc)
+        retry = (not prepared.get("optimized") and not review.get("unavailable")
+                 and row["generation"]==prepared["row"]["generation"]
+                 and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or bool(layout_feedback)))
+        if layout_feedback:
+            evaluation["layout_feedback"]=layout_feedback
+        revised={**generated,"findings":findings,"evaluation":evaluation}
+        if retry:
+            feedback = review["feedback"] + ([layout_feedback] if layout_feedback else [])
+            conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?",(row["id"],))
+            next_row=run_row(conn,row["id"])
+            checkpoint(conn,next_row,"running","generate_candidate","MODEL_RETRYING",previous_reason="EVALUATOR_FEEDBACK",retry_count=1)
+            from context_engine import PARENT_MARKER, PARENT_END, compact_reference
+            base_instruction=prepared["instruction"]
+            if PARENT_MARKER in base_instruction and PARENT_END in base_instruction:
+                prefix,rest=base_instruction.split(PARENT_MARKER,1)
+                _,suffix=rest.split(PARENT_END,1)
+                base_instruction=prefix+suffix
+            return {"generated":revised,"chain_fallback":revised,"chain_action":"optimize",
+                    "prepared":{**prepared,"row":dict(next_row),"optimized":True,
+                                "instruction":base_instruction+"\n基于上一份候选稿，仅针对评价反馈修改，不改变原文事实。\n"
+                                +json.dumps({"feedback":feedback},ensure_ascii=False)
+                                +PARENT_MARKER+compact_reference(result.text)+PARENT_END}}
+        if fallback and review["fact_status"]!="consistent" and fallback.get("evaluation",{}).get("semantic_verified"):
+            revised={**fallback,"row":row}
+        return {"generated":revised,"chain_action":"publish"}
+
+
 def _publish_rewrite(state):
     from app import db
     run = state["run_id"]
@@ -1175,7 +1277,11 @@ def _publish_rewrite(state):
             try:
                 if free_draft and (boundaries or model_input != rewrite_source(section, filename, row["prompt_template_version"])):
                     raise LayoutError("成稿涉及跨页原句，原位精简版需保留该句并按页写回。")
-                pdf_plan(conn, row, result.text)
+                plan = pdf_plan(conn, row, result.text)
+                if plan and generated.get("evaluation") is not None:
+                    generated["evaluation"]["layout_adjustment"] = {
+                        "font_fallback": any(op.get("font_fallback") for op in plan),
+                        "size_adjusted": any(op.get("size_adjusted") for op in plan)}
             except (LayoutError, RuntimeError, ValueError) as error:
                 findings.append({"code": "PDF_LAYOUT_UNSAFE", "values": [
                     str(error) if isinstance(error, LayoutError) else "无法生成可靠的 PDF 替换预览。"
@@ -1291,8 +1397,14 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
                 "SELECT 1 FROM rewrite_suggestions WHERE id=?", (body.parent_suggestion,)
             ).fetchone():
                 raise HTTPException(409, "PARENT_SCOPE_MISMATCH")
-            if mode == "targeted" and not jd and parent["effective_mode"] == "targeted":
+            if parent["base_version"] != body.version:
+                prior = conn.execute("SELECT applied_version FROM rewrite_suggestions WHERE id=?",(body.parent_suggestion,)).fetchone()
+                if not prior or prior["applied_version"] != body.version:
+                    raise HTTPException(409,"VERSION_CONFLICT")
+            if not jd and parent["effective_mode"] == "targeted" and not re.search(r"通用优化|不结合岗位|不看JD",text,re.I):
                 jd = parent["jd"]
+                if jd:
+                    mode = "targeted"
         if body.fit_to_pdf and not body.parent_suggestion:
             raise HTTPException(422, "PARENT_SCOPE_MISMATCH")
         logical_source = rewrite_source(section, filename, PROMPT_TEMPLATE_VERSION)
@@ -1431,6 +1543,27 @@ def suggestion(session: str, run: str, actor: Actor = Depends(current_user)):
                 "instruction": row["instruction"] if row["jd_action"] != "continue_general" else "",
                 "shortcut_ids": [item for item in json.loads(row["shortcut_ids"])
                                  if item != "tailor_to_job" or row["effective_mode"] == "targeted"]}
+
+
+@router.get("/{session}/suggestions/{run}/pdf")
+def candidate_pdf(session: str, run: str, actor: Actor = Depends(current_user)):
+    from app import db, PDF_LOCK
+    with db() as conn:
+        owns_session(conn,actor,session)
+        row=run_row(conn,run,session)
+        name,_,sections,_=bound(conn,row)
+        item=conn.execute("SELECT proposed,state FROM rewrite_suggestions WHERE id=?",(run,)).fetchone()
+        if not item or item["state"]!="pending" or not name.lower().endswith(".pdf"):
+            raise HTTPException(404,"PREVIEW_UNAVAILABLE")
+        try:
+            plan=pdf_plan(conn,row,item["proposed"])
+            plans=[s["pdf_plan"] for s in sections if s["id"]!=row["section_id"] and s.get("pdf_plan")]
+            if plan: plans.append(plan)
+            raw=source_pdf(conn,row["source_id"])
+        except (LayoutError,RuntimeError,ValueError) as exc:
+            raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from exc
+    with PDF_LOCK:
+        return Response(render(raw,plans),media_type="application/pdf",headers={"Cache-Control":"no-store"})
 
 
 @router.post("/{session}/suggestions/{run}/commands")

@@ -130,8 +130,10 @@ def _post(payload):
         raise ModelGatewayError("MODEL_RESPONSE_INVALID", "模型返回内容无法解析。") from exc
 
 
-def chat_completion(messages, *, max_tokens=512, tools=None, tool_choice=None):
+def chat_completion(messages, *, max_tokens=512, tools=None, tool_choice=None, temperature=None, json_output=False):
     payload = {"messages": messages, "max_tokens": max_tokens}
+    if temperature is not None: payload["temperature"] = temperature
+    if json_output: payload["response_format"] = {"type":"json_object"}
     if tools is not None:
         payload["tools"] = tools
         payload["tool_choice"] = tool_choice or "auto"
@@ -144,7 +146,7 @@ def chat_completion(messages, *, max_tokens=512, tools=None, tool_choice=None):
     return result
 
 
-async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_output=True):
+async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_output=True, temperature=None):
     config = settings()
     if not config["api_key"]:
         raise ModelGatewayError("MODEL_UNCONFIGURED", "DeepSeek API Key 尚未配置。")
@@ -156,7 +158,7 @@ async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_ou
                 "POST", config["base_url"] + "/chat/completions",
                 headers={"Authorization": "Bearer " + config["api_key"], "Accept": "text/event-stream"},
                 json={"model": config["model"], "messages": messages, "max_tokens": max_tokens,
-                      "response_format": response_format, "stream": True},
+                      "response_format": response_format, "stream": True, **({"temperature": temperature} if temperature is not None else {})},
             ) as response:
                 _check_response(response)
                 data = []
