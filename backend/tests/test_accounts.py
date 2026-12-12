@@ -116,6 +116,23 @@ class AccountTest(unittest.TestCase):
         self.assertEqual(blocked.json()["reason"], "ATTACHMENT_UNAVAILABLE", blocked.text)
         self.assertFalse(self.b.get("/api/chat/other-chat/messages").json()[0]["file_name"])
 
+    def test_workspace_preflight_before_scoring(self):
+        self.registered_client(self.client, "gate-owner")
+        self.registered_client(self.b, "gate-other")
+        upload = self.client.post("/api/uploads?session_id=gate-session",
+                                  files={"file": ("private.txt", b"private")}, headers=command()).json()
+        body = {"tag_id": "resume_optimize", "text": "优化简历"}
+        with patch("chat_runtime.score_route") as scorer:
+            denied = self.b.post("/api/chat/gate-session/messages?stream=true", json=body, headers=command())
+            self.assertEqual(denied.status_code, 404)
+            blocked = self.b.post("/api/chat/gate-other-session/messages?stream=true",
+                                  json={**body, "attachment": upload["id"]}, headers=command())
+            self.assertEqual(blocked.json()["reason"], "ATTACHMENT_UNAVAILABLE")
+            bad_version = self.client.post("/api/chat/gate-session/messages?stream=true",
+                                          json={**body, "attachment": upload["id"], "attachment_version": 999}, headers=command())
+            self.assertEqual(bad_version.json()["reason"], "VERSION_UNAVAILABLE")
+            scorer.assert_not_called()
+
     def test_parallel_registration_normalizes_username(self):
         barrier = threading.Barrier(2, timeout=5)
         real_hash = accounts.PASSWORDS.hash

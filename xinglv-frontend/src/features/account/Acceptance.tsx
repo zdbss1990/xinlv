@@ -16,7 +16,7 @@ const decisionLabels: Record<string, string> = {
 }
 type RoutePreviewResult = {
   first_hop: string; decision: string; suggested_tag?: string; encoder: string; threshold: number; min_margin: number
-  current_tag_score?: number | null
+  current_tag_score?: number | null; detected_tag?: string | null; score_gap?: number | null; continue_threshold: number
   candidates: { tag: string; score: number; example: string | null }[]
 }
 
@@ -59,9 +59,9 @@ function RoutePreview() {
     </form>
     {error && <p role="alert">{error}</p>}
     {result && <div aria-live="polite">
-      <p>第一跳 · {routeLabels[result.first_hop]}</p>
+      <p>已选入口 · {routeLabels[result.first_hop]}　语义最高分 · {result.detected_tag ? routeLabels[result.detected_tag] : "—"}</p>
       <p>建议 · {decisionLabels[result.decision]}{result.suggested_tag ? ` · ${routeLabels[result.suggested_tag]}` : ''}</p>
-      <p>{result.encoder === 'local-embedding' ? '本地语义向量' : '本地字符向量'} · 当前模式得分 {result.current_tag_score?.toFixed(3) ?? '—'} · 最低分 {result.threshold} · 最小分差 {result.min_margin}</p>
+      <p>{result.encoder === 'local-embedding' ? '本地语义向量' : '本地字符向量'} · 当前模式得分 {result.current_tag_score?.toFixed(3) ?? '—'} · 放行阈值 {result.continue_threshold} · 切换阈值 {result.threshold} · 最小分差 {result.min_margin} · 候选与当前分差 {result.score_gap?.toFixed(3) ?? "—"}</p>
       <ul>{result.candidates.map(candidate => <li key={candidate.tag}>
         {routeLabels[candidate.tag]} · {candidate.score.toFixed(3)}{candidate.example ? ` · ${candidate.example}` : ''}
       </li>)}</ul>

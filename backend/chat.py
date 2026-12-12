@@ -28,8 +28,9 @@ class Turn(BaseModel):
     conditions: Conditions | None = None
 
 
-def source_row(conn, session, attachment, allow_library=True):
-    return conn.execute("""SELECT r.status,r.removed,r.name,r.generation,a.blocks,d.resume_id,l.active_version,l.deleted
+def source_row(conn, session, attachment, allow_library=True, *, metadata_only=False):
+    blocks = "NULL AS blocks" if metadata_only else "a.blocks"
+    return conn.execute(f"""SELECT r.status,r.removed,r.name,r.generation,{blocks},d.resume_id,l.active_version,l.deleted
            FROM artifacts a JOIN runs r ON r.id=a.run_id
            LEFT JOIN rewrite_documents d ON d.source_id=a.run_id
            LEFT JOIN resume_library l ON l.id=d.resume_id

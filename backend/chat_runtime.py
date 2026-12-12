@@ -73,15 +73,33 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
         raise HTTPException(422, "UNSUPPORTED_WORKSPACE_CONDITIONS")
     requested_tag = request.tag_id
     route_score = None
-    if requested_tag not in {None, "free_chat"} and not confirmed_switch:
-        try:
-            route_score = score_route(requested_tag, text)
-        except (ImportError, OSError, RuntimeError, ValueError):
-            LOG.exception("workspace_router_unavailable")
-            route_score = {"decision": "unavailable"}
-    # Preserve fingerprints of requests written before these optional fields existed.
+    # Preserve fingerprints of legacy requests and validate ownership before invoking the encoder.
     omitted = {name for name in ("tag_id", "conditions") if getattr(request, name) is None}
     fingerprint = sha256(request.model_dump_json(exclude=omitted).encode()).hexdigest()
+    if requested_tag not in {None, "free_chat"} and not confirmed_switch:
+        with db() as preflight:
+            preflight.execute("BEGIN IMMEDIATE")
+            owns_session(preflight, actor, session, create=True)
+            existing = replay(preflight, scope, str(key), fingerprint)
+            if existing:
+                return existing
+            allowed = True
+            if request.attachment:
+                candidate = source_row(preflight, session, request.attachment, metadata_only=True)
+                allowed = bool(candidate and not candidate["removed"] and candidate["status"] not in {"failed", "cancelled"})
+                if allowed and request.attachment_version:
+                    allowed = bool(preflight.execute(
+                        "SELECT 1 FROM resume_versions WHERE resume_id=? AND version=?",
+                        (candidate["resume_id"], request.attachment_version),
+                    ).fetchone())
+        if allowed:
+            try:
+                route_score = score_route(requested_tag, text)
+            except (ImportError, OSError, RuntimeError, ValueError):
+                LOG.exception("workspace_router_unavailable")
+                route_score = {"decision": "unavailable"}
+        else:
+            route_score = {"decision": "unavailable"}
     with (db() if transaction is None else nullcontext(transaction)) as conn:
         if transaction is None:
             conn.execute("BEGIN IMMEDIATE")
@@ -89,11 +107,20 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
         existing = replay(conn, scope, str(key), fingerprint)
         if existing:
             return existing
-        source = source_row(conn, session, request.attachment) if request.attachment else None
+        source = source_row(conn, session, request.attachment, metadata_only=True) if request.attachment else None
         action = None
+        version = request.attachment_version
+        if version is None and source:
+            version = source["active_version"] or 0
+        invalid_version = bool(source and version and not conn.execute(
+            "SELECT 1 FROM resume_versions WHERE resume_id=? AND version=?",
+            (source["resume_id"], version),
+        ).fetchone())
         if requested_tag and request.attachment and (not source or source["removed"] or source["status"] in {"failed", "cancelled"}):
             route, reason, reply = "clarify", "ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。"
             action = None
+        elif invalid_version:
+            route, reason, reply = "clarify", "VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。"
         elif route_score and route_score["decision"] in {"suggest_switch", "offer_free_chat"}:
             target = route_score["suggested_tag"]
             labels = {"free_chat": "自由对话", "commute_check": "核对通勤", "resume_optimize": "简历优化",
@@ -118,17 +145,9 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
             route, reason, reply, _ = respond(conn, session, request, allow_library=True, infer_route=requested_tag in {None, "free_chat"})
         if requested_tag:
             LOG.info("workspace_first_hop=%s session=%s", requested_tag, session)
-        version = request.attachment_version
-        if version is None and source:
-            version = source["active_version"] or 0
         refs = {"attachment": request.attachment if source else None, "anchors": list(dict.fromkeys(request.anchors)),
                 "version": version if source else None,
                 "resume_id": source["resume_id"] if source and version else None}
-        if source and version and not conn.execute(
-            "SELECT 1 FROM resume_versions WHERE resume_id=? AND version=?",
-            (refs["resume_id"], version),
-        ).fetchone():
-            route, reason, reply = "clarify", "VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。"
         if requested_tag:
             refs["tag_id"] = requested_tag
             refs["conditions"] = conditions

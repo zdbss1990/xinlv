@@ -54,15 +54,36 @@ class ChatRuntimeTest(unittest.TestCase):
     def has_delta(self, run):
         return any("delta" in data for _, data in self.states(run))
 
+    def test_dual_pointer_prefers_selected_mode_when_alternative_is_weak_or_close(self):
+        from workspace_route_preview import decide_scores
+
+        def decision(current, other, third):
+            scores = [{"tag": "commute_check", "score": current},
+                      {"tag": "resume_optimize", "score": other},
+                      {"tag": "job_search", "score": third}]
+            return decide_scores("commute_check", scores)
+
+        self.assertEqual(decision(.45, .48, .1)["decision"], "continue")
+        self.assertEqual(decision(.40, .62, .1)["suggested_tag"], "resume_optimize")
+        self.assertEqual(decision(.40, .61, .58)["decision"], "continue")
+        self.assertEqual(decision(.10, .25, .12)["decision"], "clarify")
+        result = decision(.19, .62, .59)
+        self.assertEqual(result["decision"], "clarify")
+        self.assertEqual(result["score_gap"], .43)
+        self.assertEqual(result["current_tag_score"], .19)
+        self.assertEqual(len(result["candidates"]), 3)
+
     def test_workspace_first_hop_and_decisions(self):
         with patch("chat_runtime.stream_chat_completion") as model, TestClient(app.app) as client:
             request = {"tag_id": "commute_check", "text": "去这个岗位坐地铁多久？",
                        "conditions": {"city": "张家口", "commute_max_minutes": 0}}
             headers = key()
             run = self.submit(client, request, headers=headers)
-            self.assertEqual(self.submit(client, request, headers=headers), run)
-            self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=headers,
-                                         json={**request, "text": "another"}).status_code, 409)
+            with patch("chat_runtime.score_route") as scorer:
+                self.assertEqual(self.submit(client, request, headers=headers), run)
+                self.assertEqual(client.post("/api/chat/chat/messages?stream=true", headers=headers,
+                                             json={**request, "text": "another"}).status_code, 409)
+                scorer.assert_not_called()
             with app.db() as conn:
                 refs = json.loads(conn.execute("SELECT input_ref FROM nodes WHERE run_id=?", (run,)).fetchone()[0])
                 self.assertEqual(refs["tag_id"], "commute_check")

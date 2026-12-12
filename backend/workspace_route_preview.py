@@ -17,6 +17,7 @@ ROUTES = {
 }
 
 MIN_SCORE = .32
+CONTINUE_SCORE = .32
 MIN_MARGIN = .12
 DIMENSIONS = 2048
 
@@ -62,6 +63,40 @@ def build_router():
     )
 
 
+def decide_scores(tag, candidates, *, continue_score=CONTINUE_SCORE,
+                  switch_score=MIN_SCORE, min_margin=MIN_MARGIN):
+    """Compare the chosen mode with the strongest alternative; weak matches never auto-switch."""
+    ranked = sorted(candidates, key=lambda item: item["score"], reverse=True)
+    leading = ranked[0] if ranked else None
+    current = next((item["score"] for item in ranked if item["tag"] == tag), None)
+    alternative = next((item for item in ranked if item["tag"] != tag), None)
+    other_score = alternative["score"] if alternative else None
+    other_runner = next((item["score"] for item in ranked
+                         if item["tag"] != tag and item["tag"] != alternative["tag"]), 0) if alternative else 0
+    gap = other_score - current if other_score is not None and current is not None else None
+    # Both the selected mode and all other candidates remain visible, even when a tie occurs.
+    clear_alternative = bool(alternative and other_score >= switch_score
+                             and other_score - other_runner >= min_margin
+                             and (gap is None or gap >= min_margin))
+    if clear_alternative:
+        if alternative["tag"] == "outside_scope":
+            decision, target = ("continue", None) if tag == "free_chat" else ("offer_free_chat", "free_chat")
+        else:
+            decision, target = "suggest_switch", alternative["tag"]
+    elif current is not None and current >= continue_score:
+        decision, target = "continue", None
+    else:
+        decision, target = "clarify", None
+    return {
+        "first_hop": tag, "selected_tag": tag, "detected_tag": leading["tag"] if leading else None,
+        "decision": decision, "suggested_tag": target, "current_tag_score": current,
+        "alternative_tag": alternative["tag"] if alternative else None, "alternative_score": other_score,
+        "score_gap": round(gap, 4) if gap is not None else None,
+        "candidates": ranked, "threshold": switch_score, "continue_threshold": continue_score,
+        "min_margin": min_margin,
+    }
+
+
 def score_route(tag, text):
     if tag not in CONDITION_KEYS or not text.strip():
         raise ValueError("INVALID_ROUTE_PREVIEW_INPUT")
@@ -70,24 +105,8 @@ def score_route(tag, text):
     candidates = [{"tag": item.name, "score": round(float(item.confidence), 4),
                    "example": item.matched_utterances[0].text if item.matched_utterances else None}
                   for item in choices]
-    leading = candidates[0] if candidates else None
-    runner_up = candidates[1]["score"] if len(candidates) > 1 else 0
-    selected = leading["tag"] if leading and leading["score"] >= MIN_SCORE and leading["score"] - runner_up >= MIN_MARGIN else None
-
-    if selected == "outside_scope":
-        decision, target = ("continue", None) if tag == "free_chat" else ("offer_free_chat", "free_chat")
-    elif not selected:
-        decision, target = "clarify", None
-    elif selected == tag:
-        decision, target = "continue", None
-    else:
-        decision, target = "suggest_switch", selected
-    return {
-        "first_hop": tag, "decision": decision, "suggested_tag": target,
-        "current_tag_score": next((item["score"] for item in candidates if item["tag"] == tag), None),
-        "candidates": candidates[:3], "threshold": MIN_SCORE, "min_margin": MIN_MARGIN,
-        "encoder": "local-embedding" if os.getenv("XINGLV_ROUTE_MODEL_DIR") else "local-zh-char-ngrams",
-    }
+    return {**decide_scores(tag, candidates),
+            "encoder": "local-embedding" if os.getenv("XINGLV_ROUTE_MODEL_DIR") else "local-zh-char-ngrams"}
 
 
 def preview_route(tag, text):
