@@ -137,11 +137,34 @@ def group_blocks(blocks, *, legacy=False):
     return sorted(sections, key=lambda section: section["page"] or 0)
 
 
+PROJECT_ROLE_LINE = re.compile(r"^[^。！？；，,：:]{1,55}\s*[·｜|丨]\s*[^。！？；，,：:]{0,55}(?:工程师|开发|设计师|经理|负责人|架构师|实习生|主管|个人项目)(?:[^。！？；，,]{0,35})$")
+
+
+def project_heading_from_layout(block, following):
+    """Conservative undated project boundary: title line followed by explicit role metadata."""
+    if not following or block.get("page") is None or block.get("page") != following.get("page"):
+        return False
+    title = block["text"].strip()
+    role = following["text"].strip()
+    if not (2 <= len(title) <= 120 and not re.search(r"[。！？；：:]", title)
+            and not block.get("virtual_list_marker") and PROJECT_ROLE_LINE.fullmatch(role)):
+        return False
+    box, next_box = block.get("bbox"), following.get("bbox")
+    return bool(box and next_box and abs(box[0]-next_box[0]) <= 3
+                and 0 <= next_box[1]-box[3] <= max(24, 2*(box[3]-box[1])))
+
+
+def project_title_with_date(text):
+    # PDF date-column join uses two spaces. Support year-only / year-range headings.
+    match = re.search(r"\s{2,}((?:19|20)\d{2}.*)$", text)
+    return bool(match and 2 <= match.start() <= 120 and DATE_COLUMN.fullmatch(match[1]) and not re.search(r"[。！？；]", text[:match.start()]) and not re.match(r"^[-*•●▪·◦]|^\d+[.、)]",text))
+
+
 def group_track(blocks, *, legacy=False):
     """Return page-scoped visual slices while preserving each logical section id."""
     logical_groups = []
     chapter = ""
-    for block in blocks:
+    for index, block in enumerate(blocks):
         text = block["text"].strip() if block.get("page") is not None else block["text"].rstrip()
         if not text.strip():
             continue
@@ -152,7 +175,10 @@ def group_track(blocks, *, legacy=False):
         markdown_heading = not legacy and label != first and not heading
         if block.get("split_before"):
             chapter = ""
-        project = not heading and chapter in PROJECT_CHAPTERS and bool(PROJECT.match(first) or not legacy and PROJECT.match(first.replace("｜", " ")))
+        following = blocks[index + 1] if index+1 < len(blocks) else None
+        project = not heading and not block.get("virtual_list_marker") and chapter in PROJECT_CHAPTERS and bool(
+            PROJECT.match(first) or (not legacy and (PROJECT.match(first.replace("｜", " "))
+            or project_title_with_date(first) or project_heading_from_layout(block, following))))
         employment = not heading and chapter in EMPLOYMENT_CHAPTERS and (is_employment_title(first) or not legacy and is_employment_title(first.replace("｜", " ")))
         education = not heading and chapter == "教育经历" and is_education_entry(first)
         entry = project or employment or education
@@ -180,7 +206,7 @@ def group_track(blocks, *, legacy=False):
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
             "blocked": bool(block.get("blocked_layout") or block.get("table_cell") or block.get("page_rotation")),
-            "body_text": "\n".join(lines[1:]).rstrip() if heading or markdown_heading or project or employment else text,
+            "body_text": "\n".join(lines[1:]).rstrip() if heading or markdown_heading or project or employment else (("• " if block.get("virtual_list_marker") else "") + text),
         })
 
     slices = []

@@ -12,7 +12,7 @@ from fastapi import Depends, APIRouter, BackgroundTasks, Header, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from rewrite_sections import build_business_chunks, digest, group_blocks, load_document, selected_section
+from rewrite_sections import PROJECT_ROLE_LINE, build_business_chunks, digest, group_blocks, load_document, selected_section
 from resumes import write_version
 from pdf_blocks import DATE_COLUMN
 from rewrite_pdf import LayoutError, make_plan, render, source_pdf
@@ -277,7 +277,7 @@ def candidate_text_offset(raw):
 def editable_units(original):
     units = {}
     for index, line in enumerate(original.splitlines()):
-        if not line.strip() or FIXED_LINE.match(line.strip()) or DATE_COLUMN.fullmatch(line.strip()):
+        if not line.strip() or FIXED_LINE.match(line.strip()) or DATE_COLUMN.fullmatch(line.strip()) or PROJECT_ROLE_LINE.fullmatch(line.strip()):
             continue
         prefix = LIST_PREFIX.match(line) or BODY_LABEL.match(line)
         units[f"line-{index + 1}"] = (index, prefix[0] if prefix else line[:len(line)-len(line.lstrip(" \t"))])
@@ -287,7 +287,13 @@ def editable_units(original):
 def assemble_candidate(original, candidate):
     units = editable_units(original)
     values = candidate.text.strip().splitlines()
-    if candidate.unit_ids != list(units) or len(values) != len(units):
+    if candidate.unit_ids != list(units):
+        return None
+    # Some providers echo the exact full formatted selection despite the body-only
+    # instruction. Accept only if IDs, structure and fixed lines all match.
+    if len(values) == len(original.splitlines()) and same_structure(original, candidate.text):
+        return candidate.text.strip("\r\n")
+    if len(values) != len(units):
         return None
     lines = original.splitlines()
     for value, (index, prefix) in zip(values, units.values()):
@@ -344,7 +350,7 @@ def structure_mismatch(original, proposed):
             return "FIXED_LINE", f"第 {index} 行的正文标签发生变化。"
         if bool(source) != bool(target):
             return "BLANK_LINE", f"第 {index} 行的空行结构发生变化。"
-        fixed = any(FIXED_LINE.match(line) or DATE_COLUMN.fullmatch(line) for line in (source, target))
+        fixed = any(FIXED_LINE.match(line) or DATE_COLUMN.fullmatch(line) or PROJECT_ROLE_LINE.fullmatch(line) for line in (source, target))
         if fixed and source != target:
             return "FIXED_LINE", f"第 {index} 行的固定标题或简历信息发生变化。"
         source_marker, target_marker = LIST_PREFIX.match(source), LIST_PREFIX.match(target)
@@ -483,7 +489,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             "\nJSON 字段为 text（按 ID 顺序逐行的正文字符串）、unit_ids（ID 数组）、"
             "evidence、concerns、metric_hints（对象）。text 每行是完整的新正文，"
             "不含标题、固定行、空行、编号或标签前缀，程序会恢复这些内容。"
-            "unit_ids 严格按下列顺序输出，每项对应 text 的一行。"
+            f"本轮必须输出 {len(units)} 条正文，unit_ids 必须精确等于 {json.dumps(list(units))}；每项对应 text 的一行。"
             "用户要求补充量化依据时，每个没有数字且适合量化的业绩条目，在 metric_hints 留一条具体补证提示。"
             "其它情况输出空对象。原文已有的歧义保留原表达；不要在 concerns 重复原文已有的疑点。"
             "严格遵循 JSON 字段类型示例，示例内容和 ID 不可直接作为答案："
@@ -539,7 +545,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         elif template >= 5:
             assembled = assemble_candidate(original, candidate)
             if assembled is None or len(assembled) > 12000:
-                return "OUTPUT_UNIT_MISMATCH", "模型返回的结构或原文引用无法验证。正文条目缺失、重复或格式不符，请重试。"
+                return "OUTPUT_UNIT_MISMATCH", f"模型返回的结构或原文引用无法验证。条目预期 {len(units)} 条，实际 {len(candidate.text.strip().splitlines())} 条；编号、ID 或格式可能不符。未修改原简历，请重试。"
             candidate.text = assembled
             candidate.metric_hints = {
                 unit: hint.strip()[:180] for unit, hint in candidate.metric_hints.items()
@@ -742,6 +748,11 @@ def page_continuations(section, sections):
         if not before or not after:
             continue
         tail, head = before[-1], after[0]
+        raw_tail = left["text"].splitlines()[-1].strip()
+        raw_head = right["text"].splitlines()[0].strip()
+        if raw_tail and raw_tail == raw_head:
+            boundaries.append((tail if page_number == page else head, head))
+            continue
         if re.search(r"(?:[、，,]|与后|并与|以及|协同)$", tail) and not (
                 LIST_PREFIX.match(head) or FIXED_LINE.match(head) or BODY_LABEL.match(head)):
             boundaries.append((tail if page_number == page else head, tail + head))

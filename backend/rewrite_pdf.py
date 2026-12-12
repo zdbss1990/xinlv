@@ -95,7 +95,7 @@ def make_plan(pdf_bytes, blocks, original, proposed):
             spans = []
             for index, region in zip(group, rows):
                 block = by_box.get((page_number, tuple(region["bbox"])))
-                if region["page"] != page_number or page.rotation or not block or block["text"].strip() != raw[index].strip():
+                if region["page"] != page_number or page.rotation or not block or (("• " if block.get("virtual_list_marker") else "") + block["text"]).strip() != raw[index].strip():
                     raise LayoutError("无法在原 PDF 中可靠定位需要替换的行。")
                 line_spans = block.get("spans", [])
                 # Older uploads may need their original PDF reparsed to supply a baseline.
@@ -110,6 +110,10 @@ def make_plan(pdf_bytes, blocks, original, proposed):
                 if not line_spans:
                     raise LayoutError("原文行缺少字体或基线信息。")
                 spans.extend(line_spans)
+            if raw[group[0]].startswith("• ") and by_box.get((page_number, tuple(rows[0]["bbox"])), {}).get("virtual_list_marker"):
+                if not target.startswith("• "):
+                    raise LayoutError("原项目符号缺失。")
+                target = target[2:]
             primary = spans[0]
             style = (primary["font"], primary["size"], primary["color"])
             if not primary["size"] or any((span["font"], span["size"], span["color"]) != style for span in spans):

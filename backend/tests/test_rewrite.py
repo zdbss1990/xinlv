@@ -708,6 +708,64 @@ class RewriteTest(unittest.TestCase):
         self.assertFalse(same_structure(original,"1. 第一项\n2. 第三项"))
         self.assertIsNone(assemble_candidate(original,candidate.model_copy(update={"text":"第一项\n- 第二项\n第三项"})))
 
+    def test_undated_project_and_vector_bullets_keep_page_three_separate(self):
+        from pdf_blocks import extract_pdf_blocks
+        from rewrite_sections import group_blocks, build_business_chunks
+        with fitz.open() as pdf:
+            a=pdf.new_page()
+            a.insert_text((30,40),"项目经历",fontname="china-s")
+            a.insert_text((30,68),"示例分析项目  2025-01 - 2025-06",fontname="china-s")
+            a.insert_text((50,100),"分析数据",fontname="china-s")
+            a.draw_circle((36,97),2,color=None,fill=(0,0,0))
+            a.insert_text((50,122),"生成报告",fontname="china-s")
+            a.draw_circle((36,119),2,color=None,fill=(0,0,0))
+            b=pdf.new_page()
+            for x,y,text in [(50,40,"查询统计"),(50,62,"导出报表"),(30,92,"示例运维平台"),(30,114,"示例公司 · 前端开发工程师"),(50,142,"维护平台"),(50,164,"接入接口"),(30,195,"其他项目  2019"),(30,218,"维护页面")]:
+                b.insert_text((x,y),text,fontname="china-s")
+                if x==50:b.draw_circle((36,y-3),2,color=None,fill=(0,0,0))
+            blocks=[block for i,page in enumerate(pdf,1) for block in extract_pdf_blocks(page,i)]
+        sections=group_blocks(blocks)
+        analysis=[s for s in sections if "示例分析项目" in s["title"]]
+        other=next(s for s in sections if s["title"]=="示例运维平台")
+        self.assertEqual([s["page"] for s in analysis],[1,2])
+        self.assertTrue(all("维护平台" not in s["text"] for s in analysis))
+        self.assertEqual(other["page"],2)
+        self.assertTrue("• 维护平台" in other["text"] and "• 接入接口" in other["text"],other)
+        self.assertNotIn("维护页面",other["text"])
+        chunks=build_business_chunks(sections)
+        self.assertEqual(len(next(c for c in chunks if "示例分析项目" in c["title"])["segments"]),2)
+        self.assertNotEqual(other["logical_id"],analysis[1]["logical_id"])
+
+    def test_vector_bullet_rewrite_preserves_drawings_without_duplicate_glyph(self):
+        with fitz.open() as pdf:
+            page=pdf.new_page()
+            page.insert_text((30,40),"项目经历",fontname="china-s")
+            page.insert_text((30,65),"示例项目  2024.01-2024.06",fontname="china-s")
+            for y,text in [(96,"负责开发平台页面。"),(120,"负责维护平台版本。")]:
+                page.insert_text((50,y),text,fontname="china-s")
+                page.draw_circle((36,y-3),2,color=None,fill=(0,0,0))
+            raw=pdf.tobytes()
+        async def model(prompt,source,emit):
+            self.assertIn("• 负责开发平台页面。",source)
+            units=editable_units(source)
+            emit(json.dumps({"text":"开发平台页面。\n维护平台版本。","unit_ids":list(units),
+                             "evidence":["负责开发平台页面。"],"concerns":[]},ensure_ascii=False))
+        with TestClient(app.app) as client, patch("chat.stream_model_reply",model):
+            source=client.post("/api/uploads?session_id=session",files={"file":("resume.pdf",raw)},headers=key()).json()["id"]
+            doc=f"/api/rewrite/session/sources/{source}"
+            section=next(s for s in client.get(doc).json()["sections"] if "开发平台页面" in s["text"])
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"精简"}
+            run=self.create(client)
+            suggestion=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(suggestion["state"],"pending",suggestion)
+            self.assertEqual(self.action(client,run,"apply",0).status_code,200)
+            with fitz.open(stream=client.get(doc+"/pdf/1").content,filetype="pdf") as result:
+                self.assertEqual(len(result[0].get_drawings()),2)
+                self.assertNotIn("•",result[0].get_text())
+                self.assertIn("开发平台页面。",result[0].get_text())
+            self.assertEqual(self.action(client,run,"undo",1).status_code,200)
+            self.assertEqual(client.get(doc+"/pdf/2").content,raw)
+
     def test_education_resume_document_endpoint_does_not_500(self):
         with TestClient(app.app) as client:
             with fitz.open() as pdf:
