@@ -2,6 +2,7 @@ from access import Actor, current_user, owns_session, require_active, session_ac
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import uuid
@@ -22,6 +23,7 @@ LOG = logging.getLogger("uvicorn.error")
 PROMPT_TEMPLATE_VERSION = 5
 FREE_DRAFT_VERSION = 6
 RECOVERABLE_DRAFT_VERSION = 7
+EVALUATED_DRAFT_VERSION = 8
 FREE_DRAFT_GOALS = {"highlight_results", "emphasize_contribution", "detailed", "rephrase"}
 SHORTCUT_TEMPLATES = {
     1: {
@@ -101,6 +103,16 @@ SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION] = {
 
 
 SHORTCUT_TEMPLATES[RECOVERABLE_DRAFT_VERSION] = SHORTCUT_TEMPLATES[FREE_DRAFT_VERSION]
+SHORTCUT_TEMPLATES[EVALUATED_DRAFT_VERSION] = {
+    "concise": "删除冗余，保留关键事实。",
+    "highlight_results": "优先突出已有成果，没有量化结果时写清实际交付。",
+    "quantify": "只使用已证实数字；缺数字时给补证提示，不编造。",
+    "detailed": "展开已有技术做法和使用场景，禁止无依据扩写。",
+    "rephrase": "自然重组表达，不机械换词。",
+    "emphasize_contribution": "突出本人真实动作，区分个人与团队。",
+    "tailor_to_job": "强调与 JD 相关的已有经历，不把 JD 当成个人事实。",
+}
+
 
 class RewriteRequest(BaseModel):
     source_id: str
@@ -522,14 +534,27 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         "逐字要求只适用于固定结构和证据；允许保持事实的同义重写。"
         "concerns 只记录具体的事实疑点。正常措辞变化或原文无数字不属于疑点。"
     )
+    from context_engine import PARENT_MARKER, PARENT_END
+    payload = {"instruction": instruction, "jd": jd}
+    if PARENT_MARKER in instruction and PARENT_END in instruction:
+        before, after = instruction.split(PARENT_MARKER,1)
+        previous, tail = after.split(PARENT_END,1)
+        payload.update(instruction=before+tail, previous_draft=previous)
     prompt = (
         "按用户要求改写所选简历模块。只使用原文中已有的个人事实，岗位描述不是事实来源。"
         "仅输出 JSON 对象。concerns 只报告具体事实疑点。"
         "不编造数字、成果、技术、职责或事实，不输出代码围栏。"
         + writing_contract
-        + "\n" + json.dumps({"instruction": instruction, "jd": jd}, ensure_ascii=False)
+        + "\n" + json.dumps(payload, ensure_ascii=False)
     )
-    if template >= FREE_DRAFT_VERSION:
+    if template == EVALUATED_DRAFT_VERSION:
+        prompt += (
+            "\n以优化目标为主，保留真实事实与业务含义。可合理合并或拆分段落，不强制与原文条目数一致。"
+            "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。"
+            "输出 JSON 对象：text（完整成稿）、evidence（原文短引用，可为空）、concerns（具体疑点，可为空）、"
+            "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。"
+        )
+    elif template >= FREE_DRAFT_VERSION:
         prompt += (
             "\n将选区作为一个完整经历写。仅输出 JSON：text 是完整成稿字符串，每个自然段或项目条目占一行，"
             "可重组、合并、重排，不要求与原文行数或编号一致。"
@@ -594,6 +619,32 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             if not stream.closed and not failure:
                 failure = "OUTPUT_PROTOCOL_MISMATCH"
             return recover_draft(original, stream, capture, failure)
+        if template == EVALUATED_DRAFT_VERSION:
+            raw = stream.raw.strip()
+            if raw.startswith("```") and raw.endswith("```"):
+                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            payload = json.loads(raw)
+            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str) or not payload["text"].strip():
+                return "OUTPUT_SCHEMA_INVALID", "模型没有返回可读成稿，请重试。"
+            text = payload["text"].strip()
+            if len(text) > 12000:
+                return "OUTPUT_SCHEMA_INVALID", "成稿超出长度限制，请缩小选区。"
+            supplied = payload.get("evidence", [])
+            supplied = supplied if isinstance(supplied,list) else []
+            valid = [q for q in supplied if isinstance(q,str) and q.strip() and q in original]
+            concerns = payload.get("concerns", [])
+            concerns = [q for q in concerns if isinstance(q,str) and q.strip()] if isinstance(concerns,list) else []
+            if len(valid) != len(supplied):
+                if capture is not None:
+                    capture["invalid_evidence_count"] = len(supplied) - len(valid)
+            hints = payload.get("metric_hints", {})
+            hints = {k:v for k,v in hints.items() if isinstance(v,str)} if isinstance(hints,dict) else {}
+            # Candidate schema requires evidence for historical contracts; empty remains explicitly marked.
+            candidate = Candidate(text=normalize_draft_format(original,text), evidence=valid[:40] or [""],
+                                  concerns=concerns[:30], metric_hints=dict(list(hints.items())[:30]))
+            if capture is not None:
+                capture["evaluation_input"] = {"valid_evidence": len(valid), "invalid_evidence": len(supplied)-len(valid)}
+            return "MODEL_REPLIED", candidate
         candidate = Candidate.model_validate_json(stream.raw)
         keyed = 5 <= template < FREE_DRAFT_VERSION and bool(candidate.unit_texts)
         if not keyed and (not stream.closed or candidate.text != stream.text):
@@ -779,6 +830,51 @@ def free_draft_findings(original, candidate, shortcut_ids):
 
 
 
+def normalize_draft_format(original, proposed):
+    """Only normalize list markers when ordinal layout is unambiguous."""
+    before, after = original.splitlines(), proposed.splitlines()
+    if len(before) != len(after):
+        return proposed
+    for i,(source,target) in enumerate(zip(before,after)):
+        marker = LIST_PREFIX.match(source)
+        if marker and target.strip():
+            current = LIST_PREFIX.match(target.strip())
+            body = target.strip()[current.end():] if current else target.strip()
+            after[i] = marker[0] + body
+    return "\n".join(after)
+
+
+def evaluate_draft(original, candidate, shortcut_ids=()):
+    """Lightweight, conservative signals; no claim of semantic entailment."""
+    source = "\n".join(LIST_PREFIX.sub("", x) for x in original.splitlines())
+    target = "\n".join(LIST_PREFIX.sub("", x) for x in candidate.text.splitlines())
+    tokens = set(FACT_TOKEN.findall(source))
+    target_tokens = {x.casefold() for x in FACT_TOKEN.findall(target)}
+    technical = {x.casefold() for x in tokens if re.search(r"[A-Za-z0-9]", x)}
+    coverage = len(technical & target_tokens) / len(technical) if technical else 1.0
+    def grams(text):
+        value = re.sub(r"[^\w]", "", text.casefold())
+        return {value[i:i+2] for i in range(max(0,len(value)-1))}
+    left,right = grams(source),grams(target)
+    relevance = len(left & right) / len(left) if left else 1.0
+    score = round(100*(.65*coverage+.35*relevance if technical else relevance))
+    findings = []
+    new_terms = unsupported_terms(source,target)
+    new_numbers = sorted(set(QUANTITY.findall(target))-set(QUANTITY.findall(source)))
+    if new_numbers or new_terms:
+        findings.append({"code":"UNSUPPORTED_TERMS","values":list(dict.fromkeys(new_numbers+new_terms))})
+    if candidate.concerns:
+        findings.append({"code":"MODEL_CONCERNS","values":candidate.concerns})
+    if not any(q.strip() and q in original for q in candidate.evidence):
+        findings.append({"code":"MODEL_CONCERNS","values":["原文引用不足，需核对成稿中的事实。"]})
+    if score < 65 or relevance < .15:
+        findings.append({"code":"MODEL_CONCERNS","values":["原文信息覆盖信号偏低，请核对是否遗漏关键事实。"]})
+    evaluation = {"method":"lexical_coverage_v1","score":score,"threshold":65,
+                  "technical_coverage":round(coverage,3),"text_overlap":round(relevance,3),
+                  "semantic_verified":False,"goal_notes":(["未明显缩短"] if "concise" in shortcut_ids and len(target)>=len(source) else [])}
+    return findings,evaluation
+
+
 def pdf_plan(conn, row, proposed):
     from app import PDF_LOCK
     filename, _, sections, blocks = load_document(conn, row["session_id"], row["source_id"])
@@ -904,11 +1000,10 @@ def _prepare_rewrite(state):
                 "SELECT proposed FROM rewrite_suggestions WHERE id=?", (row["parent_suggestion"],)
             ).fetchone()
             if parent:
-                instruction += (
-                    "\n在上一稿基础上修订，尽可能保留通过核验的部分。"
-                    "上一稿只供参照，事实及证据仍须来自本次选区。\n"
-                    + json.dumps(parent["proposed"][:4000], ensure_ascii=False)
-                )
+                from context_engine import compact_reference
+                instruction += ("\n在上一稿基础上修订，事实仍须来自本次选区。"
+                                "\n上一稿（仅供改写参考，非事实来源）：\n"
+                                + compact_reference(parent["proposed"]) + "\n【上一稿结束】")
     return {"prepared": {"row": dict(row), "filename": filename, "section": section, "shortcut_ids": shortcut_ids, "instruction": instruction, "mode": mode, "jd": jd, "original": original, "model_input": model_input, "boundaries": boundaries, "recoverable": recoverable}}
 
 
@@ -966,11 +1061,18 @@ def _generate_rewrite(state):
                 result.text = "\n".join(before if before in protected else after
                                         for before, after in zip(original_lines, revised_lines))
         findings = []
-        if reason == "MODEL_REPLIED" and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
+        evaluated = row["prompt_template_version"] == EVALUATED_DRAFT_VERSION
+        evaluation = None
+        if reason == "MODEL_REPLIED" and not evaluated and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
             reason, result = "OUTPUT_UNIT_MISMATCH", mismatch[1]
         if reason == "MODEL_REPLIED":
-            review = free_draft_findings if free_draft else review_findings
-            findings = review(model_input, result, shortcut_ids)
+            if evaluated:
+                findings,evaluation = evaluate_draft(model_input,result,shortcut_ids)
+                if capture.get("invalid_evidence_count"):
+                    findings.append({"code":"MODEL_CONCERNS","values":["部分引用无法定位，未作为证据使用。"]})
+            else:
+                review = free_draft_findings if free_draft else review_findings
+                findings = review(model_input, result, shortcut_ids)
             if capture and capture.get("partial"):
                 missing = capture.get("missing_units")
                 message = ("模型未返回 " + "、".join(missing) + "；对应条目保留原文，其他建议仍可核对。"
@@ -978,7 +1080,7 @@ def _generate_rewrite(state):
                 findings.insert(0, {"code":"DRAFT_PARTIAL","values":[message]})
         unchanged = reason == "MODEL_REPLIED" and unchanged_text(model_input, result.text)
         retry_reason = reason
-        if reason == "MODEL_REPLIED" and (free_draft or result.unit_ids):
+        if reason == "MODEL_REPLIED" and not evaluated and (free_draft or result.unit_ids):
             if findings:
                 retry_reason = findings[0]["code"]
             elif unchanged:
@@ -1043,7 +1145,7 @@ def _generate_rewrite(state):
     if reason != "MODEL_REPLIED" and partial_fallback is not None:
         result, findings, unchanged = partial_fallback
         reason = "MODEL_REPLIED"
-    return {"generated": {"row": dict(row), "reason": reason, "result": result, "findings": findings, "unchanged": unchanged, "free_draft": free_draft}}
+    return {"generated": {"row": dict(row), "reason": reason, "result": result, "findings": findings, "unchanged": unchanged, "free_draft": free_draft, "evaluation": evaluation}}
 
 
 def _publish_rewrite(state):
@@ -1069,7 +1171,7 @@ def _publish_rewrite(state):
         if reason != "MODEL_REPLIED":
             fail(conn, row, reason, result)
             return {}
-        if not unchanged and not findings:
+        if not unchanged and (not findings or row["prompt_template_version"] == EVALUATED_DRAFT_VERSION):
             try:
                 if free_draft and (boundaries or model_input != rewrite_source(section, filename, row["prompt_template_version"])):
                     raise LayoutError("成稿涉及跨页原句，原位精简版需保留该句并按页写回。")
@@ -1102,6 +1204,7 @@ def _publish_rewrite(state):
                         for unit, hint in list(result.metric_hints.items())[:2]] if "quantify" in shortcut_ids else []
         checkpoint(conn, row, status, "publish_suggestion", reason, evidence=result.evidence, review_findings=findings,
                    metric_hints=metric_hints, paragraph_evidence=result.paragraph_evidence,
+                   **({"evaluation": generated["evaluation"]} if generated.get("evaluation") else {}),
                    **({"comparison_before": model_input} if model_input != original else {}))
     return {}
 
@@ -1196,6 +1299,8 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
         preserve_structure = len(logical_source.splitlines()) > 1 or bool(LIST_PREFIX.match(logical_source))
         template = (RECOVERABLE_DRAFT_VERSION if FREE_DRAFT_GOALS.intersection(shortcut_ids)
                     and not body.fit_to_pdf and not preserve_structure else PROMPT_TEMPLATE_VERSION)
+        if not body.fit_to_pdf and os.getenv("XINGLV_REWRITE_POLICY", "evaluated") != "legacy":
+            template = EVALUATED_DRAFT_VERSION
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, "resume_section_rewrite", "queued", 1, "ACCEPTED"))
         conn.execute("""INSERT INTO rewrite_runs(run_id,source_id,section_id,section_title,base_version,
@@ -1367,7 +1472,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             evidence = json.loads(proof["payload"]).get("evidence") if proof else None
             if evidence is not None:
                 free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
-                review = free_draft_findings if free_draft else review_findings
+                review = (lambda original,candidate: evaluate_draft(original,candidate)[0]) if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else (free_draft_findings if free_draft else review_findings)
                 if ((not free_draft and not same_structure(model_input, item["proposed"]))
                         or any(not quote.strip() or quote not in model_input for quote in evidence)
                         or review(model_input, Candidate(text=item["proposed"], evidence=evidence, concerns=[]))):

@@ -2,7 +2,7 @@
 
 基线：workspace-integration@5f772dedb4500a892baa4b033d61a722d937a278。2026-12-12。
 保留此前会话 1–19 的章节顺序、架构观点和示例参数；图为可独立维护的 SVG 静态归档，交互滑块/按钮转为示例状态，不是原交互界面的像素截图。未来功能修改在对应章节及图片更新，保留基线和变更记录。
-【现状】以基线代码为依据；【拟议】温度、优先级及后续节点；【本轮变更】见末尾。
+【现状】基线 afac9823535582d8ba5d323c27b72d9f3c24ae77 后本轮实施 RES-EVALUATE-08 / CTX-REWRITE-02；【拟议】独立语义审核、温度实验、通用历史摘要等。
 
 ## 目录
 
@@ -181,7 +181,7 @@ Semantic Router 1.4.0；默认字符级相似度，不是神经语义 Embedding�
 
 ![上下文装配与记忆](../images/architecture/implementation-v1/09.svg)
 
-不是 LangChain Memory；按会话查历史并从最近开始加至预算，非 10000 Token。超出裁剪早期历史；明确本轮偏好优先；面试计划读取主目标岗位与语言。普通问答不自动读取全部档案、历史 JD；无摘要、历史语义召回。源码 chat.py、chat_runtime.py、profiles.py。
+不是 LangChain Memory；按会话查历史并从最近开始加至预算，非 10000 Token。超出裁剪早期历史；简历改写单独使用 48000 UTF-8 字节预算（XINGLV_REWRITE_INPUT_BYTES），不再套用普通问答 10000 字节门禁。原文选区完整保留，旧稿按完整行提取去重、限 6000 字节，超预算先移除旧稿；仍超限拒绝并说明，不截断事实。V8 不再重复传输逐行原文映射。明确本轮偏好优先；面试计划读取主目标岗位与语言。普通问答不自动读取全部档案、历史 JD；无摘要、历史语义召回。源码 chat.py、chat_runtime.py、profiles.py。
 
 | 阶段 | 执行内容 |
 |---|---|
@@ -189,8 +189,8 @@ Semantic Router 1.4.0；默认字符级相似度，不是神经语义 Embedding�
 | 2 | 长期｜结构化 Profile 主目标、语言、通勤 |
 | 3 | 本轮｜Source / Version / Anchor 精确绑定 |
 | 4 | 知识库｜RAG、重排和版本治理待实现 |
-| 5 | 按任务装配 Context｜10000 UTF-8 字节默认预算 |
-| 6 | 必需资料超限 → CONTEXT_LIMIT |
+| 5 | 按任务装配 Context｜聊天 10000 / 改写 48000 字节 |
+| 6 | 先压缩可选旧稿，完整必需资料超限 → CONTEXT_LIMIT |
 
 ## 10 · Agent Runtime 与 LangGraph
 
@@ -221,7 +221,7 @@ Graph 编译一次，按 Run invoke；缺 JD 时业务 waiting_input，图结束
 
 ![优化标签与 Prompt Engineering](../images/architecture/implementation-v1/11.svg)
 
-前端 shortcut_ids：concise、highlight_results、quantify、detailed、rephrase、emphasize_contribution、tailor_to_job；不是三个 Agent 或三次模型调用。多选指令组合；JD 不是个人经历。V5 多行和列表保留结构，V7 部分单行。基线 V5 使用 text+unit_ids；本轮更新为逐对象 ID 对应正文，旧协议仍兼容。
+前端 shortcut_ids：concise、highlight_results、quantify、detailed、rephrase、emphasize_contribution、tailor_to_job；不是三个 Agent 或三次模型调用。多选指令组合；JD 不是个人经历。V8 为新任务默认的目标驱动成稿：允许自然重组、合并或拆分；引用可选，不强制逐行 ID。V5 仅用于原位精简版及明确 legacy 回滚，V6/V7 历史协议继续兼容。
 
 | 阶段 | 执行内容 |
 |---|---|
@@ -229,8 +229,8 @@ Graph 编译一次，按 Run invoke；缺 JD 时业务 waiting_input，图结束
 | 2 | 写得更详细 / 换个说法 / 强调个人贡献 / 贴合目标岗位 |
 | 3 | System｜原文是数据，禁止编造事实 |
 | 4 | 组合业务指令｜标签 ID 对应后端模板 + 用户要求 + JD |
-| 5 | V5 严格结构 / V6 历史自由稿 / V7 可恢复 |
-| 6 | 输出契约｜正文、ID、证据、concerns、metric_hints |
+| 5 | V8 目标驱动成稿 / V5 原位精简 / 历史 V6、V7 |
+| 6 | 输出契约｜完整正文、可选证据、concerns、metric_hints |
 
 
 ### 标签与指令
@@ -276,16 +276,16 @@ Temperature/top_p/seed 未显式设置，由服务端默认值决定。采样教
 
 ![模型输出审核](../images/architecture/implementation-v1/13.svg)
 
-确定性校验不等于完整语义事实审核。当前技术词、数字、职责关键词与相似度辅助，未接第二模型语义审核。基线失败 OUTPUT_UNIT_MISMATCH；本轮缺失明确 ID 的项保留原文并提示待核对，不自动应用。模型多返回、不明映射、重复或未知 ID 仍为错误。
+确定性校验不等于完整语义事实审核。当前技术词、数字、职责关键词与相似度辅助，未接第二模型语义审核。V8 不以行数、编号或逐字引用失配直接否定成稿；允许合理重组。独立评价文字覆盖、技术/数字保留及风险；明确风险、引用不足或覆盖信号偏低进入人工核对。原位 PDF 独立执行真实布局校验。V5 历史严格协议仍可回滚。
 
 | 阶段 | 执行内容 |
 |---|---|
 | 1 | 01 SSE 完整终止 |
 | 2 | 02 Pydantic JSON Schema |
-| 3 | 03 条目 ID、结构、编号、缩进 |
-| 4 | 04 证据 ID → 精确原文 |
-| 5 | 05 技术词、数字、职责、改写幅度启发式审核 |
-| 6 | 06 PDF 字体、位置、区域安全 |
+| 3 | 03 格式规范化：同条数列表恢复标记；不同条数保留候选 |
+| 4 | 04 证据定位：无法定位的引用不作证据，候选保留 |
+| 5 | 05 Evaluator：技术覆盖、字符覆盖、技术及数字风险 |
+| 6 | 06 独立 PDF 适配：字体、位置、区域安全 |
 | 7 | 通过 → 待确认；不安全 → 待核对 / 失败 |
 
 
@@ -365,14 +365,14 @@ sessions 是对话、runs 是独立业务执行；多任务可属于同一会话
 
 ![已实现与待实现盘点](../images/architecture/implementation-v1/17.svg)
 
-真实模型改写稳定性须独立实测，自动化夹具不代表模型效果。研发验收案例 RT-SCENE-01、RT-SCENE-BROWSER、RES-EVIDENCE-03、HOME-UPLOAD-BROWSER、UPLOAD-CHECKPOINT；本轮 RES-UNIT-04。
+真实模型改写稳定性须独立实测，自动化夹具不代表模型效果。研发验收案例 RT-SCENE-01、RT-SCENE-BROWSER、RES-EVIDENCE-03、HOME-UPLOAD-BROWSER、UPLOAD-CHECKPOINT；本轮 RES-EVALUATE-08 / CTX-REWRITE-02。
 
 | 阶段 | 执行内容 |
 |---|---|
 | 1 | 已实现｜文档解析、用户隔离、PDF 分页断点 |
 | 2 | 基础/部分｜Semantic Router、短期与长期记忆 |
 | 3 | 已实现｜三节点 Graph、Prompt、SSE、人工确认、版本 |
-| 4 | 待实现｜场景化模型参数、统一 Runtime、摘要压缩 |
+| 4 | 已实现｜改写上下文预算及可选旧稿压缩；待实现通用摘要及语义审核 |
 | 5 | 待实现｜私有知识库、向量 RAG、MCP 中心 |
 | 6 | 待实现｜多 Agent 协作与动态规划 |
 
@@ -411,3 +411,23 @@ sessions 是对话、runs 是独立业务执行；多任务可属于同一会话
 - 基线 5f772de：原文证据 ID 解析；模型温度未配置。
 - 本轮 RES-UNIT-04：严格模式采用 unit_texts 对象数组，每项绑定 id 与 text；兼容旧 text+unit_ids。缺失明确 ID 保留原文、有限重试，仍需核对；未知/重复 ID 不放行。
 - 本轮 HOME-ATTACHMENT-03：就绪附件整卡预览热区，删除为右上角外悬圆形按钮，更多操作独立；不改变数据库或鉴权。
+
+## 本轮架构决议 · RES-EVALUATE-08 / CTX-REWRITE-02
+
+【现状】默认 V8：prepare 绑定原文、标签策略、JD、可选旧稿；generate 自由成稿并做格式恢复及轻量评价；validate_publish 独立评估 PDF 实际布局，候选持久化。Graph 节点仍为三个，未新增第二模型调用。JSON 无法解析仍有限重试；候选格式不一致不直接失败。
+
+| 评价维度 | 处理 |
+|---|---|
+| 事实风险 | 新数字、技术词、职责关键词、模型疑点、无有效引用进入人工核对 |
+| 信息覆盖 | 65% 技术/数字词覆盖 + 35% 字符二元组覆盖（无技术词时使用字符覆盖）；65/100 为首轮实验阈值，字符覆盖低于 0.15 也转人工核对，不是事实准确率 |
+| 写作目标 | 标签拆为短策略；精简不足只存 goal_notes，不作为硬性否决 |
+| PDF 适配 | 真实渲染计划独立校验；无法适配保留候选，原位精简为显式流程 |
+| 正式替换 | 用户确认；版本、归属、原文引用、评价及 PDF 计划再次校验 |
+
+【上下文】完整选区永不默默截断；V8 原文只传一次。旧稿完整行去重和限额，超预算可移除可选旧稿。通用问答历史摘要、跨文档 RAG、Token tokenizer 预算均未完成。仍未解决无可复用原字体的 PDF 物理限制。
+
+【产品】删除 PDF 选区「引用问答」按钮及前端事件，不删除普通附件问答接口及历史消息兼容；普通对话、精准改写入口不变。
+
+【待定】独立语义事实审核（按风险调用第二模型）、真实模型温度 A/B、65 分阈值标定、PDF 版面重排。轻量评价无法证明中文语义事实完全一致，所有可替换候选必须人工确认。
+
+验收 RES-EVALUATE-08 / RT-SCENE-BROWSER；受控响应，不代表真实 DeepSeek 稳定性。无数据库迁移。配置 XINGLV_REWRITE_POLICY=legacy 可回滚新建任务至旧协议。

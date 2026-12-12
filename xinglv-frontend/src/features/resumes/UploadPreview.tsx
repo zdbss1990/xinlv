@@ -382,11 +382,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         originalSections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
         chunks={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
         active={reference?.id === selected.id ? reference.section?.id : undefined}
-        referenceForChat={section => {
-          const blocks = (section.anchors ?? []).map(anchor => ({ anchor, text: section.title, page: section.page }))
-          if (blocks.length) selectReference({ id: selected.id, name: selected.name, blocks,
-            attachmentVersion: rewriteDocument?.version })
-        }}
         select={(section, instruction, confirmed, shortcutIds) => {
           const previous = reference?.id === selected.id && reference.section?.id === section.id
             && reference.section.version === rewriteDocument?.version ? reference.section : undefined

@@ -20,6 +20,6 @@
 <text x="739.0" y="254" text-anchor="middle" font-size="14" fill="#53647b">RAG / 重排 / 版本治理</text>
 <rect x="36" y="345" width="928" height="76" rx="10" fill="#edf3ff" stroke="#cbd9ee"/>
 <text x="500.0" y="372" text-anchor="middle" font-size="19" font-weight="650" fill="#172033">按任务装配 Context</text>
-<text x="500.0" y="394" text-anchor="middle" font-size="14" fill="#53647b">默认 10000 UTF-8 字节；必需输入超限返回 CONTEXT_LIMIT</text>
-<text x="36" y="476" font-size="14" fill="#53647b">并非所有任务读取全部资料：以实际业务条件按需读取。</text>
+<text x="500.0" y="394" text-anchor="middle" font-size="14" fill="#53647b">聊天 10000 / 改写 48000 字节；可选旧稿先压缩</text>
+<text x="36" y="476" font-size="14" fill="#53647b">完整原文保留；旧稿按整行提取去重，超预算优先移除。</text>
 </g></svg>

@@ -976,3 +976,5 @@ body { font-size:12px; }
 .composer .composer-attachment-card .attachment-dismiss.ant-btn { z-index: 3; inset-block-start: -8px; inset-inline-end: -8px; width: 22px; height: 22px; border: 0; background: rgba(58, 75, 105, .68); color: white; backdrop-filter: blur(3px); }
 .composer .composer-attachment-card .attachment-dismiss.ant-btn:hover { background: rgba(42, 57, 85, .84); color: white; }
 .composer .composer-attachment-card .attachment-more.ant-btn { z-index: 2; }
+
+.rewrite-evaluation-summary { display:flex; align-items:center; gap:6px; flex-wrap:wrap; color:var(--color-muted); font-size:12px; }

@@ -58,6 +58,7 @@ export type Message = {
   suggestion_state?: string
   metric_hints?: string[]
   paragraph_evidence?: string[][]
+  evaluation?: {method: string; score: number; threshold: number; technical_coverage: number; text_overlap: number; semantic_verified: boolean; goal_notes: string[]} | null
   review_findings?: (
     { code: 'MODEL_CONCERNS' | 'UNSUPPORTED_TERMS' | 'INSUFFICIENT_REWRITE' | 'PDF_LAYOUT_UNSAFE' | 'CONCISE_TARGET_MISSED' | 'CONTRIBUTION_TARGET_MISSED' | 'DRAFT_PARTIAL'; values: string[] } |
     { code: 'UNSUPPORTED_LINE_QUANTITIES'; lines: { line: number; values: string[] }[] }

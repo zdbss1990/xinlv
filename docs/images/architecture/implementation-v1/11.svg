@@ -11,7 +11,7 @@
 <path d="M500 305 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
 <rect x="36" y="324" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="351.5" r="13" fill="#2456df"/><text x="61" y="356" text-anchor="middle" font-size="13" font-weight="700" fill="white">4</text><text x="86" y="358" font-size="18" fill="#172033">组合业务指令｜标签 ID 对应后端模板 + 用户要求 + JD</text>
 <path d="M500 381 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">V5 严格结构 / V6 历史自由稿 / V7 可恢复</text>
+<rect x="36" y="400" width="928" height="55" rx="9" fill="#f7f9fc" stroke="#dce5f4"/><circle cx="61" cy="427.5" r="13" fill="#2456df"/><text x="61" y="432" text-anchor="middle" font-size="13" font-weight="700" fill="white">5</text><text x="86" y="434" font-size="18" fill="#172033">V8 自由成稿 / V5 原位精简 / 历史 V6、V7</text>
 <path d="M500 457 v13 m-5 -5 5 5 5 -5" fill="none" stroke="#75849b" stroke-width="1.6"/>
-<rect x="36" y="476" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="503.5" r="13" fill="#2456df"/><text x="61" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="white">6</text><text x="86" y="510" font-size="18" fill="#172033">输出契约｜正文、ID、证据、concerns、metric_hints</text>
+<rect x="36" y="476" width="928" height="55" rx="9" fill="#edf3ff" stroke="#dce5f4"/><circle cx="61" cy="503.5" r="13" fill="#2456df"/><text x="61" y="508" text-anchor="middle" font-size="13" font-weight="700" fill="white">6</text><text x="86" y="510" font-size="18" fill="#172033">输出契约｜完整正文、可选证据、疑点、补证提示</text>
 </g></svg>

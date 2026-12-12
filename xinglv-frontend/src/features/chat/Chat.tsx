@@ -298,6 +298,11 @@ function RewriteReply({ message, settle, continueRewrite }: {
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
+    {message.evaluation && <div className="rewrite-evaluation-summary">
+      <Tag color={message.evaluation.score >= message.evaluation.threshold ? 'blue' : 'gold'}>
+        信息覆盖信号 {message.evaluation.score}/100
+      </Tag><span>非事实准确率，仍需核对原文。</span>
+    </div>}
     {Boolean(message.paragraph_evidence?.length) && <details className="rewrite-review-error">
       <summary>查看各段原文依据</summary>
       <ol>{message.paragraph_evidence?.map((quotes, index) =>
@@ -325,10 +330,10 @@ function RewriteReply({ message, settle, continueRewrite }: {
     </div>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
-      {(partialDraft || layoutOnly || state === 'pending') && <Button onClick={async () => {
+      {(partialDraft || layoutOnly || state === 'pending' || Boolean(message.evaluation) && review) && <Button onClick={async () => {
         try { await navigator.clipboard.writeText(message.text); setCopyStatus('已复制成稿') }
         catch { setCopyStatus('复制失败，可选择正文手动复制。') }
-      }}>复制可用正文</Button>}
+      }}>{message.evaluation && review && !layoutOnly ? '复制候选稿' : '复制可用正文'}</Button>}
       {copyStatus && <span role="status">{copyStatus}</span>}
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>
       <Button disabled={Boolean(action)} onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>

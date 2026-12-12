@@ -90,14 +90,13 @@ function ReplacementLine({ text, style }: { text: string; style: CSSProperties }
   </div>
 }
 
-function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunk, onHover, onSelectChunk, revision, zoom, select, referenceForChat }: {
+function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredSegmentId, selectedChunk, onHover, onSelectChunk, revision, zoom, select }: {
   pdf: PDFDocumentProxy; page: number; sections: ResumeSection[]; originalSections: ResumeSection[]; chunks: ResumeChunk[]; active?: string
   hoveredSegmentId?: string; selectedChunk?: { chunkId: string; sectionId: string }
   onHover: (id?: string) => void; onSelectChunk: (selection: { chunkId: string; sectionId: string }) => void
   revision?: number
   zoom: number
   select: (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => void
-  referenceForChat: (section: ResumeSection) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [visible, setVisible] = useState(page === 1)
@@ -165,7 +164,6 @@ function Sheet({ pdf, page, sections, originalSections, chunks, active, hoveredS
               const id = `${toolbarSection.id}:page:${page}`
               setInstruction(''); setShortcutIds([]); setConfirmed(toolbarSection.confirmed); setOpenSection(id)
             }}>编辑</button>
-            {toolbarSection.anchors?.length && <button type="button" onClick={() => referenceForChat(toolbarSection)}>引用问答</button>}
             <button type="button" onClick={() => select(toolbarSection, '', true, [])}>引用</button>
             <button type="button" onClick={() => select(toolbarSection, '请改写这段内容，突出技术价值和业务成果。', true, [])}>改写</button>
             <button type="button" aria-label="复制原文" title="复制原文" onClick={() => {

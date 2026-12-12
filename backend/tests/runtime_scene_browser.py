@@ -29,9 +29,8 @@ frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
 
 async def model(_prompt, source, emit):
     revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace("负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
-    units = editable_units(source)
-    emit(json.dumps({"text": "\n".join(revised.splitlines()[index][len(prefix):].strip() for index,prefix in units.values()),
-                     "unit_ids":list(units),"evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
+    emit(json.dumps({"text": revised,
+                     "evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
 
 
 def sock():
@@ -49,7 +48,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
     ui.close()
     url = f"http://127.0.0.1:{port}"
     server = uvicorn.Server(uvicorn.Config(app,log_level="warning"))
-    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model):
+    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model), patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}):
         thread=threading.Thread(target=server.run,kwargs={"sockets":[api]},daemon=True)
         thread.start()
         web=subprocess.Popen(["node",str(vite),"--host","127.0.0.1","--port",str(port),"--strictPort"],cwd=frontend,
@@ -95,6 +94,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 page.reload()
                 compare=page.locator(".rewrite-comparison")
                 expect(compare).to_be_visible()
+                expect(page.get_by_text("信息覆盖信号",exact=False)).to_be_visible()
                 before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
                 expect(before).to_have_text(["1.","2.","-","-"])

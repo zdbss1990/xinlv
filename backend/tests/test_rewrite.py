@@ -22,6 +22,9 @@ def key(value=None):
 
 class RewriteTest(unittest.TestCase):
     def setUp(self):
+        policy = patch.dict(os.environ, {"XINGLV_REWRITE_POLICY":"legacy"})
+        policy.start()
+        self.addCleanup(policy.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         database = patch.object(app, "DATABASE", os.path.join(directory.name, "rewrite.sqlite"))
@@ -537,6 +540,67 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(len(candidate["proposed"].splitlines()),8)
             self.assertEqual(self.action(client,run,"apply",0).status_code,409)
             self.assertEqual(client.get(self.doc).json()["version"],0)
+
+    def test_evaluated_draft_reorganized_candidate_and_fact_risk(self):
+        original = "\n".join(["- 负责 React 页面开发。","- 负责 React 接口联调。"])
+        response={"text":"- 负责 React 页面开发和接口联调。","evidence":["负责 React 页面开发。"],"concerns":[]}
+        async def model(_prompt,_source,emit):
+            emit(json.dumps(response,ensure_ascii=False))
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"更简洁"}
+            run=self.create(client)
+            result=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(result["state"],"pending")
+            self.assertEqual(len(result["proposed"].splitlines()),1)
+            reply=next(m for m in client.get("/api/chat/session/messages").json() if m["suggestion_id"]==run)
+            self.assertFalse(reply["evaluation"]["semantic_verified"])
+            response["text"]="- 独立主导 React 页面开发，提升 90%。"
+            risky=self.create(client)
+            result=client.get(f"/api/rewrite/session/suggestions/{risky}").json()
+            self.assertEqual(result["state"],"needs_review")
+            self.assertEqual(self.action(client,risky,"apply",0).status_code,409)
+            self.assertEqual(client.get(self.doc).json()["version"],0)
+            self.assertEqual(self.action(client,run,"apply",0).status_code,200)
+
+    def test_evaluated_pdf_layout_independent_of_content(self):
+        async def model(_prompt,source,emit):
+            self.assertIn("React",source)
+            emit(json.dumps({"text":"- 负责 React 页面开发和接口联调。","evidence":["负责 React 页面开发。"],"concerns":[]},ensure_ascii=False))
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model):
+            with fitz.open() as pdf:
+                page=pdf.new_page()
+                for i,line in enumerate(["项目经历","示例项目  2024.01-2024.06","项目业绩：","- 负责 React 页面开发。","- 负责 React 接口联调。"]):
+                    page.insert_text((40,45+22*i),line,fontname="china-s")
+                raw=pdf.tobytes()
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.pdf",raw)},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=next(x for x in client.get(self.doc).json()["sections"] if "React" in x["text"])
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"更简洁"}
+            run=self.create(client)
+            state=client.get(f"/api/rewrite/session/runs/{run}").json()
+            self.assertEqual(state["reason"],"PDF_LAYOUT_UNSAFE")
+            result=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(result["state"],"needs_review")
+            self.assertEqual(result["proposed"],"- 负责 React 页面开发和接口联调。")
+            self.assertEqual(self.action(client,run,"apply",0).status_code,409)
+            self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content,raw)
+
+    def test_rewrite_context_budget_full_source_and_optional_parent(self):
+        from context_engine import compact_reference, rewrite_messages
+        from model_gateway import ModelGatewayError
+        source="React 事实资料。"*1200
+        prompt="协议：输出JSON。\n"+json.dumps({"instruction":"保留事实","jd":None,"previous_draft":"旧稿"*8000},ensure_ascii=False)
+        with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"40000","XINGLV_MODEL_INPUT_BYTES":"10000"}):
+            messages=rewrite_messages(prompt,source)
+            self.assertIn(source,messages[0]["content"])
+            self.assertNotIn("previous_draft",messages[1]["content"])
+            self.assertIn("保留事实",messages[1]["content"])
+        with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"1000"}):
+            with self.assertRaises(ModelGatewayError): rewrite_messages(prompt,source)
+        self.assertEqual(compact_reference("甲\n甲\n乙"),"甲\n乙")
 
     def test_source_id_evidence_resolves_to_exact_text_and_rejects_unknown(self):
         from rewrite import rewrite_candidate
