@@ -464,7 +464,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     )
     prompt = (
         "按用户要求改写所选简历模块。只使用原文中已有的个人事实，岗位描述不是事实来源。"
-        "仅输出 JSON 对象。evidence 是原文逐字引用数组，concerns 只报告具体事实疑点。"
+        "仅输出 JSON 对象。concerns 只报告具体事实疑点。"
         "不编造数字、成果、技术、职责或事实，不输出代码围栏。"
         + writing_contract
         + "\n" + json.dumps({"instruction": instruction, "jd": jd}, ensure_ascii=False)
@@ -488,13 +488,14 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         prompt += (
             "\nJSON 字段为 text（按 ID 顺序逐行的正文字符串）、unit_ids（ID 数组）、"
             "evidence、concerns、metric_hints（对象）。text 每行是完整的新正文，"
+            "evidence 必须使用下方原文条目 ID 数组（例如 line-1），不要重新抄写原文。服务端将 ID 解析为原文引用。"
             "不含标题、固定行、空行、编号或标签前缀，程序会恢复这些内容。"
             f"本轮必须输出 {len(units)} 条正文，unit_ids 必须精确等于 {json.dumps(list(units))}；每项对应 text 的一行。"
             "用户要求补充量化依据时，每个没有数字且适合量化的业绩条目，在 metric_hints 留一条具体补证提示。"
             "其它情况输出空对象。原文已有的歧义保留原表达；不要在 concerns 重复原文已有的疑点。"
             "严格遵循 JSON 字段类型示例，示例内容和 ID 不可直接作为答案："
             '{"text":"第一条正文\\n第二条正文","unit_ids":["line-1","line-2"],'
-            '"evidence":["原文片段"],"concerns":[],"metric_hints":{}}。'
+            '"evidence":["line-1","line-2"],"concerns":[],"metric_hints":{}}。'
             "融合所有写作目标，保留每条有辨识度的技术及事实。"
             "只替换少量近义词不足以完成改写。\n"
             + json.dumps({key: source_lines[index][len(prefix):].strip()
@@ -502,7 +503,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         )
     else:
         prompt += (
-            "\n按顺序输出 text（完整改写）、evidence、concerns。"
+            "\n按顺序输出 text（完整改写）、evidence（原文逐字引用数组）、concerns。"
             "text 逐行对应原文，保留空行、条目数量、顺序和原始列表标记，逐字保留固定行。"
             "每个编号下直接写完整的新句子，不输出摘要或局部补丁。"
         )
@@ -524,7 +525,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
 
     try:
         asyncio.run(generate())
-        if capture is not None:
+        if capture is not None and template == RECOVERABLE_DRAFT_VERSION:
             failure = None
             try:
                 Candidate.model_validate_json(stream.raw)
@@ -553,12 +554,20 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             }
         if template != FREE_DRAFT_VERSION and (mismatch := structure_mismatch(original, candidate.text)):
             return "OUTPUT_" + mismatch[0], f"模型返回的结构或原文引用无法验证。{mismatch[1]}"
-        if any(not quote.strip() or quote not in original for quote in candidate.evidence):
+        if template >= 5 and template < FREE_DRAFT_VERSION:
+            # Resolve model-provided source IDs from the exact selection. Legacy exact quotations remain valid.
+            unit_sources = {key: source_lines[index][len(prefix):].strip()
+                            for key, (index, prefix) in units.items()}
+            candidate.evidence = list(dict.fromkeys(unit_sources.get(value, value) for value in candidate.evidence))
+        invalid_quotes = [quote for quote in candidate.evidence if not quote.strip() or quote not in original]
+        if invalid_quotes:
+            if capture is not None:
+                capture["issues"] = [{"code": "EVIDENCE_OUTSIDE_SELECTION", "quote": quote[:500]} for quote in invalid_quotes]
             return "OUTPUT_EVIDENCE_MISMATCH", "模型返回的结构或原文引用无法验证。建议引用的证据无法在原文中逐字定位，请重试。"
     except asyncio.CancelledError:
         return "CANCELLED", "已取消改写。"
     except ModelGatewayError as exc:
-        if capture is not None and stream.text:
+        if capture is not None and template == RECOVERABLE_DRAFT_VERSION and stream.text:
             return recover_draft(original, stream, capture, exc.code)
         return exc.code, exc.safe_message
     except (ValidationError, ValueError):
@@ -879,10 +888,10 @@ def _generate_rewrite(state):
     retry_count = 0
     attempt_instruction = instruction
     while True:
-        capture = {} if recoverable else None
+        capture = {}
         reason, result = rewrite_candidate(
             model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
-            **({"capture": capture} if recoverable else {}),
+            capture=capture,
             **({"template": row["prompt_template_version"]}
                if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
         )
@@ -912,16 +921,16 @@ def _generate_rewrite(state):
         with db() as conn:
             conn.execute("BEGIN IMMEDIATE")
             current = run_row(conn, run)
-            if capture is not None:
+            if current["status"] != "running" or current["generation"] != row["generation"]:
+                audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
+                return {}
+            if recoverable or retry_reason != "MODEL_REPLIED":
                 diagnostic = {"generation": row["generation"], "reason": retry_reason,
                               "source": model_input, "section_title": row["section_title"],
                               "review_codes": [item["code"] for item in findings], **capture}
                 conn.execute("""INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason)
                                 VALUES(?,?,'rewrite_diagnostic',?,'recorded',0,?)""",
                              (run, row["generation"], json.dumps(diagnostic), retry_reason))
-            if current["status"] != "running" or current["generation"] != row["generation"]:
-                audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
-                return {}
             try:
                 bound(conn, current)
             except HTTPException as exc:
@@ -949,7 +958,7 @@ def _generate_rewrite(state):
         if free_draft:
             attempt_instruction += "每个段落的引用应覆盖段内全部技术、职责和数据。"
         else:
-            attempt_instruction += "复核 ID 顺序与原条目格式。"
+            attempt_instruction += "复核 ID 顺序与原条目格式。evidence 直接使用本次输入的有效原文条目 ID，不重抄或改写引用。"
         if retry_reason in {"INSUFFICIENT_REWRITE", "NO_TEXT_CHANGE"}:
             attempt_instruction += (
                 "上一稿过于接近原文。逐条改变主句和信息顺序，例如把已交付的功能"

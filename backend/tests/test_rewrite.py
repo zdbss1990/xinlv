@@ -199,7 +199,7 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(client.get(doc).json()["version"], 0)
 
     def test_wait_restart_replay_and_race(self):
-        def revise_current(original, *_):
+        def revise_current(original, *_, **__):
             revised = "40% React" if original == "React 40%" else "React 40%"
             return "MODEL_REPLIED", Candidate(text=revised, evidence=[original], concerns=[])
 
@@ -237,7 +237,7 @@ class RewriteTest(unittest.TestCase):
 
     def test_revocation_blocks_late_worker_and_reviews_novel_facts(self):
         entered, release = threading.Event(), threading.Event()
-        def slow(*_):
+        def slow(*_, **__):
             entered.set()
             release.wait(5)
             return self.candidate()
@@ -479,6 +479,43 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("SUGGESTION_READY", replay.text)
             self.assertEqual(self.action(client, run, "apply", 0).status_code, 200)
             self.assertEqual(self.action(client, run, "undo", 1).status_code, 200)
+
+    def test_source_id_evidence_resolves_to_exact_text_and_rejects_unknown(self):
+        from rewrite import rewrite_candidate
+        original = "- 使用 React 开发页面。\n- 负责接口联调。"
+        payload = {"text":"基于 React 完成页面开发。\n完成接口联调。",
+                   "unit_ids":["line-1","line-2"],"evidence":["line-1","line-2"],"concerns":[]}
+        async def model(prompt, source, emit):
+            self.assertIn("evidence 必须使用", prompt)
+            emit(json.dumps(payload,ensure_ascii=False))
+        with patch("chat.stream_model_reply",model):
+            capture = {}
+            reason, candidate = rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture=capture)
+            self.assertEqual(reason,"MODEL_REPLIED")
+            self.assertEqual(candidate.evidence,["使用 React 开发页面。","负责接口联调。"])
+            self.assertEqual(candidate.text,"- 基于 React 完成页面开发。\n- 完成接口联调。")
+            payload["evidence"] = ["line-99"]
+            capture = {}
+            reason, _ = rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture=capture)
+            self.assertEqual(reason,"OUTPUT_EVIDENCE_MISMATCH")
+            self.assertEqual(capture["issues"][0]["quote"],"line-99")
+            self.assertIn("line-99",capture["raw"])
+            payload["evidence"] = ["其他项目"]
+            reason, _ = rewrite_candidate(original,"优化",None,lambda _:None,lambda:True,capture={})
+            self.assertEqual(reason,"OUTPUT_EVIDENCE_MISMATCH")
+
+    def test_strict_evidence_failure_diagnostics_and_original_unchanged(self):
+        async def model(_prompt,_source,emit):
+            emit('{"text":"40% React","unit_ids":["line-1"],"evidence":["invented citation"],"concerns":[]}')
+        with TestClient(app.app) as client, patch("chat.stream_model_reply",model):
+            self.upload(client)
+            run=self.create(client)
+            response=client.get(f"/api/rewrite/session/runs/{run}/diagnostics").json()
+            self.assertEqual(response["reason"],"OUTPUT_EVIDENCE_MISMATCH")
+            self.assertEqual(len(response["attempts"]),2)
+            self.assertEqual(response["attempts"][0]["issues"][0]["quote"],"invented citation")
+            self.assertEqual(response["attempts"][0]["source"],"React 40%")
+            self.assertEqual(client.get(self.doc).json()["version"],0)
 
     def test_protocol_retry_streams_a_new_generation_and_publishes_once(self):
         responses = iter([
