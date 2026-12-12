@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react'
-import { Button, Input, Select } from 'antd'
+import { Button, Checkbox, Input, Select, Tag } from 'antd'
 import { apiFetch } from '../../lib/api'
 
-type Entry = { status: string; actual?: string; log?: string; run_id?: string }
-type Case = { id: string; title: string; specs: string[]; modules: string[]; expected: string; files: string[]; group: string }
+type Entry = { status: string; actual?: string; log?: string; run_id?: string; duration_ms?: number; fingerprint?: string }
+type Case = { id: string; title: string; specs: string[]; modules: string[]; expected: string; files: string[]; group: string; environment: string; manual: boolean }
 type Board = { cases: Case[]; groups: string[]; active: string | null; running: Record<string, Entry>; latest: Record<string, Entry> }
 const labels: Record<string, string> = { queued: '待跑', running: '运行中', passed: '通过', failed: '失败', unverified: '未验证', stale: '需重测' }
+
+const statusColors: Record<string, string> = { queued: 'default', running: 'processing', passed: 'success', failed: 'error', unverified: 'warning', stale: 'orange' }
+const groupLabels: Record<string, string> = { quick: '快速检查', frontend: '前端', backend: '后端', accounts: '账号', http: 'HTTP', browser: '浏览器', external: '外部服务' }
+const environmentLabels: Record<string, string> = { isolated_local: '隔离本地测试', local_browser: '隔离浏览器', model: '真实模型', chrome_extension: 'Chrome 实机' }
+function StatusTag({ status = 'queued' }: { status?: string }) {
+  return <Tag color={statusColors[status] ?? 'default'}>{labels[status] ?? status}</Tag>
+}
 
 const routeLabels: Record<string, string> = {
   free_chat: '自由对话', resume_optimize: '简历优化',
@@ -113,30 +120,40 @@ export default function Acceptance() {
   const result = (board?.running[selected] ?? board?.latest[selected])
   const disabled = starting || Boolean(board?.active)
   return <main className="qa-board">
-    <header><div><h1>研发验收</h1><p>本地测试</p></div><a href={location.pathname}>返回工作台</a></header>
+    <header><div><h1>研发验收</h1><p>本地测试</p></div><Button href={location.pathname}>返回工作台</Button></header>
     {error && <p role="alert">{error}</p>}
     {board && <>
       <RoutePreview />
+      <section className="qa-summary" aria-label="验收状态总览">
+        {Object.entries(labels).map(([status,label]) => <div key={status}><span>{label}</span><strong>{board.cases.filter(item => (board.running[item.id]?.status ?? board.latest[item.id]?.status ?? 'queued') === status).length}</strong></div>)}
+      </section>
       <div className="qa-controls">
-        <button disabled={disabled} onClick={() => void run('all')}>运行全量回归</button>
-        <select aria-label="测试组" value={group} onChange={event => setGroup(event.target.value)}>
-          <option value="">全部用例</option>{board.groups.filter(key => key !== 'all').map(key => <option key={key}>{key}</option>)}
-        </select>
-        <button disabled={disabled || !group} onClick={() => void run(group)}>运行所选组</button>
-        <label><input type="checkbox" checked={watch} onChange={event => setWatch(event.target.checked)} />改动后自动补跑前端快速检查</label>
+        <Button type="primary" disabled={disabled} onClick={() => void run('all')}>运行全量回归</Button>
+        <Select aria-label="测试组" value={group} onChange={setGroup} options={[{value:'',label:'全部用例'},...board.groups.filter(key => key !== 'all').map(key => ({value:key,label:groupLabels[key] ?? key}))]} />
+        <Button disabled={disabled || !group} onClick={() => void run(group)}>运行所选组</Button>
+        <Checkbox checked={watch} onChange={event => setWatch(event.target.checked)}>改动后自动补跑前端快速检查</Checkbox>
       </div>
-      <table><thead><tr><th>用例</th><th>模块</th><th>状态</th><th>操作</th></tr></thead>
+      <div className="qa-table-wrap"><table><thead><tr><th>用例 / 规格</th><th>模块</th><th>状态</th><th>耗时</th><th>操作</th></tr></thead>
         <tbody>{board.cases.filter(item => !group || item.group === group).map(item => {
           const latest = board.running[item.id] ?? board.latest[item.id]
-          return <tr key={item.id}><td><button onClick={() => setSelected(item.id)}>{item.title}</button><small>{item.id}</small></td>
-            <td>{item.modules.join('、')}</td><td aria-live="polite">{labels[latest?.status ?? 'queued']}</td>
-            <td><button disabled={disabled} onClick={() => { setSelected(item.id); void run(item.id) }}>运行</button></td></tr>
-        })}</tbody></table>
-      {info && <section className="qa-detail" aria-label="测试详情"><h2>{info.title}</h2>
-        <p>规格　{info.specs.join('、')}</p><p>预期　{info.expected}</p>
-        <p>实际　{result?.actual ?? labels[result?.status ?? 'queued']}</p><p>文件　{info.files.join('、')}</p>
-        {result?.run_id && <p>运行　{result.run_id}</p>}
-        {result?.log && <pre aria-label="验收输出">{result.log}</pre>}
+          return <tr key={item.id} className={selected === item.id ? 'qa-selected' : undefined}><td><strong>{item.title}</strong><small>{item.id} · {item.specs.join(' / ')}</small></td>
+            <td>{item.modules.join('、')}</td><td aria-live="polite"><StatusTag status={latest?.status} /></td>
+            <td>{latest?.duration_ms == null ? '—' : `${(latest.duration_ms/1000).toFixed(2)} s`}</td>
+            <td><div className="qa-row-actions"><Button size="small" aria-label="详情" onClick={() => setSelected(item.id)}>详情</Button><Button size="small" aria-label="运行" disabled={disabled} onClick={() => { setSelected(item.id); void run(item.id) }}>运行</Button></div></td></tr>
+        })}</tbody></table></div>
+      {info && <section className="qa-detail" aria-label="测试详情">
+        <div className="qa-detail-heading"><h2>{info.title}</h2><StatusTag status={result?.status}/></div>
+        <dl className="qa-metadata">
+          <dt>用例 ID</dt><dd>{info.id}</dd><dt>关联规格</dt><dd>{info.specs.join('、')}</dd>
+          <dt>环境</dt><dd>{environmentLabels[info.environment] ?? info.environment}{info.manual ? ' · 单独触发' : ''}</dd>
+          <dt>预期</dt><dd>{info.expected}</dd><dt>实际</dt><dd>{result?.actual ?? '尚无执行结果'}</dd>
+          <dt>测试文件</dt><dd>{info.files.join('、')}</dd>
+          {result?.run_id && <><dt>运行 ID</dt><dd>{result.run_id}</dd></>}
+          {result?.duration_ms != null && <><dt>耗时</dt><dd>{result.duration_ms} ms</dd></>}
+        </dl>
+        {result?.status === 'stale' && <p className="muted">以下是旧版本执行证据，代码已变化，不能作为当前版本通过依据。</p>}
+        <h3>自动化测试输出</h3>
+        {result?.log ? <pre aria-label="验收输出">{result.log}</pre> : <p className="qa-output-empty">{result?.status === 'running' ? '运行中，完成后显示真实输出。' : '暂无测试进程输出。'}</p>}
       </section>}
     </>}
   </main>

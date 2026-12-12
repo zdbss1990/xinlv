@@ -362,3 +362,8 @@ Ant Design 单行 Input/Select/Cascader 统一 20px 文本行高，输入内层�
 - `python backend/tests/route_preview_acceptance.py`：8 条真实本地字符路由样例通过，旧 Tag 422。
 - `CHROMIUM_PATH=/tmp/chromium XINGLV_UI_EVIDENCE=docs/images/ui-design/evidence-v5 python backend/tests/workspace_browser.py`：实际 Chromium 通过，覆盖模式切换、选点、通勤字段、窄屏、附件和旧路线详情重复打开；外部地图与模型均用隔离夹具，不代表真实外部服务成功。
 - 无数据库迁移。若回滚代码，已结束的旧独立任务保持结束，不会自动再次查询地图；历史数据仍可查看。
+
+## QA-UI-02 用户界面与研发证据隔离
+基线：`1683577f86390c5d72e76fd42dd155e96582d01c`。普通聊天取消「查看运行明细」及其模型输入/原始响应文本框；保留用户可操作的改写建议、原文依据、确认、撤销、继续优化。原有归属鉴权的诊断接口和数据保留，不将个人资料转发到研发验收。研发验收页使用现有 API 实际结果显示用例 ID、规格、模块、环境、状态、耗时、预期、实际、测试路径、运行 ID 和进程日志。无输出显示暂无证据，旧结果标需重测；无自动生成成功记录。本轮不改 API、业务流程或数据库。后续节点评审见 [Agent Context 节点规划](Xinglv-Agent-Context-Node-Plan.md)。
+
+实际验证：前端构建及 6 项单测通过；`CHROMIUM_PATH=/tmp/chromium python backend/tests/workspace_browser.py`（隔离历史投影及地图/模型夹具）通过；`CHROMIUM_PATH=/tmp/chromium python backend/tests/account_browser.py`（真实本地隔离账户、实际 OWN-PDF 五步输出）通过。真实外部模型未重新执行。

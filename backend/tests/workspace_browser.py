@@ -324,6 +324,22 @@ with sync_playwright() as playwright:
                     page.wait_for_function("window.mapFixture?.lines>1")
                     details.get_by_role("button",name=re.compile(r"关\s*闭")).click()
                     print("PASS: 旧通勤路线历史首次及重复打开（隔离历史/SDK夹具）")
+                    # UI-only historical rewrite projection, not a generated model result.
+                    def history_with_diagnostics(route):
+                        if route.request.method != "GET":
+                            return route.continue_()
+                        response = route.fetch()
+                        if not response.ok:
+                            return route.fulfill(response=response)
+                        messages = response.json()
+                        messages.append({"id":"qa-diagnostic-view","role":"assistant","text":"测试：已保留可核对段落","rewrite_run":"qa-isolated-run","rewrite_status":"succeeded"})
+                        route.fulfill(response=response,json=messages)
+                    page.route("**/api/chat/*/messages",history_with_diagnostics)
+                    page.reload()
+                    expect(page.get_by_text("测试：已保留可核对段落",exact=True)).to_be_visible()
+                    expect(page.get_by_text("查看运行明细",exact=True)).to_have_count(0)
+                    expect(page.get_by_text("模型原始回复",exact=True)).to_have_count(0)
+                    print("PASS: QA-UI-02 普通聊天保留业务回复，移除研发诊断（历史投影夹具）")
                     print("PASS: 岗位筛选、通勤、附件视觉状态、窄屏及消息锚点")
                     print("PASS: 单模式下拉、切换面板刷新恢复、真实暂停续跑、终态回到发送（受控模型夹具）")
             finally:

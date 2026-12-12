@@ -9,7 +9,7 @@ import { Bike, Car, ChevronDown, FileText, MapPin, CircleDot, Pause, Play, Send,
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobResultCard } from '../jobs/Jobs'
-import { rewriteRequest, type SuggestionAction } from '../resumes/rewriteApi'
+import { type SuggestionAction } from '../resumes/rewriteApi'
 import { diffCharacters } from './rewriteDiff'
 import { activeChatStates, skills, structuredRequestText, type ChatControl, type Session, type Skill, type Slots } from './conversation'
 
@@ -242,50 +242,6 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   </ul>
 }
 
-type RewriteDiagnostic = {
-  section_id: string
-  source_version: number
-  reason: string
-  attempts: {
-    generation: number
-    reason: string
-    source: string
-    raw?: string
-    parsed_text?: string
-    issues?: { paragraph?: number; code: string }[]
-    kept?: string[]
-  }[]
-}
-
-function RewriteRunDetails({ sessionId, run }: { sessionId: string; run: string }) {
-  const [diagnostic, setDiagnostic] = useState<RewriteDiagnostic>()
-  const [error, setError] = useState('')
-  return <details onToggle={event => {
-    if (event.currentTarget.open) void rewriteRequest<RewriteDiagnostic>(
-      `${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(run)}/diagnostics`,
-    ).then(data => { setDiagnostic(data); setError('') })
-      .catch(() => setError('无法读取本次运行明细。'))
-  }}>
-    <summary>查看运行明细</summary>
-    <p>Run ID · {run}</p>
-    {error && <p role="alert">{error}</p>}
-    {diagnostic && <>
-      <p>选区 {diagnostic.section_id} · 源版本 {diagnostic.source_version} · {diagnostic.reason}</p>
-      {!diagnostic.attempts.length && <p>本次运行没有可用的逐次记录。</p>}
-      {diagnostic.attempts.map(attempt => <details key={attempt.generation}>
-        <summary>第 {attempt.generation} 次 · {attempt.reason}</summary>
-        {attempt.issues?.map((issue, index) => <p key={index}>
-          {issue.paragraph ? `第 ${issue.paragraph} 段 · ` : ''}{issue.code}
-        </p>)}
-        <label>模型输入<textarea readOnly rows={4} value={attempt.source} /></label>
-        <label>模型原始回复<textarea readOnly rows={4} value={attempt.raw ?? ''} /></label>
-        <label>已解析正文<textarea readOnly rows={4} value={attempt.parsed_text ?? ''} /></label>
-        <label>保留段落<textarea readOnly rows={4} value={attempt.kept?.join('\n') ?? ''} /></label>
-      </details>)}
-    </>}
-  </details>
-}
-
 function RewriteReply({ message, settle, continueRewrite }: {
   message: Session['messages'][number]
   settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
@@ -516,8 +472,6 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <div className="job-result-list">{jobs.filter(job => message.jobIds?.includes(job.id)).map(job => <JobResultCard key={job.id} job={job} open={() => openJob(job)}/>)}</div>}
           {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} />}
-          {message.role === 'assistant' && message.rewrite_run &&
-            <RewriteRunDetails sessionId={session.id} run={message.rewrite_run} />}
           {message.map_route && <RouteCard result={message.map_route}/>}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],

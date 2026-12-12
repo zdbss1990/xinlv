@@ -617,7 +617,7 @@
 .qa-board { max-width: 1060px; margin: 0 auto; padding: 28px; color: #172333; }
 .qa-board header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .qa-board h1 { font-size: 24px; font-weight: 700; }
-.qa-board header a, .qa-board button { color: #1954ed; }
+.qa-board header a { text-decoration: none; }
 .qa-board button:disabled { opacity: .5; cursor: default; }
 .qa-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin: 16px 0; }
 .qa-controls select { border: 1px solid #cfd8e8; border-radius: 6px; padding: 5px 8px; }
@@ -937,3 +937,22 @@ body { font-size:12px; }
 .location-region-hint { position:absolute; top:12px; left:12px; right:56px; z-index:2; background:white; border:1px solid var(--color-line); border-radius:6px; padding:8px; }
 .route-detail-summary { display:grid; gap:6px; padding:12px; margin-bottom:12px; background:#f7f9fc; border-radius:6px; overflow-wrap:anywhere; }
 .route-detail-summary strong { font-size:16px; color:var(--color-brand); }
+
+
+/* QA-UI-02: local development evidence, separate from customer chat. */
+.qa-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(92px,1fr)); gap:8px; }
+.qa-summary > div { display:flex; flex-direction:column; gap:4px; padding:12px; border:1px solid #e3eaf4; border-radius:6px; background:#fff; }
+.qa-summary strong { font-size:20px; font-variant-numeric:tabular-nums; }
+.qa-controls .ant-select { min-width:130px; }
+.qa-table-wrap { overflow:auto; border:1px solid #e3eaf4; border-radius:6px; }
+.qa-board table { min-width:680px; font-size:12px; }
+.qa-board th { background:#f5f7fb; font-weight:600; }
+.qa-selected { background:#edf3ff; }
+.qa-row-actions,.qa-detail-heading { display:flex; align-items:center; gap:8px; }
+.qa-detail-heading { justify-content:space-between; }
+.qa-metadata { display:grid; grid-template-columns:100px minmax(0,1fr); gap:8px 12px; margin:16px 0; font-size:12px; }
+.qa-metadata dt { color:#52627a; }
+.qa-metadata dd { margin:0; overflow-wrap:anywhere; }
+.qa-detail h3 { font-weight:600; margin:12px 0 8px; }
+.qa-output-empty { padding:16px; background:#f5f7fb; border-radius:6px; color:#52627a; }
+.qa-detail pre { font-size:12px; line-height:1.65; border:1px solid #e3eaf4; border-radius:6px; }

@@ -128,7 +128,12 @@ with sync_playwright() as p:
                         case.get_by_role("button", name="运行", exact=True).click()
                         case.get_by_text("通过", exact=True).wait_for(timeout=30000)
                         page.locator('pre[aria-label="验收输出"]').get_by_text("OWN-PDF 5/5", exact=False).wait_for()
-                        print("QA-01 Chromium: 面板启动 OWN-PDF 并展示实际五步验收证据。")
+                        detail = page.get_by_role("region", name="测试详情")
+                        detail.get_by_text("自动化测试输出", exact=True).wait_for()
+                        detail.get_by_text("OWN-PDF", exact=True).wait_for()
+                        detail.get_by_text("退出码 0", exact=True).wait_for()
+                        detail.get_by_text("隔离本地测试", exact=True).wait_for()
+                        print("QA-UI-02 Chromium: 面板启动 OWN-PDF，展示实际五步证据、用例 ID、环境及退出码。")
                     finally:
                         browser.close()
                 finally:
