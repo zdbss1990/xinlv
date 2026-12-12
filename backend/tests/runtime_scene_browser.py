@@ -1,0 +1,114 @@
+"""Isolated Chromium regression for actual rewrite candidate projection and approval."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from unittest.mock import patch
+
+import fitz
+import httpx
+import uvicorn
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import app
+from rewrite import editable_units
+
+try:
+    from playwright.sync_api import expect, sync_playwright
+except ImportError:
+    raise SystemExit(77)
+
+frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
+
+
+async def model(_prompt, source, emit):
+    revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace("负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
+    units = editable_units(source)
+    emit(json.dumps({"text": "\n".join(revised.splitlines()[index][len(prefix):].strip() for index,prefix in units.values()),
+                     "unit_ids":list(units),"evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
+
+
+def sock():
+    s=socket.socket()
+    s.bind(("127.0.0.1",0))
+    return s
+
+
+with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as api, sock() as ui:
+    chrome = Path(os.getenv("CHROMIUM_PATH") or p.chromium.executable_path)
+    vite = frontend / "node_modules/vite/bin/vite.js"
+    if not chrome.is_file() or not vite.is_file():
+        raise SystemExit(77)
+    port = ui.getsockname()[1]
+    ui.close()
+    url = f"http://127.0.0.1:{port}"
+    server = uvicorn.Server(uvicorn.Config(app,log_level="warning"))
+    with patch("app.DATABASE",str(Path(folder)/"runtime.sqlite")), patch("chat.stream_model_reply",model):
+        thread=threading.Thread(target=server.run,kwargs={"sockets":[api]},daemon=True)
+        thread.start()
+        web=subprocess.Popen(["node",str(vite),"--host","127.0.0.1","--port",str(port),"--strictPort"],cwd=frontend,
+                             env={**os.environ,"XINGLV_DEV_API_PORT":str(api.getsockname()[1])})
+        try:
+            deadline=time.monotonic()+20
+            while True:
+                try:
+                    if httpx.get(url+"/api/auth/me",timeout=.5,trust_env=False).status_code==401:break
+                except httpx.TransportError:pass
+                if time.monotonic()>deadline:raise AssertionError("server not ready")
+                time.sleep(.1)
+            with p.chromium.launch(executable_path=str(chrome),args=["--no-sandbox","--no-zygote","--disable-gpu"]) as browser:
+                page=browser.new_page(viewport={"width":1440,"height":900})
+                registered=page.request.post(url+"/api/auth/register",data={"username":"rt-browser","password":"isolated-test-password"},
+                                             headers={"Origin":url,"X-Xinglv-Request":"1"})
+                assert registered.status==201,registered.text()
+                csrf=registered.json()["csrf_token"]
+                def headers():
+                    return {"Origin":url,"X-Xinglv-Request":"1","X-CSRF-Token":csrf,"Idempotency-Key":str(uuid.uuid4())}
+                with page.expect_response(lambda r:r.url.endswith("/api/sessions") and r.status==201) as session_response:
+                    page.goto(url)
+                session=session_response.value.json()["session_id"]
+                expect(page.locator(".composer")).to_be_visible()
+                with fitz.open() as doc:
+                    pdf=doc.new_page()
+                    for i,line in enumerate(["项目经历","示例项目  2024.01-2024.06","项目业绩：","1. 使用 React 开发前端页面。","2. 负责接口联调工作。","- 使用 CSS 完成页面布局。","- 维护项目版本。"]):
+                        pdf.insert_text((40,45+i*22),line,fontname="china-s")
+                    raw=doc.tobytes()
+                # Actual upload and run APIs, then real workbench projection and UI confirmation.
+                uploaded=page.request.post(url+"/api/uploads?session_id="+session,headers=headers(),
+                                           multipart={"file":{"name":"scenario.pdf","mimeType":"application/pdf","buffer":raw}})
+                assert uploaded.ok,uploaded.text()
+                source=uploaded.json()["id"]
+                doc_path=f"/api/rewrite/{session}/sources/{source}"
+                page.wait_for_function("async path => (await fetch(path)).ok",arg=doc_path)
+                section=next(r for r in page.request.get(url+doc_path).json()["sections"] if "接口联调" in r["text"])
+                created=page.request.post(url+f"/api/rewrite/{session}/runs",headers=headers(),data={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"突出个人贡献","shortcut_ids":["highlight_results"]})
+                assert created.status==202,created.text()
+                run=created.json()["run_id"]
+                suggestion_path=f"/api/rewrite/{session}/suggestions/{run}"
+                page.wait_for_function("async path => {const r=await fetch(path);return r.ok && (await r.json()).state==='pending'}",arg=suggestion_path)
+                page.reload()
+                compare=page.locator(".rewrite-comparison")
+                expect(compare).to_be_visible()
+                before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
+                after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
+                expect(before).to_have_text(["1.","2.","-","-"])
+                expect(after).to_have_text(["1.","2.","-","-"])
+                if evidence := os.getenv("XINGLV_RT_EVIDENCE"):
+                    compare.screenshot(path=str(Path(evidence)/"scenario-01-comparison.png"),animations="disabled")
+                page.get_by_role("button",name="确认替换",exact=True).click()
+                expect(page.get_by_text("已应用 · v1",exact=True)).to_be_visible()
+                page.get_by_role("button",name="撤销",exact=True).click()
+                expect(page.get_by_text("已撤销 · v2",exact=True)).to_be_visible()
+                assert page.request.get(url+doc_path+"/pdf/2").body()==raw
+                print("RT-SCENE-BROWSER PASS: real Chromium comparison markers, confirmation, undo; actual API + controlled model")
+        finally:
+            web.terminate()
+            web.wait(timeout=10)
+            server.should_exit=True
+            thread.join(timeout=10)

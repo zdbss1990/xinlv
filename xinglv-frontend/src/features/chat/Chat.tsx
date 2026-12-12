@@ -30,7 +30,7 @@ function cleanReplyLine(line: string) {
   return line.trim().replace(/^#{1,3}\s*/, '').replace(/^\*\*(.*?)\*\*$/, '$1').trim()
 }
 const orderedMarker = /^((?:\d+[.、)）．]|[一二三四五六七八九十]+[、.]))\s*/
-const unorderedMarker = /^(?:[-*]\s+|[•●▪·◦]\s*)/
+const unorderedMarker = /^(?:[-*]\s+|[•●▪·◦‣○■□]\s*)/
 
 function parseReplyBlocks(lines: string[]): ReplyBlock[] {
   const blocks: ReplyBlock[] = []
@@ -187,13 +187,14 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
     const before = lines(original)
     const after = lines(revised)
     const read = (value = '') => {
+      const indent = (value.match(/^[ \t]*/)?.[0] ?? '').replace(/\t/g, '    ').length
       const line = value.trim()
       const ordered = orderedMarker.exec(line)?.[0]
       const marker = ordered ?? unorderedMarker.exec(line)?.[0]
       const list = ordered ? 'ol' : marker ? 'ul' : undefined
       const heading = cleanReplyLine(line)
       const isHeading = !marker && (replyHeadings.has(heading.replace(/[：:]$/, '')) || /^#{1,6}\s/.test(line))
-      return { marker, list, heading: isHeading, text: marker ? line.slice(marker.length) : isHeading ? heading : line }
+      return { marker, list, indent, heading: isHeading, text: marker ? line.slice(marker.length) : isHeading ? heading : line }
     }
     return Array.from({ length: Math.max(before.length, after.length) }, (_, index) => {
       const left = read(before[index])
@@ -219,7 +220,7 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
           while (lines[end]?.list === line.list) end++
           const List = line.list === 'ol' ? 'ol' : 'ul'
           return <List key={index} role="list" className="rewrite-list" style={{ gridRow: 'span ' + (end - index) }}>
-            {lines.slice(index, end).map((item, offset) => <li key={offset} className="rewrite-list-line">
+            {lines.slice(index, end).map((item, offset) => <li key={offset} className="rewrite-list-line" style={{ paddingInlineStart: Math.min(item.indent, 20) * 4 }}>
               <span className="rewrite-list-marker">{item.marker?.trim()}</span><span>{content(item)}</span>
             </li>)}
           </List>

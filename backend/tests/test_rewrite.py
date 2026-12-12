@@ -639,6 +639,75 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(model.call_args.args[2], "React engineer")
             model.assert_called_once()
 
+    def test_runtime_scenario_one_lists_restart_and_apply(self):
+        from agent_runtime import rewrite_graph
+        self.assertTrue({"prepare", "generate", "validate_publish"} <= set(rewrite_graph().get_graph().nodes))
+        with fitz.open() as pdf:
+            page = pdf.new_page()
+            for index, line in enumerate(["项目经历", "示例项目  2024.01-2024.06", "项目业绩：",
+                                          "1. 使用 React 开发前端页面。", "2. 负责接口联调工作。",
+                                          "- 使用 CSS 完成页面布局。", "- 维护项目版本。"]):
+                page.insert_text((40, 45 + index * 22), line, fontname="china-s")
+            original_pdf = pdf.tobytes()
+
+        calls = []
+        async def model(prompt, source, emit):
+            calls.append(source)
+            self.assertIn("unit_ids", prompt)
+            revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace(
+                "负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
+            units = editable_units(source)
+            emit(json.dumps({"text":"\n".join(revised.splitlines()[index][len(prefix):].strip()
+                                                 for index,prefix in units.values()),
+                             "unit_ids":list(units),"evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
+
+        with patch("chat.stream_model_reply", model):
+            with TestClient(app.app) as client:
+                source = client.post("/api/uploads?session_id=session", files={"file":("resume.pdf",original_pdf)},headers=key()).json()["id"]
+                doc = f"/api/rewrite/session/sources/{source}"
+                section = next(s for s in client.get(doc).json()["sections"] if "接口联调" in s["text"])
+                self.request = {"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,
+                                "text":"突出个人贡献，保持列表结构","shortcut_ids":["highlight_results"]}
+                run = self.create(client)
+                candidate = client.get(f"/api/rewrite/session/suggestions/{run}").json()
+                self.assertEqual(candidate["state"],"pending",candidate)
+                self.assertTrue(same_structure(calls[0],candidate["proposed"]))
+                self.assertEqual(client.get(doc).json()["version"],0)
+            with TestClient(app.app) as client:
+                self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["proposed"],candidate["proposed"])
+                self.assertEqual(len(calls),1)
+                command=key()
+                applied=self.action(client,run,"apply",0,command)
+                self.assertEqual(applied.status_code,200,applied.text)
+                self.assertEqual(self.action(client,run,"apply",0,command).json(),applied.json())
+                self.assertEqual(applied.json()["version"],1)
+                revised_pdf = client.get(doc+"/pdf/1").content
+                if evidence_dir := os.getenv("XINGLV_RT_EVIDENCE"):
+                    from pathlib import Path
+                    folder = Path(evidence_dir)
+                    folder.mkdir(parents=True,exist_ok=True)
+                    for name, payload in (("scenario-01-original", original_pdf), ("scenario-01-revised", revised_pdf)):
+                        with fitz.open(stream=payload,filetype="pdf") as evidence:
+                            evidence[0].get_pixmap(matrix=fitz.Matrix(1,1),clip=fitz.Rect(20,25,560,215)).save(folder / (name+".png"))
+                with fitz.open(stream=revised_pdf,filetype="pdf") as rendered:
+                    body=rendered[0].get_text()
+                    for line in ("1. 基于 React 开发页面。","2. 负责接口联调。","- 使用 CSS 实现布局。","- 维护项目版本。"):
+                        self.assertIn(line,body)
+                self.assertEqual(self.action(client,run,"undo",1).json()["version"],2)
+                self.assertEqual(client.get(doc+"/pdf/2").content,original_pdf)
+                self.assertEqual(len(calls),1)
+        print("RT-SCENE-01 PASS: ordered/unordered structure, persisted candidate, restart, replay apply, PDF and undo; controlled model")
+
+    def test_runtime_list_contract_rejects_missing_marker_or_indent(self):
+        original = "1. 第一项\n  - 第二项\n2. 第三项"
+        candidate = Candidate(text="第一项改写\n第二项改写\n第三项改写", evidence=["第一项"], concerns=[],
+                              unit_ids=list(editable_units(original)))
+        self.assertEqual(assemble_candidate(original,candidate),"1. 第一项改写\n  - 第二项改写\n2. 第三项改写")
+        self.assertFalse(same_structure(original,"1. 第一项\n- 第二项\n2. 第三项"))
+        self.assertFalse(same_structure(original,"1. 第一项\n  - 第二项\n3. 第三项"))
+        self.assertFalse(same_structure(original,"1. 第一项\n2. 第三项"))
+        self.assertIsNone(assemble_candidate(original,candidate.model_copy(update={"text":"第一项\n- 第二项\n第三项"})))
+
     def test_education_resume_document_endpoint_does_not_500(self):
         with TestClient(app.app) as client:
             with fitz.open() as pdf:

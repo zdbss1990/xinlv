@@ -202,7 +202,7 @@ def split_jd(text):
 
 JSON_KEY = re.compile(r'\s*"([a-z_]+)"\s*:\s*')
 TEXT_FRAGMENT = re.compile(r'(?:[^"\\\x00-\x1f]+|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))+')
-LIST_PREFIX = re.compile(r'^(\d+[.、)）．]|[一二三四五六七八九十]+[、.]|[-*](?=\s)|[•●▪·◦])\s*')
+LIST_PREFIX = re.compile(r'^[ \t]*(\d+[.、)）．]|[一二三四五六七八九十]+[、.]|[-*](?=\s)|[•●▪·◦‣○■□])\s*')
 FIXED_LINE = re.compile(
     r'^(?:#{1,6}\s|(?:公司(?:名称)?|岗位(?:名称)?|职位|工作时间|任职时间|项目名称)\s*[:：]|'
     r'(?:内容|业绩|工作内容|工作描述|工作职责|工作业绩|项目描述|项目业绩|项目职责|项目成果|技术栈|主要职责|主要成果)\s*[:：]?$)'
@@ -280,7 +280,7 @@ def editable_units(original):
         if not line.strip() or FIXED_LINE.match(line.strip()) or DATE_COLUMN.fullmatch(line.strip()):
             continue
         prefix = LIST_PREFIX.match(line) or BODY_LABEL.match(line)
-        units[f"line-{index + 1}"] = (index, prefix[0] if prefix else "")
+        units[f"line-{index + 1}"] = (index, prefix[0] if prefix else line[:len(line)-len(line.lstrip(" \t"))])
     return units
 
 
@@ -331,11 +331,13 @@ class CandidateTextStreamer:
 
 
 def structure_mismatch(original, proposed):
-    before = original.strip().splitlines()
-    after = proposed.strip().splitlines()
+    before = original.strip("\r\n").splitlines()
+    after = proposed.strip("\r\n").splitlines()
     if len(before) != len(after):
         return "LINE_COUNT", f"原文有 {len(before)} 行，建议有 {len(after)} 行。请检查是否合并或遗漏了正文段落或列表条目。"
     for index, (source, target) in enumerate(zip(before, after), start=1):
+        if source[:len(source)-len(source.lstrip(" \t"))] != target[:len(target)-len(target.lstrip(" \t"))]:
+            return "LIST_INDENT", f"第 {index} 行缩进发生变化。"
         source, target = source.strip(), target.strip()
         label = BODY_LABEL.match(source)
         if label and not target.startswith(label[0]):
@@ -346,7 +348,7 @@ def structure_mismatch(original, proposed):
         if fixed and source != target:
             return "FIXED_LINE", f"第 {index} 行的固定标题或简历信息发生变化。"
         source_marker, target_marker = LIST_PREFIX.match(source), LIST_PREFIX.match(target)
-        if (source_marker[1] if source_marker else None) != (target_marker[1] if target_marker else None):
+        if (source_marker[0] if source_marker else None) != (target_marker[0] if target_marker else None):
             return "LIST_MARKER", f"第 {index} 行的列表编号或项目符号发生变化。"
         if target_marker and not target[target_marker.end():]:
             return "EMPTY_ITEM", f"第 {index} 行的列表正文为空。"
@@ -769,7 +771,8 @@ def logical_draft_source(section, sections):
 
 
 
-def execute(run):
+def _prepare_rewrite(state):
+    run = state["run_id"]
     from app import db
 
     started = time.monotonic()
@@ -777,12 +780,12 @@ def execute(run):
         conn.execute("BEGIN IMMEDIATE")
         row = run_row(conn, run)
         if row["status"] != "queued":
-            return
+            return {}
         try:
             filename, _, source_sections, section = bound(conn, row)
         except HTTPException as exc:
             fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
-            return
+            return {}
         shortcut_ids = json.loads(row["shortcut_ids"])
         directives = SHORTCUT_TEMPLATES[row["prompt_template_version"]]
         manual_instruction, inline_jd = split_jd(row["instruction"])
@@ -798,7 +801,7 @@ def execute(run):
             row = run_row(conn, run)
             audit(conn, row, "load_evidence", "waiting_input", started, trigger_reason="JD_REQUIRED")
             checkpoint(conn, row, "waiting_input", "load_evidence", "JD_REQUIRED")
-            return
+            return {}
         instructions = [directives[item] for item in shortcut_ids if item != "tailor_to_job" or mode == "targeted"]
         if row["jd_action"] == "continue_general":
             instructions.append("用户已确认改为通用优化。只执行下面要求中的通用写作部分，忽略岗位定向要求。")
@@ -825,6 +828,16 @@ def execute(run):
                     "上一稿只供参照，事实及证据仍须来自本次选区。\n"
                     + json.dumps(parent["proposed"][:4000], ensure_ascii=False)
                 )
+    return {"prepared": {"row": dict(row), "filename": filename, "section": section, "shortcut_ids": shortcut_ids, "instruction": instruction, "mode": mode, "jd": jd, "original": original, "model_input": model_input, "boundaries": boundaries, "recoverable": recoverable}}
+
+
+def _generate_rewrite(state):
+    from app import db
+    run = state["run_id"]
+    prepared = state["prepared"]
+    row, shortcut_ids, instruction, jd, mode, model_input, boundaries, recoverable = (
+        prepared[k] for k in ("row", "shortcut_ids", "instruction", "jd", "mode", "model_input", "boundaries", "recoverable")
+    )
     started = time.monotonic()
     def is_active():
         with db() as conn:
@@ -847,7 +860,8 @@ def execute(run):
 
     retryable = {
         "OUTPUT_SCHEMA_INVALID", "OUTPUT_PROTOCOL_MISMATCH", "OUTPUT_UNIT_MISMATCH",
-        "OUTPUT_EVIDENCE_MISMATCH", "OUTPUT_FIXED_LINE", "OUTPUT_LINE_COUNT", "MODEL_OUTPUT_TRUNCATED",
+        "OUTPUT_EVIDENCE_MISMATCH", "OUTPUT_FIXED_LINE", "OUTPUT_LINE_COUNT", "OUTPUT_LIST_MARKER",
+        "OUTPUT_LIST_INDENT", "OUTPUT_BLANK_LINE", "OUTPUT_EMPTY_ITEM", "MODEL_OUTPUT_TRUNCATED",
         "MODEL_STREAM_INCOMPLETE",
     }
     findings = []
@@ -870,6 +884,8 @@ def execute(run):
                 result.text = "\n".join(before if before in protected else after
                                         for before, after in zip(original_lines, revised_lines))
         findings = []
+        if reason == "MODEL_REPLIED" and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
+            reason, result = "OUTPUT_UNIT_MISMATCH", mismatch[1]
         if reason == "MODEL_REPLIED":
             review = free_draft_findings if free_draft else review_findings
             findings = review(model_input, result, shortcut_ids)
@@ -894,13 +910,13 @@ def execute(run):
                              (run, row["generation"], json.dumps(diagnostic), retry_reason))
             if current["status"] != "running" or current["generation"] != row["generation"]:
                 audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
-                return
+                return {}
             try:
                 bound(conn, current)
             except HTTPException as exc:
                 audit(conn, row, "generate_candidate", "source_changed", started)
                 fail(conn, row, str(exc.detail), "简历来源或版本已变化，请重新选择。")
-                return
+                return {}
             audit(conn, row, "generate_candidate", retry_reason.lower(), started,
                   first_delta_ms=first_delta_ms, retry_count=retry_count,
                   prompt_template_version=row["prompt_template_version"])
@@ -935,19 +951,32 @@ def execute(run):
             attempt_instruction += "上一稿没有缩短。删去重复修饰和冗余背景，使用主动动词，正文须比原文更短。"
         if any(item["code"] == "CONTRIBUTION_TARGET_MISSED" for item in findings):
             attempt_instruction += "上一稿重复使用‘本人’，应以有依据的具体职责、对象和做法体现贡献。"
+    return {"generated": {"row": dict(row), "reason": reason, "result": result, "findings": findings, "unchanged": unchanged, "free_draft": free_draft}}
+
+
+def _publish_rewrite(state):
+    from app import db
+    run = state["run_id"]
+    prepared, generated = state["prepared"], state["generated"]
+    row, reason, result, findings, unchanged, free_draft = (
+        generated[k] for k in ("row", "reason", "result", "findings", "unchanged", "free_draft")
+    )
+    filename, section, shortcut_ids, original, model_input, boundaries = (
+        prepared[k] for k in ("filename", "section", "shortcut_ids", "original", "model_input", "boundaries")
+    )
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)
         if current["status"] != "running" or current["generation"] != row["generation"]:
-            return
+            return {}
         try:
             bound(conn, current)
         except HTTPException as error:
             fail(conn, current, str(error.detail), "简历来源或版本已变化，请重新选择。")
-            return
+            return {}
         if reason != "MODEL_REPLIED":
             fail(conn, row, reason, result)
-            return
+            return {}
         if not unchanged and not findings:
             try:
                 if free_draft and (boundaries or model_input != rewrite_source(section, filename, row["prompt_template_version"])):
@@ -982,6 +1011,12 @@ def execute(run):
         checkpoint(conn, row, status, "publish_suggestion", reason, evidence=result.evidence, review_findings=findings,
                    metric_hints=metric_hints, paragraph_evidence=result.paragraph_evidence,
                    **({"comparison_before": model_input} if model_input != original else {}))
+    return {}
+
+
+def execute(run):
+    from agent_runtime import rewrite_graph
+    rewrite_graph().invoke({"run_id": run})
 
 
 @router.get("/{session}/sources/{source}")
@@ -1049,7 +1084,7 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
         existing = replay(conn, scope, key, fingerprint)
         if existing:
             return existing
-        _, linked, sections, _ = load_document(conn, session, body.source_id)
+        filename, linked, sections, _ = load_document(conn, session, body.source_id)
         section = selected_section(sections, body.section_id)
         if not section["confirmed"] and not body.confirmed:
             raise HTTPException(422, "SECTION_CONFIRMATION_REQUIRED")
@@ -1065,8 +1100,10 @@ def create_run(session: str, body: RewriteRequest, background: BackgroundTasks, 
                 jd = parent["jd"]
         if body.fit_to_pdf and not body.parent_suggestion:
             raise HTTPException(422, "PARENT_SCOPE_MISMATCH")
-        template = (RECOVERABLE_DRAFT_VERSION if FREE_DRAFT_GOALS.intersection(shortcut_ids) and not body.fit_to_pdf
-                    else PROMPT_TEMPLATE_VERSION)
+        logical_source = rewrite_source(section, filename, PROMPT_TEMPLATE_VERSION)
+        preserve_structure = len(logical_source.splitlines()) > 1 or bool(LIST_PREFIX.match(logical_source))
+        template = (RECOVERABLE_DRAFT_VERSION if FREE_DRAFT_GOALS.intersection(shortcut_ids)
+                    and not body.fit_to_pdf and not preserve_structure else PROMPT_TEMPLATE_VERSION)
         run, trace = uuid.uuid4().hex, uuid.uuid4().hex
         conn.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,0)", (run, session, trace, "resume_section_rewrite", "queued", 1, "ACCEPTED"))
         conn.execute("""INSERT INTO rewrite_runs(run_id,source_id,section_id,section_title,base_version,
@@ -1227,6 +1264,8 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             if item["before_text"] != section["text"]:
                 raise HTTPException(409, "VERSION_CONFLICT")
             model_input = rewrite_source(section, name, row["prompt_template_version"])
+            if row["prompt_template_version"] < FREE_DRAFT_VERSION and not same_structure(model_input, item["proposed"]):
+                raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
             if unchanged_text(model_input, item["proposed"]):
                 raise HTTPException(409, "NO_TEXT_CHANGE")
             proof = conn.execute(

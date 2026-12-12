@@ -142,8 +142,8 @@ def group_track(blocks, *, legacy=False):
     logical_groups = []
     chapter = ""
     for block in blocks:
-        text = block["text"].strip()
-        if not text:
+        text = block["text"].strip() if block.get("page") is not None else block["text"].rstrip()
+        if not text.strip():
             continue
         lines = text.splitlines()
         first = lines[0].strip()
@@ -180,7 +180,7 @@ def group_track(blocks, *, legacy=False):
             "is_heading_or_entry": bool(heading or entry),
             "line_count": len(lines),
             "blocked": bool(block.get("blocked_layout") or block.get("table_cell") or block.get("page_rotation")),
-            "body_text": "\n".join(lines[1:]).strip() if heading or markdown_heading or project or employment else text,
+            "body_text": "\n".join(lines[1:]).rstrip() if heading or markdown_heading or project or employment else text,
         })
 
     slices = []

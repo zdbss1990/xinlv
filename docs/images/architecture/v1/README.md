@@ -12,3 +12,6 @@
 | 05 | [Harness 质量治理](05-harness-governance.svg) |
 | 06 | [从 0 到 1 建设路线](06-roadmap.svg) |
 | 07 | [个性化面试跨资源工作流](07-interview-workflow.svg) |
+
+- [08 Runtime 业务场景 01](runtime/08-runtime-scenario-01.svg) — [原始 PDF](runtime/scenario-01-original.png) / [实际优化后 PDF](runtime/scenario-01-revised.png)，隔离模型夹具。
+- [实际 Chromium 对比图](runtime/scenario-01-comparison.png)，混合有序/无序列表保真，受控模型。

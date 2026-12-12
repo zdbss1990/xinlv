@@ -181,3 +181,6 @@
 ## 10. 本轮文档验收记录
 
 实际完成：七张 SVG 通过 XML 解析及 Chromium 渲染、文字画布边界检查，并人工检查缩略总览；总纲和图稿索引的相对链接均可定位；`git diff --check` 通过。仅文档变更，未运行业务回归、真正 LangGraph、外部模型或性能评估。
+
+## 后续实施记录
+- [Runtime V1 · 业务场景 01](Xinglv-Agent-Runtime-V1.md)：三节点 LangGraph 接入和列表保真，完整 Runtime 尚未实现。
