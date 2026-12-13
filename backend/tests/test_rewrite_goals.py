@@ -1,5 +1,5 @@
 import unittest
-from rewrite_goals import units,validate_review,merge_approved
+from rewrite_goals import units,validate_review,merge_approved,rephrase_copy_feedback
 
 class GoalTest(unittest.TestCase):
     def test_partial_goal_coverage(self):
@@ -26,3 +26,15 @@ class GoalTest(unittest.TestCase):
         candidate=source.replace("统一工作台","操作集中到工作台")
         rows,_=validate_review(source,candidate,["highlight_results"],{"unit_reviews":[{"id":"item-1","status":"met","reason":"改善","candidate_quote":"三级回退"}]})
         self.assertEqual(rows[0]["status"],"revise")
+
+    def test_rephrase_rejects_appended_original_but_accepts_new_structure(self):
+        original="公司 · 前端开发工程师\n- 大屏：将固定尺寸布局重构为随屏适配方案，同一套监控看板在不同分辨率运维终端完整呈现。"
+        copied=original+"，实现跨终端完整呈现的效果。"
+        self.assertTrue(rephrase_copy_feedback(original,copied))
+        revised="公司 · 前端开发工程师\n- 大屏：同一套监控看板可在不同分辨率运维终端完整呈现，原有固定尺寸布局已改为随屏适配方案。"
+        self.assertEqual(rephrase_copy_feedback(original,revised),[])
+    def test_rephrase_preserves_header_but_not_unchanged_intro(self):
+        intro="面向企业文档业务的平台提供风险审查、智能问答与合同比对等能力。"
+        original="公司 · 前端开发工程师\n"+intro+"\n- 鉴权：实现宿主接入。"
+        revised="公司 · 前端开发工程师\n"+intro+"\n- 鉴权：宿主接入能力已实现。"
+        self.assertTrue(any("项目介绍" in f for f in rephrase_copy_feedback(original,revised)))

@@ -1,9 +1,6 @@
 name: Resume Prompt Lab ChatModel Only
 on:
   workflow_dispatch:
-  push:
-    branches: [workspace-integration]
-    paths: ['.github/workflows/resume-prompt-lab.yml']
 permissions:
   contents: read
 jobs:

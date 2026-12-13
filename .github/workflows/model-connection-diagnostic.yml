@@ -1,9 +1,6 @@
 name: Model Connection Diagnostic
 on:
   workflow_dispatch:
-  push:
-    branches: [workspace-integration]
-    paths: ['.github/workflows/model-connection-diagnostic.yml']
 permissions:
   contents: read
 jobs:

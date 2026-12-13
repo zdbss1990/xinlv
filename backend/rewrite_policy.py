@@ -28,9 +28,20 @@ def settings_for(tags, instruction, stage="generate"):
     return value if 0 <= value <= 2 else default
 
 
+REPHRASE_CONTRACT = (
+    "本轮是换个说法，而不是突出成果或扩写。项目介绍与每条可编辑正文都必须重新组织句子主干，"
+    "按照同一事实选择另一种视角（例如由技术起句改为对象或实际问题起句），不能沿用原句再追加同义总结。"
+    "保留公司、岗位、时间、标题、技术名、职责程度、已有数字及条目顺序；固定信息不改。"
+    "不要凭空补充价值、指标或技术，也不要为了改写而重复已有结果。"
+    "示例（仅演示结构）：原句‘使用事件映射处理切换页面时的数据丢失，支持状态恢复。’；"
+    "新句‘页面切换导致的数据丢失通过事件映射处理，并支持恢复原有状态。’"
+)
+
 def plan_instruction(tags, latest):
     # A single writing objective with priorities; no independent per-tag model calls.
     from rewrite_goals import GOALS
+    if set(tags) == {"rephrase"}:
+        return REPHRASE_CONTRACT+"\n最新要求："+latest
     return ("逐条规划并执行以下目标："+json.dumps({t:GOALS[t] for t in tags if t in GOALS},ensure_ascii=False)+"。先基于原文生成可用稿，不等待补充。"+ "本轮写作计划：优先服从最新明确要求，其次兼顾已选标签。"
             "若精简与详细同时出现，删重复背景并保留有价值的技术细节。"
             "逐条先从事实提取交付能力、个人动作、机制、限制和已有结果，再从这些离散事实重新组织正文。成果目标先写已经交付的能力，再写实现机制；没有结果就以真实职责为主句。避免原句逐词编辑、堆叠同义词与重复述说结果。不能只增减连接词或机械换同义词。"
@@ -65,6 +76,8 @@ def semantic_review(source, candidate, goal, tags, *, confirmed_facts=(), jd=Non
               "feedback 为候选实际错误或写作不足的具体可执行问题数组（没有问题为空）；source_gaps 为原始资料本身缺少的信息数组，不放入 feedback；不确定不可声称已核验。")
     from rewrite_goals import units, validate_review, GOALS
     system += " 仅当 tags 非空时，对每个 logical_units 的 ID（start_line 对应 source 的1起始行号）评价全部适用目标；tags 为空且本轮是局部补充时只评价新增事实是否准确纳入及全稿事实一致性，返回 unit_reviews 数组，每项 id,status(met/retain/revise),reason,candidate_quote（候选逐字短引用），goal_reviews 对象按每个已选 tag 返回 met/retain/revise 及具体 reason；retain 只允许原文已满足目标或目标不适用，不能用事实一致代替写作达成。retain 必须说明为何无需优化；有优化空间但照抄必须 revise。换个说法不得保留可编辑正文。不要因为已有两项改好就判整段 met。没有证据的新增指标、覆盖文档类型、客户数量都只能进入 source_gaps；不得以缺少这些资料为 revise 原因。仅当候选表达本身有改进空间或遗漏已提供事实才 revise。无须新增事实也可取得 met。feedback 与 unit_reviews 不重复。先对事实和写作目标分别判定。对每个目标说明候选实际改变了哪个信息组织或表达逻辑；仅同义词、连接词、重复已有成果不算突出成果或详细。缺少数字不扣分；已有数字准确保留即满足量化目标，无须强行将数字转写为阿拉伯数字或新增业务指标；不可把事实保留当成写作目标达成。只有候选已达成全部目标、补充后确实会改变具体成果表达且该信息无法从原文推导时才提出最多一个可选补充问题；否则 source_gaps 为空。excluded_questions 是该任务已跳过的问题，不得重复提出同义问题；已确认事实不要再次询问。 "
+    if set(tags)=={"rephrase"}:
+        system += " 本轮只评价同义重述的质量：每条必须有独立句子重组，不接受原句末尾追加同义总结；不要要求新增成果、指标、业务价值或技术细节。原文含义、角色和范围必须保持。不要提出补证问题。 "
     if tags:
         system += "每条 unit_reviews 必须包含 goal_reviews 对象，且键必须完整覆盖以下实际目标："+json.dumps({t:{"status":"met/retain/revise","reason":"基于该条候选的具体变化"} for t in tags},ensure_ascii=False)+"。缺失目标评价属于输出错误。禁止要求原文没有的成果、统计或技术细节；不要把合法的风格变动误判为职责变化。"
     payload = json.dumps({"logical_units":[{"id":u["id"],"start_line":u["start_line"]} for u in units(source)],"goal_contracts":{t:GOALS[t] for t in tags if t in GOALS},"source":source,"candidate":candidate,"goal":goal,"tags":tags,"confirmed_facts":confirmed_facts,"jd":jd,"excluded_questions":list(excluded_questions)},ensure_ascii=False)

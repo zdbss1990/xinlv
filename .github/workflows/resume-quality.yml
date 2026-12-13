@@ -1,9 +1,6 @@
 name: Resume Outcome Quality V11
 on:
   workflow_dispatch:
-  push:
-    branches: [workspace-integration]
-    paths: ['.github/workflows/resume-quality.yml']
 permissions:
   contents: read
 concurrency:

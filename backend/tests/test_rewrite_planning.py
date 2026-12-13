@@ -30,3 +30,9 @@ class PlanningTest(unittest.TestCase):
             review=semantic_review("- 完成流程","- 交付流程","突出成果且详细",["highlight_results","detailed"])
         self.assertEqual(review["goal_status"],"revise")
         self.assertEqual(review["source_gaps"],[])
+
+    def test_rephrase_only_uses_direct_contract(self):
+        from rewrite_policy import plan_instruction
+        prompt=plan_instruction(["rephrase"],"换个说法")
+        self.assertIn("不是突出成果或扩写",prompt)
+        self.assertIn("不能沿用原句再追加同义总结",prompt)

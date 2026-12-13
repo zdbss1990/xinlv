@@ -1,9 +1,6 @@
 name: Resume Direct Natural Text Control
 on:
   workflow_dispatch:
-  push:
-    branches: [workspace-integration]
-    paths: ['.github/workflows/resume-direct-style.yml', 'backend/eval/direct_style_lab.py']
 permissions:
   contents: read
 jobs:

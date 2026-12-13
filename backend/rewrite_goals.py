@@ -21,6 +21,32 @@ def units(source):
             result[-1]["text"]+="\n"+line.strip()
     return result
 
+def rephrase_copy_feedback(source, candidate):
+    """Narrow detection of unchanged or copy-and-append body; not a quality score."""
+    def canonical(text):
+        return re.sub(r"[^\w]", "", text).casefold()
+    def body(text):
+        text=MARKER.sub("",text)
+        label=re.match(r"[^：:]{1,38}[：:]",text)
+        return canonical(text[label.end():] if label else text)
+    prior,next_units=units(source),units(candidate)
+    if len(prior)!=len(next_units):
+        return ["原有列表条目数量发生变化；换个说法应保留原有条目。"]
+    failures=[]
+    # Fixed company/role/date header lines are not prose. Check only substantial
+    # introductory sentences before the first bullet, not short labels.
+    old_intro=source.splitlines()[:prior[0]["start_line"]-1] if prior else source.splitlines()
+    new_intro=candidate.splitlines()[:next_units[0]["start_line"]-1] if next_units else candidate.splitlines()
+    intro=canonical("\n".join(new_intro))
+    if any(len(canonical(line))>=24 and canonical(line) in intro for line in old_intro):
+        failures.append("项目介绍：存在未重新组织的原文长句。")
+    for old,new in zip(prior,next_units):
+        left,right=body(old["text"]),body(new["text"])
+        if left and (left==right or len(left)>=16 and left in right):
+            failures.append(old["id"]+"：原正文没有重新组织，仅保留原句或附加文字。")
+    return failures
+
+
 def validate_review(source, candidate, tags, raw):
     expected=units(source)
     if not expected or not tags:

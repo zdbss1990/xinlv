@@ -524,7 +524,7 @@ def recover_draft(original, stream, capture, failure=None):
     )
 
 
-def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None):
+def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None, rephrase_only=False):
     from chat import stream_model_reply
     from model_service import ModelServiceError
 
@@ -550,7 +550,10 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         + writing_contract
         + "\n" + json.dumps(payload, ensure_ascii=False)
     )
-    if template == EVALUATED_DRAFT_VERSION:
+    if template == EVALUATED_DRAFT_VERSION and rephrase_only:
+        from rewrite_policy import REPHRASE_CONTRACT
+        prompt += "\n"+REPHRASE_CONTRACT+"\n输出 JSON 对象：text 为完整改写正文、evidence 为原文短引用数组、concerns 为具体事实疑点数组。保留原有条目，不新增段落或事实；不得保留可编辑原句再添总结。不要提供补证提示。"
+    elif template == EVALUATED_DRAFT_VERSION:
         prompt += (
             "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；保留逻辑条目和列表语义，不考虑 PDF 行宽或原位排版；由交付阶段负责。已充分满足目标的条目允许保留。"
             "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。示例原句：负责页面状态管理，使用事件映射解决页面切换时数据丢失。优质改写：构建页面级状态管理机制，通过事件映射保持交互状态连续性，解决页面切换导致的数据丢失问题。优先重新组织主语、核心贡献与技术因果，而非增减连接词；已有结果可定性写清。示例只演示写法，不是用户事实。"
@@ -1076,6 +1079,9 @@ def _plan_rewrite(state):
     row=prepared["row"]
     if row["prompt_template_version"]!=EVALUATED_DRAFT_VERSION or prepared.get("patch_context"):
         return {}
+    if set(prepared["shortcut_ids"]) == {"rephrase"}:
+        # Direct style transformation: no planning model call, no per-item fan-out.
+        return {"prepared":{**prepared,"direct_rephrase":True}}
     from fact_workflow import eligible
     if os.getenv("XINGLV_REWRITE_FACT_WORKFLOW","0")=="1" and eligible(prepared["model_input"]) and not row.get("parent_suggestion") and not prepared.get("confirmed_facts"):
         return {"prepared":{**prepared,"fact_workflow":True}}
@@ -1199,6 +1205,7 @@ def _generate_rewrite(state):
                 reason, result = rewrite_candidate(
                 model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
                 capture=capture,
+                **({"rephrase_only":True} if prepared.get("direct_rephrase") else {}),
                 **({"template": row["prompt_template_version"]}
                    if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
             )
@@ -1265,7 +1272,7 @@ def _generate_rewrite(state):
             audit(conn, row, "generate_candidate", retry_reason.lower(), started,
                   first_delta_ms=first_delta_ms, retry_count=retry_count,
                   prompt_template_version=row["prompt_template_version"], temperature=temp, context_budget=metrics)
-            if (capture and capture.get("partial") and not capture.get("missing_units")) or retry_count or prepared.get("optimized") or row["prompt_template_version"] < 5 or not (
+            if prepared.get("direct_rephrase") or (capture and capture.get("partial") and not capture.get("missing_units")) or retry_count or prepared.get("optimized") or row["prompt_template_version"] < 5 or not (
                 reason in retryable or retry_reason != reason
             ):
                 break
@@ -1354,6 +1361,14 @@ def _evaluate_chain(state):
         evaluation["source_gaps"] = [q for q in review.get("source_gaps",[]) if q not in skipped and not any(q in f["text"] for f in confirmed)] if review["goal_status"]=="met" and not prepared.get("patch_context") and not row["parent_suggestion"] else []
     if review["fact_status"] != "consistent":
         findings.append({"code":"MODEL_CONCERNS","values":review["feedback"] or ["事实一致性尚未确认。"]})
+    if prepared.get("direct_rephrase"):
+        evaluation["source_gaps"]=[]
+        from rewrite_goals import rephrase_copy_feedback
+        copy_feedback=rephrase_copy_feedback(prepared["model_input"],result.text)
+        if copy_feedback:
+            review={**review,"goal_status":"revise","feedback":list(dict.fromkeys(review.get("feedback",[])+copy_feedback))}
+            evaluation["semantic_review"]=review
+            evaluation["source_gaps"]=[]
     if review["goal_status"] != "met":
         findings.append({"code":"INSUFFICIENT_REWRITE","values":review["feedback"] or ["未达到本轮写作目标。"]})
     with db() as conn:
@@ -1371,7 +1386,7 @@ def _evaluate_chain(state):
         conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?, 'semantic_evaluator',?, 'recorded',0,?)",
                      (row["id"],row["generation"],json.dumps(review,ensure_ascii=False),review["fact_status"]))
         # Layout is independent of generation quality; only validate at publish.
-        retry = (not prepared.get("fact_workflow") and not prepared.get("optimized") and not review.get("unavailable")
+        retry = (not prepared.get("direct_rephrase") and not prepared.get("fact_workflow") and not prepared.get("optimized") and not review.get("unavailable")
                  and row["generation"]==prepared["row"]["generation"]
                  and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}

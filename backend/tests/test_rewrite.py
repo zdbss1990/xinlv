@@ -565,6 +565,27 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(client.get(self.doc).json()["version"],0)
             self.assertEqual(self.action(client,run,"apply",0).status_code,200)
 
+    def test_direct_rephrase_has_one_generation_and_rejects_copied_tail(self):
+        original="- 大屏：将固定尺寸布局重构为随屏适配方案，同一套监控看板在不同分辨率终端完整呈现。"
+        copied=original+"实现跨终端完整呈现。"
+        calls=[]
+        async def model(prompt,source,emit):
+            calls.append(prompt)
+            emit(json.dumps({"text":copied,"evidence":[source],"concerns":[]},ensure_ascii=False))
+        review={"fact_status":"consistent","goal_status":"met","feedback":[]}
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_planning.plan") as plan,patch("rewrite_policy.semantic_review",return_value=review) as reviewer:
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"换个说法","shortcut_ids":["rephrase"]}
+            run=self.create(client)
+            plan.assert_not_called()
+            reviewer.assert_called_once()
+            self.assertEqual(len(calls),1)
+            self.assertIn("不是突出成果或扩写",calls[0])
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["state"],"needs_review")
+            self.assertEqual(self.action(client,run,"apply",0).status_code,409)
+
     def test_evaluated_pdf_layout_independent_of_content(self):
         async def model(_prompt,source,emit):
             self.assertIn("React",source)
