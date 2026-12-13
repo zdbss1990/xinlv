@@ -438,6 +438,18 @@ class RewriteTest(unittest.TestCase):
         independent = "项目描述：\n维护后台。\n支持配置。"
         self.assertEqual(semantic_pdf_text(independent, standalone_prose=True), independent)
 
+    def test_v8_unlabeled_prose_wrap_keeps_role_and_logical_rows(self):
+        from rewrite import semantic_pdf_lines, rewrite_source
+        role="个人项目 · 主导架构设计与技术方案（前端 + FastAPI 后端 + Electron 桌面端）"
+        first="以自然语言生成与修改数据大屏的桌面级应用：AI 生成图表与布局，预览确认后落盘，支持对话式增量修改、版本回滚与离线包"
+        second="导出。项目由我主导架构设计与技术方案。"
+        original="\n".join([role,first,second,"• 端到端交付：打通四条主链路。"])
+        # The role/title must be kept separate even if long.
+        units,rows=semantic_pdf_lines(original,standalone_prose=True,fold_unlabeled_prose=True)
+        self.assertEqual(units,[role,first+second,"• 端到端交付：打通四条主链路。"])
+        self.assertEqual(rows,[[0],[1,2],[3]])
+        self.assertEqual(rewrite_source({"text":original},"resume.pdf",8),"\n".join(units))
+
     def test_structure_diagnostic_identifies_wrapped_line_and_list_marker(self):
         original = "内容：\n维护前端页面\n并开发组件\n1. 修复缺陷"
         self.assertEqual(structure_mismatch(original, "内容：\n维护页面并开发组件\n1. 修复缺陷")[0], "LINE_COUNT")

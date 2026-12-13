@@ -238,7 +238,7 @@ FIXED_LINE = re.compile(
 BODY_LABEL = re.compile(r"^(?:内容|工作内容|工作描述|项目描述|项目简介)\s*[:：]")
 
 
-def semantic_pdf_lines(text, *, standalone_prose=False):
+def semantic_pdf_lines(text, *, standalone_prose=False, fold_unlabeled_prose=False):
     """Join PDF continuation lines inside explicitly introduced prose or list items."""
     units = []
     rows = []
@@ -263,18 +263,22 @@ def semantic_pdf_lines(text, *, standalone_prose=False):
             continue
         elif prose:
             continuation = not line.endswith(("。", "！", "？", ".", "!", "?"))
+        elif fold_unlabeled_prose and not PROJECT_ROLE_LINE.fullmatch(line) and len(line) >= 40 and not line.endswith(("。", "！", "？", ".", "!", "?", "）", ")", "】", "》")):
+            # A long unfinished PDF prose row is likely a visual wrap; keep
+            # role/date metadata separate and don't fold completed sentences.
+            prose = continuation = True
         units.append(line)
         rows.append([index])
     return units, rows
 
 
-def semantic_pdf_text(text, *, standalone_prose=False):
-    return "\n".join(semantic_pdf_lines(text, standalone_prose=standalone_prose)[0])
+def semantic_pdf_text(text, *, standalone_prose=False, fold_unlabeled_prose=False):
+    return "\n".join(semantic_pdf_lines(text, standalone_prose=standalone_prose, fold_unlabeled_prose=fold_unlabeled_prose)[0])
 
 
 def rewrite_source(section, filename, template):
     if template >= 2 and filename.lower().endswith(".pdf"):
-        return semantic_pdf_text(section["text"], standalone_prose=template >= 3)
+        return semantic_pdf_text(section["text"], standalone_prose=template >= 3, fold_unlabeled_prose=template == EVALUATED_DRAFT_VERSION)
     return section["text"]
 
 
@@ -1022,8 +1026,14 @@ def _prepare_rewrite(state):
         if recoverable and is_pdf:
             model_input = logical_draft_source(section, source_sections)
         if boundaries and not recoverable:
-            instruction += "\n以下是同一经历的跨页原句。它们的分片需要保留原文，仅重写其余条目。\n"
-            instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
+            if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
+                instruction += "\n以下是当前选区中未完成的跨页分片。只保留这些原文片段，不补写下一页内容，不推测句尾："
+                instruction += json.dumps([fragment for fragment, _ in boundaries], ensure_ascii=False)
+            else:
+                instruction += "\n以下是同一经历的跨页原句。它们的分片需要保留原文，仅重写其余条目。\n"
+                instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
+        if is_pdf and row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
+            instruction += "\n如果本页最后一句截断，不得猜测或补齐未提供的文字；仅依据本选区内容。不因 PDF 折行或空格变化而添加文字。"
         if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
             from rewrite_policy import plan_instruction
             from rewrite_goals import units
@@ -1216,6 +1226,12 @@ def _generate_rewrite(state):
             temperature.reset(token)
             context_metrics.reset(metric_token)
         free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
+        if reason == "MODEL_REPLIED" and boundaries and row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
+            # Selection is page-scoped. An exact known neighboring fragment is
+            # not editable evidence on this page, even if the model emits it.
+            for fragment,joined in boundaries:
+                if fragment != joined and joined in result.text:
+                    result.text=result.text.replace(joined,fragment)
         if reason == "MODEL_REPLIED" and boundaries and not free_draft:
             protected = {fragment for fragment, _ in boundaries}
             original_lines = model_input.splitlines()

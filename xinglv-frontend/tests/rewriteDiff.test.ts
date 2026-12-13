@@ -24,3 +24,22 @@ test('混合真实改写和空白变化时不标记空白', () => {
   assert.equal(before.filter(s=>s.changed).map(s=>s.text).join(''), '开发')
   assert.equal(after.filter(s=>s.changed).map(s=>s.text).join(''), '实现')
 })
+
+test('PDF 项目介绍折行合并不产生删除或新增标记',()=>{
+  const before=[{text:'个人项目 · 主导架构设计'},{text:'支持版本回滚与离线包'},{text:'导出。项目由我主导架构设计。'},{text:'端到端交付：打通四条主链路。',list:'ul'}]
+  const after=[{text:'个人项目 · 主导架构设计'},{text:'支持版本回滚与离线包导出。项目由我主导架构设计。'},{text:'端到端交付：打通四条主链路。',list:'ul'}]
+  const pairs=alignParagraphs(before,after)
+  assert.equal(pairs.length,3)
+  for(const [a,b] of pairs) assert.ok(diffCharacters(a!.text,b!.text).flat().every(s=>!s.changed))
+})
+test('不把不同的列表条目合并成无变化正文',()=>{
+  const pairs=alignParagraphs([{text:'负责页面',list:'ul'},{text:'接口联调',list:'ul'}],[{text:'负责页面接口联调',list:'ul'}])
+  assert.equal(pairs.length,2)
+})
+test('折行归并之后真正新增的职责仍标记',()=>{
+  const before=[{text:'支持离线包'},{text:'导出。'},{text:'参与设计',list:'ul'}]
+  const after=[{text:'支持离线包导出。'},{text:'主导设计',list:'ul'}]
+  const pairs=alignParagraphs(before,after)
+  assert.ok(diffCharacters(pairs[0][0]!.text,pairs[0][1]!.text).flat().every(s=>!s.changed))
+  assert.equal(diffCharacters(pairs[1][0]!.text,pairs[1][1]!.text)[1].filter(s=>s.changed).map(s=>s.text).join(''),'主导')
+})

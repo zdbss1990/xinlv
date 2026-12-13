@@ -81,8 +81,37 @@ export function diffCharacters(original: string, revised: string): [Segment[], S
 
 const canonical = (text: string) => text.replace(/\s+/gu, '')
 
+/** A PDF can wrap one prose paragraph into several rows, including blank
+ * extraction slots. Merge only when the other side proves exact content
+ * equivalence; never merge list items/headings or hide actual text changes. */
+function coalesceExactWraps<T extends {text: string; list?: string; heading?: boolean}>(source: T[], target: T[]): T[] {
+  const plain = (item:T) => !item.list && !item.heading
+  const counts = new Map<string,number>()
+  for (const item of target) if (plain(item)) {
+    const key=canonical(item.text)
+    counts.set(key,(counts.get(key)??0)+1)
+  }
+  const result:T[]=[]
+  for(let i=0;i<source.length;){
+    const first=source[i]
+    let text=first.text, end=i+1, matched=i+1, merged=text
+    if(plain(first) && !counts.has(canonical(text))){
+      while(end<source.length && end-i<8 && plain(source[end])){
+        const next=source[end++].text
+        text+=/[A-Za-z0-9]$/.test(text)&&/^[A-Za-z0-9]/.test(next)?' '+next:next
+        if(counts.get(canonical(text))===1){matched=end;merged=text;break}
+      }
+    }
+    result.push(matched>i+1?{...first,text:merged}:first)
+    i=matched
+  }
+  return result
+}
+
 /** Stable monotonic paragraph alignment: blank lines never offset later paragraphs. */
-export function alignParagraphs<T extends {text: string}>(before: T[], after: T[]): [T | undefined, T | undefined][] {
+export function alignParagraphs<T extends {text: string; list?: string; heading?: boolean}>(before: T[], after: T[]): [T | undefined, T | undefined][] {
+  before=coalesceExactWraps(before,after)
+  after=coalesceExactWraps(after,before)
   const a = before.map(x => canonical(x.text)), b = after.map(x => canonical(x.text))
   const n = a.length, m = b.length
   const exact = new Uint16Array((n+1)*(m+1))

@@ -78,7 +78,7 @@ def make_plan(pdf_bytes, blocks, original, proposed, *, adaptive=False):
     regions = original.get("body_regions") or []
     if len(regions) != len(raw) or any(not line.strip() for line in raw):
         raise LayoutError("原选区的正文与 PDF 行坐标无法一一对应。")
-    before, groups = semantic_pdf_lines(original["text"], standalone_prose=True)
+    before, groups = semantic_pdf_lines(original["text"], standalone_prose=True, fold_unlabeled_prose=adaptive)
     after = proposed.strip().splitlines()
     if len(before) != len(after):
         raise LayoutError("改写正文与原选区段落无法一一对应。")
