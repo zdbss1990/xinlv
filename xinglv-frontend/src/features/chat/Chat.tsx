@@ -107,7 +107,7 @@ type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel' | 'retry'
 
 function RewritePrompt({ message, command, stream }: {
   message: Session['messages'][number]
-  stream?: { generation: number; text: string; reconnecting?: boolean; phase?: string }
+  stream?: { generation: number; reconnecting?: boolean }
   command: (run: string, generation: number, action: RewriteAction, jd?: string) => Promise<void>
 }) {
   const [jd, setJd] = useState('')
@@ -134,11 +134,8 @@ function RewritePrompt({ message, command, stream }: {
   </MessageRow>
   if (pending) return <MessageRow role="assistant">
     <section className="rewrite-reply-card" aria-busy="true">
-      <strong role="status">{stream?.phase === 'SEMANTIC_REVIEW' ? '正在核对候选稿' : stream?.generation && stream.generation > 1 ? '正在根据反馈优化' : '正在生成改写建议'}</strong>
-      <RewriteSectionTitle title={message.section_title} />
+      <div className="rewrite-progress"><span className="caret" aria-hidden="true" /><strong role="status">正在优化简历…</strong></div>
       {stream?.reconnecting && <p role="status">连接中断，正在重连…</p>}
-      {stream?.text && stream.phase !== 'SEMANTIC_REVIEW' && <div className="rewrite-stream-preview"><small>生成中 · 尚未核验</small><p>{stream.text}</p></div>}
-      <span className="caret" aria-hidden="true" />
     </section>
     <div className="rewrite-suggestion-actions">
       {message.rewrite_mode === 'targeted' && <Button tone="quiet" disabled={busy}
@@ -246,9 +243,11 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   if (!findings.length) return <p className="rewrite-review-error">此历史建议的拦截明细未记录，请继续优化后重新核对。</p>
   return <ul className="rewrite-review-error">
     {findings.map((finding, index) => <li key={`${finding.code}-${index}`}>
-      {finding.code === 'INSUFFICIENT_REWRITE' ? (finding.values.length ? finding.values.join('；') : '正文改写幅度不足，请继续优化。')
-        : ['PDF_LAYOUT_UNSAFE', 'CONCISE_TARGET_MISSED', 'CONTRIBUTION_TARGET_MISSED', 'DRAFT_PARTIAL'].includes(finding.code) && 'values' in finding
-          ? finding.values.join('；')
+      {finding.code === 'INSUFFICIENT_REWRITE' ? '部分内容尚未达到优化目标，可继续优化。'
+        : finding.code === 'PDF_LAYOUT_UNSAFE' ? '原 PDF 版面空间不足，可生成原位精简版。'
+        : finding.code === 'CONCISE_TARGET_MISSED' ? '当前成稿还可以进一步精简。'
+        : finding.code === 'CONTRIBUTION_TARGET_MISSED' ? '个人贡献表达仍可完善。'
+        : finding.code === 'DRAFT_PARTIAL' ? '已保留可用内容，部分内容仍需核对。'
         : finding.code === 'UNSUPPORTED_LINE_QUANTITIES' ? '原文对应行未包含这些数字：' + finding.lines.map(item => '第 ' + item.line + ' 行（' + item.values.join('、') + '）').join('；')
         : (finding.code === 'MODEL_CONCERNS' ? '模型报告疑虑：' : '规则发现原文未包含的术语、职责词或数字：') + finding.values.join('；')}
     </li>)}

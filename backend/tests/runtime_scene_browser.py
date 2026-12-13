@@ -1,4 +1,5 @@
 """Isolated Chromium regression for actual rewrite candidate projection and approval."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,9 @@ except ImportError:
 frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
 
 
+candidate_started=threading.Event()
+candidate_release=threading.Event()
+
 async def model(_prompt, source, emit):
     if "unit_id" in _prompt and "confirmed_fact" in _prompt:
         emit(json.dumps({"unit_id":"item-1","text":"1. 基于 React 开发页面，实际覆盖3家客户。"},ensure_ascii=False));return
@@ -34,6 +38,9 @@ async def model(_prompt, source, emit):
     revised = revised.replace("\n","\n\n")
     emit(json.dumps({"text": revised,
                      "evidence":["使用 React 开发前端页面。"],"concerns":[]}, ensure_ascii=False))
+    candidate_started.set()
+    if not await asyncio.to_thread(candidate_release.wait, 20):
+        raise ValueError("candidate test latch timed out")
 
 
 review_started=threading.Event()
@@ -102,10 +109,18 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 assert created.status==202,created.text()
                 run=created.json()["run_id"]
                 suggestion_path=f"/api/rewrite/{session}/suggestions/{run}"
+                assert candidate_started.wait(10), "candidate generation did not start"
+                page.reload()
+                expect(page.get_by_text("正在优化简历…",exact=True)).to_be_visible(timeout=10000)
+                expect(page.get_by_text("基于 React 开发页面。",exact=False)).to_have_count(0)
+                expect(page.locator(".rewrite-stream-preview")).to_have_count(0)
+                candidate_release.set()
                 assert review_started.wait(10), "independent review did not start"
                 page.reload()
-                expect(page.get_by_text("正在核对候选稿",exact=True)).to_be_visible(timeout=10000)
+                expect(page.get_by_text("正在优化简历…",exact=True)).to_be_visible(timeout=10000)
                 expect(page.get_by_text("基于 React 开发页面。",exact=False)).to_have_count(0)
+                expect(page.locator(".rewrite-stream-preview")).to_have_count(0)
+                expect(page.get_by_text("正在核对候选稿",exact=True)).to_have_count(0)
                 review_release.set()
                 page.wait_for_function("async path => {const r=await fetch(path);return r.ok && (await r.json()).state==='pending'}",arg=suggestion_path)
                 page.reload()

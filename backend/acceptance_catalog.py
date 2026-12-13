@@ -117,7 +117,7 @@ CASES = {c.id: c for c in (
     Case("RT-SCENE-BROWSER", ("ARCH-RT-01", "RES-STRUCT-01"), ("Agent Runtime", "简历", "浏览器"),
          "简历原文与改写列表显示、确认及撤销",
          (PYTHON, "tests/runtime_scene_browser.py"), BACKEND,
-         ("backend/tests/runtime_scene_browser.py",), "真实 Chromium 两侧列表符号相同，确认 v1，撤销 v2 原 PDF 字节一致",
+         ("backend/tests/runtime_scene_browser.py",), "真实 Chromium 候选生成与核对期间同一加载状态且无草稿泄露；两侧列表符号相同，确认 v1，撤销 v2 原 PDF 字节一致",
          BACKEND_PATHS+FRONTEND_PATHS, "browser", "local_browser", True),
     Case("HOME-FIRST-HOP", ("HOME-TAG-04", "HOME-ROUTE-01", "HOME-API-01", "HOME-CONFLICT-01", "HOME-GATE-01"), ("工作台", "SSE"),
          "首页入口、冲突确认和请求重放",

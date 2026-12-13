@@ -182,7 +182,7 @@ export function App({ signOut }: { signOut: () => void }) {
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
   }, [session.id, setSessions])
 
-  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; text: string; reconnecting?: boolean; phase?: string }>>({})
+  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; reconnecting?: boolean }>>({})
   const liveRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
     ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))
     .map(message => message.rewrite_run).join(',')
@@ -202,14 +202,10 @@ export function App({ signOut }: { signOut: () => void }) {
         if (result.generation > generation) {
           generation = result.generation
           lastStatus = undefined
-          setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, text: '' } }))
+          setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, reconnecting: current[run]?.reconnecting } }))
         }
-        if (result.delta !== undefined) {
-          setRewriteStreams(current=>({ ...current,[run]:{...current[run],generation:result.generation,text:(current[run]?.generation===result.generation?current[run].text:"")+result.delta} }))
-          return
-        }
-        if (result.reason === 'SEMANTIC_REVIEW' || result.reason === 'MODEL_RETRYING' || result.reason === 'MODEL_REQUESTED')
-          setRewriteStreams(current => ({ ...current,[run]:{generation:result.generation,text:'',phase:result.reason} }))
+        // Candidate deltas and evaluator phases are internal; only persisted terminal replies are shown.
+        if (result.delta !== undefined) return
         if (lastStatus === result.status) return
         lastStatus = result.status
         terminal = !['queued', 'running', 'waiting_input'].includes(result.status)
@@ -217,7 +213,7 @@ export function App({ signOut }: { signOut: () => void }) {
       }, connected => {
         if (terminal && connected) refresh()
         setRewriteStreams(current => ({
-          ...current, [run]: { ...current[run], generation, text: current[run]?.generation===generation ? current[run].text : '', reconnecting: !connected },
+          ...current, [run]: { ...current[run], generation, reconnecting: !connected },
         }))
       })
       return stop
