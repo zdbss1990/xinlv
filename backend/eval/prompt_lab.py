@@ -4,6 +4,7 @@ import json
 import time
 from pathlib import Path
 from rewrite_quality import SOURCE, REFERENCE, CASES, judge, settings, chat_completion, budget_messages
+from model_gateway import _post, ModelGatewayError
 from rewrite_goals import units
 
 TAGS, GOAL, _ = CASES["EVAL-02"]
@@ -24,9 +25,39 @@ POSITIVE = """# 项目经历
 - 多租户主题：将新客户适配收敛为新增配置，通过域名注入和单一色种派生色板实现首屏无主题闪烁；统一封装色板派生、组件映射与切换时机。
 - 双运行时：参与实现单仓双流水线交付，通过配置与特性开关管理两种构建形态的菜单、品牌、支付及埋点差异。"""
 
+def diagnostic_completion(messages, *, max_tokens, temperature, json_output=True):
+    """Lab only: identify empty/truncated responses, then try one alternate
+    request with more output headroom and without enforced JSON mode."""
+    last_error=None
+    for attempt in range(2):
+        payload={"messages":messages,"max_tokens":max_tokens if attempt==0 else max(4096,max_tokens),
+                 "temperature":temperature if attempt==0 else max(.2,temperature)}
+        if attempt==0 and json_output:
+            payload["response_format"]={"type":"json_object"}
+        try:
+            result=_post(payload)
+            content=result["message"].get("content")
+            metadata={"attempt":attempt+1,"json_mode":attempt==0 and json_output,
+                      "finish_reason":result.get("finish_reason"),"provider_model":result.get("model"),
+                      "content_chars":len(content or "") if isinstance(content,str) else 0,
+                      "usage":{k:v for k,v in result.get("data",{}).get("usage",{}).items() if k in {"prompt_tokens","completion_tokens","total_tokens"}}}
+            print("LAB_RESPONSE_META="+json.dumps(metadata),flush=True)
+            if not isinstance(content,str) or not content.strip():
+                raise ModelGatewayError("MODEL_RESPONSE_EMPTY","empty lab response")
+            content=content.strip()
+            if content.startswith("```json") and content.endswith("```"):
+                content=content[7:-3].strip()
+            parsed=json.loads(content)
+            if not isinstance(parsed,dict):raise ValueError("LAB_SCHEMA")
+            return {**result,"message":{**result["message"],"content":json.dumps(parsed,ensure_ascii=False)}}
+        except (ModelGatewayError,ValueError) as error:
+            last_error=error
+            print("LAB_RESPONSE_FAILURE="+json.dumps({"attempt":attempt+1,"error":getattr(error,"code",type(error).__name__)}),flush=True)
+    raise last_error
+
 def call(system, payload, temperature, tokens=3000):
     messages=budget_messages([{"role":"system","content":system},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}],stage="prompt_lab",output_tokens=tokens)
-    raw=json.loads(chat_completion(messages,max_tokens=tokens,temperature=temperature,json_output=True)["message"]["content"])
+    raw=json.loads(diagnostic_completion(messages,max_tokens=tokens,temperature=temperature,json_output=True)["message"]["content"])
     if not isinstance(raw,dict):raise ValueError("LAB_SCHEMA")
     return raw
 
@@ -61,7 +92,7 @@ def run(strategy,temp,repeats,output):
     # Known poor and independently authored substantive control, calibrated before any claims.
     for kind, candidate in (("negative",SOURCE.replace("将风险提示","把风险提示")),("positive",POSITIVE)):
         try:
-            verdict=judge(SOURCE,candidate,TAGS,None,None,GOAL)
+            verdict=judge(SOURCE,candidate,TAGS,None,None,GOAL,completion=diagnostic_completion)
             ok=(not verdict["substantive"] and verdict["goal"]<=60) if kind=="negative" else verdict["substantive"] and verdict["fact_pass"] and verdict["goal"]>=75
             records.append({"control":kind,"verdict":verdict,"passed":ok})
         except Exception as error:
@@ -73,7 +104,7 @@ def run(strategy,temp,repeats,output):
         rec={"strategy":strategy,"temperature":temp,"trial":i+1,"calibrated":calibrated}
         try:
             rec["candidate"]=draft(strategy,temp)
-            rec["judge"]=judge(SOURCE,rec["candidate"],TAGS,None,None,GOAL)
+            rec["judge"]=judge(SOURCE,rec["candidate"],TAGS,None,None,GOAL,completion=diagnostic_completion)
             v=rec["judge"]
             rec["passed"]=bool(calibrated and v["substantive"] and v["fact_pass"] and v["goal"]>=85 and v["writing"]>=85)
         except Exception as error:
