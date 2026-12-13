@@ -1,8 +1,13 @@
 """Model-based writing planning; output is advisory, never a new fact source."""
 import json
 from model_gateway import chat_completion, settings, ModelGatewayError
-from context_engine import budget_messages
+from pydantic import BaseModel
+from model_structured import typed_call
+from langchain_core.exceptions import OutputParserException
 from rewrite_goals import GOALS, units
+
+class PlanResponse(BaseModel):
+    plans: list[dict]
 
 def plan(source, tags, goal, confirmed_facts):
     if not settings()["api_key"]:
@@ -19,9 +24,11 @@ def plan(source, tags, goal, confirmed_facts):
         items = [{"id":"body","text":source}]
     payload = {"units":items,"goals":{t:GOALS[t] for t in tags if t in GOALS},
                "latest":goal,"confirmed_facts":confirmed_facts}
-    messages = budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}],
-                               stage="plan",output_tokens=2048)
-    raw = json.loads(chat_completion(messages,max_tokens=2048,temperature=.2,json_output=True)["message"]["content"])
+    messages=[{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}]
+    try:
+        raw=typed_call(messages,PlanResponse,completion=chat_completion,max_tokens=6144,temperature=.2,stage="plan").model_dump()
+    except OutputParserException as exc:
+        raise ValueError("PLAN_SCHEMA") from exc
     by_id = {u["id"]:u["text"] for u in items}
     if not isinstance(raw,dict) or not isinstance(raw.get("plans"),list):
         raise ValueError("PLAN_SCHEMA")

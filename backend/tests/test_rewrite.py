@@ -718,17 +718,17 @@ class RewriteTest(unittest.TestCase):
         metrics={}
         token=context_metrics.set(metrics)
         try:
-            with patch.dict(os.environ,{"XINGLV_REWRITE_CONTEXT_TOKENS":"12000","XINGLV_REWRITE_CONTEXT_MARGIN":"100","XINGLV_REWRITE_INPUT_BYTES":"48000"}):
+            with patch.dict(os.environ,{"XINGLV_REWRITE_CONTEXT_TOKENS":"20000","XINGLV_REWRITE_CONTEXT_MARGIN":"100","XINGLV_REWRITE_INPUT_BYTES":"48000"}):
                 rewrite_messages("优化","原文")
                 self.assertEqual(metrics["output_reserved_tokens"],8192)
                 with self.assertRaises(ModelGatewayError):
-                    rewrite_messages("优化","事实"*2000)
+                    rewrite_messages("优化","事实"*4000)
                 with patch("model_gateway.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as gateway:
                     semantic_review("原文","候选","优化",[])
                     self.assertEqual(metrics["stage"],"evaluate")
-                    self.assertEqual(metrics["output_reserved_tokens"],1536)
+                    self.assertEqual(metrics["output_reserved_tokens"],8192)
                     with self.assertRaises(ModelGatewayError):
-                        semantic_review("事实"*3000,"候选","优化",[])
+                        semantic_review("事实"*5000,"候选","优化",[])
                     self.assertEqual(gateway.call_count,1)
             payload=json.dumps({"instruction":"优化","previous_draft":"旧稿"*1000,"require_previous_draft":True},ensure_ascii=False)
             with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"1000"}):

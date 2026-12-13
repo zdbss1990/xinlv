@@ -144,6 +144,7 @@ CASES = {c.id: c for c in (
          "工作台确认面板、筛选和导航", (PYTHON, "tests/workspace_browser.py"), BACKEND,
          ("backend/tests/workspace_browser.py",), "模式切换、暂停继续、内嵌筛选、岗位可选通勤条件、附件悬停、窄屏与消息定位",
          BACKEND_PATHS+FRONTEND_PATHS, "browser", "local_browser", True),
+    Case("MODEL-HARNESS-16", ("MODEL-HARNESS-16",), ("简历","模型适配"), "模型输出预算与 LangChain 结构化解析", (PYTHON,"-m","unittest","discover","-s","tests","-p","test_model*.py","-v"), BACKEND, ("backend/tests/test_model_gateway.py","backend/tests/test_model_structured.py","backend/model_gateway.py","backend/model_structured.py"), "思考模式适配、截断分类、完整 JSON 和类型校验、有限重试", BACKEND_PATHS,"backend"),
     Case("RES-LAB-15", ("RES-LAB-15",), ("简历","模型评测"), "隔离提示词实验策略", (PYTHON,"-m","unittest","discover","-s","tests","-p","test_prompt_lab.py","-v"), BACKEND, ("backend/tests/test_prompt_lab.py","backend/eval/prompt_lab.py"), "四种策略调用及上下文隔离；真实效果另由 Actions 验证", BACKEND_PATHS,"backend"),
     Case("RES-PLAN-14", ("RES-PLAN-14",), ("简历","Agent Runtime"), "独立写作策略与事实边界", (PYTHON,"-m","unittest","discover","-s","tests","-p","test_rewrite_planning.py","-v"), BACKEND, ("backend/tests/test_rewrite_planning.py","backend/rewrite_planning.py","backend/agent_runtime.py"), "逐条有依据的策略、缺模型不伪造规划", BACKEND_PATHS,"backend"),
     Case("RES-PATCH-13", ("RES-PATCH-13",), ("简历","Agent Runtime"), "事实增量 Patch 与保真", (PYTHON,"-m","unittest","discover","-s","tests","-p","test_rewrite_patch.py","-v"), BACKEND, ("backend/tests/test_rewrite_patch.py","backend/rewrite_patch.py"), "指定条目合并、数字遗漏拦截、非目标原样继承", BACKEND_PATHS,"backend"),

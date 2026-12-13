@@ -57,9 +57,9 @@ def generate(client,session,source,section, tags,text,parent=None,fact=None):
 
 def judge(source,candidate,tags,fact,previous,goal, *, completion=None):
     if not candidate:return {"goal":0,"writing":0,"fact_pass":False,"substantive":False,"reason":"no candidate"}
-    prompt="独立质量评测，不是业务发布门禁。先比较原文与候选每个条目，说明具体信息组织、主句、因果关系和成果呈现的变化。只有连接词/同义词变化、照抄、重复、无依据扩写均不能算完成写作目标；事实保留不是优化价值。逐个评价选中标签；缺数字本身不扣分，但已有量化证据须利用。输出 JSON：goal(0-100，各适用目标最低分)、writing(0-100)、fact_pass(boolean)、reason(具体差异与不足)、substantive(boolean，是否存在与目标相符的实质表达改善)。对照参考，不要求逐字匹配。不按改写率评分。局部任务仅评目标及其他内容保留。仅轻度措辞变化的成果/详细/换说法目标不得超过60分。"
-    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=1024)
-    response=(completion or chat_completion)(messages,max_tokens=1024,temperature=0,json_output=True)
+    prompt="独立质量评测，不是业务发布门禁。先比较原文与候选每个条目，说明具体信息组织、主句、因果关系和成果呈现的变化。只有连接词/同义词变化、照抄、重复、无依据扩写均不能算完成写作目标；事实保留不是优化价值。逐个评价选中标签；缺数字本身不扣分，原文已有量化事实准确保留即满足量化目标；缺少新的业务统计不得降低任一标签分数，也不要求将中文数量转成阿拉伯数字。详细只需清晰阐释已有机制，不要求新增事实。输出 JSON：goal(0-100，各适用目标最低分)、writing(0-100)、fact_pass(boolean)、reason(具体差异与不足)、substantive(boolean，是否存在与目标相符的实质表达改善)。对照参考，不要求逐字匹配。不按改写率评分。局部任务仅评目标及其他内容保留。仅轻度措辞变化的成果/详细/换说法目标不得超过60分。"
+    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=8192)
+    response=(completion or chat_completion)(messages,max_tokens=8192,temperature=0,json_output=True)
     result=json.loads(response["message"]["content"])
     if type(result.get("substantive")) is not bool or type(result.get("fact_pass")) is not bool or any(type(result.get(k)) not in (int,float) or not 0<=result[k]<=100 for k in ("goal","writing")):
         raise ValueError("INVALID_JUDGE")

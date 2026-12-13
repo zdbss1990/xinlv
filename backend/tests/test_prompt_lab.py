@@ -30,4 +30,4 @@ class PromptLabTest(unittest.TestCase):
         self.assertIn("候选",result["message"]["content"])
         self.assertIn("response_format",call.call_args_list[0].args[0])
         self.assertNotIn("response_format",call.call_args_list[1].args[0])
-        self.assertEqual(call.call_args_list[1].args[0]["max_tokens"],4096)
+        self.assertEqual(call.call_args_list[1].args[0]["max_tokens"],8192)

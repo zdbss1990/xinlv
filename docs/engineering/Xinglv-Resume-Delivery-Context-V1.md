@@ -153,3 +153,13 @@ flowchart TD
 ## RES-LAB-15：先隔离生成效果，再调整生产链路
 
 V11 仍未取得真实效果通过证据。基于同一合成六条项目经历，固定三个目标、温度 0.7，对比直出、先计划、逐条独立生成、整段后重新构思四种策略，各两次；每组先用已知轻微改写负例与人工撰写正例校准评分。保留实际模型正文、耗时、评价、错误码与校准状态。不将未通过校准的分数作为业务通过。每组样本少，仅用于筛选；不能替代真实 PDF 交付、人工盲评与多样化案例。工作流 .github/workflows/resume-prompt-lab.yml 使用仓库已有密钥，不读生产数据库，不提交私人简历；实验不修改业务生成路径。
+
+## MODEL-HARNESS-16：开源组件复用与模型思考模式适配
+
+真实诊断日志：1024 Token 输出预算耗尽、正文 0 字符、finish_reason=length；增至 4096 后部分恢复，仍存在截断。官方 DeepSeek thinking mode 文档说明开启思考时温度无效；此前温度比较无法确认模式，不能据此选取温度。参考 https://api-docs.deepseek.com/guides/thinking_mode/ 与 https://api-docs.deepseek.com/guides/json_mode/ 。
+
+- 保留现有 LangGraph StateGraph 和 SQLite Run/SSE 权威状态；直接使用已安装的 LangChain Core PydanticOutputParser / RunnableLambda.with_retry，声明依赖版本；规划、语义评价采用类型解析，截断文档不自动修复为成功。重试只针对 JSON/类型解析错误，最多两次，鉴权和截断不进行相同参数重试。
+- native api.deepseek.com 默认明确关闭思考模式，第三方兼容网关默认不传专有参数；实验 CI 显式关闭，若不支持须报告错误。配置 XINGLV_MODEL_THINKING=auto/disabled/enabled/provider_default。模型同步超时使用配置，默认60秒。同步截断独立错误码，规划6144、审核8192输出预算，计入 schema 输入和现有上下文预算，不截断原文。
+- 实验保存 reasoning 字符数、供应商返回的 reasoning_tokens（不可用为 null）、输出结束原因，不记录思考正文。离线正例校准改为事实一致且有实质改善且优于负例，不再因缺少未知指标扣分；生产发布仍检查事实及目标。
+- 缓存边界：现有 profile LRU 是本地自实现且按用户、修订号隔离；LangGraph InMemoryCache 不等同容量有界 LRU；暂不迁移用户记忆、不启用全局模型缓存，避免跨租户或复用旧候选污染评测。未来纯确定性节点可使用 CachePolicy，需明确作用域、版本、TTL 及失效策略。
+- 验证 55 项改写、10 项模型网关/结构化、5 项实验协议测试通过（受控）；真实效果等待非思考模式实验。无 DB 迁移。Model adapter 仍兼容现有 SSE 和工具接口，未擅自替换第三方传输。

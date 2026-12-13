@@ -94,6 +94,16 @@ def _check_response(response):
         raise ModelGatewayError("MODEL_REQUEST_REJECTED", "模型请求被拒绝，请检查模型名称和请求参数。")
 
 
+def provider_options(config):
+    """DeepSeek thinking control; compatible third-party endpoints opt in."""
+    mode=os.getenv("XINGLV_MODEL_THINKING","auto").strip().lower()
+    if mode not in {"auto","enabled","disabled","provider_default"}:
+        raise ModelGatewayError("MODEL_CONFIG_INVALID","模型思考模式配置无效。")
+    if mode=="auto":
+        mode="disabled" if urlparse(config["base_url"]).hostname=="api.deepseek.com" else "provider_default"
+    return {"thinking":{"type":mode}} if mode in {"enabled","disabled"} else {}
+
+
 def _post(payload):
     config = settings()
     if not config["api_key"]:
@@ -102,9 +112,9 @@ def _post(payload):
     try:
         response = httpx.post(
             config["base_url"] + "/chat/completions",
-            json={"model": config["model"], **payload},
+            json={"model": config["model"], **provider_options(config), **payload},
             headers={"Authorization": "Bearer " + config["api_key"], "Content-Type": "application/json"},
-            timeout=httpx.Timeout(25.0, connect=8.0),
+            timeout=httpx.Timeout(float(os.getenv("XINGLV_MODEL_TIMEOUT_SECONDS","60")), connect=8.0),
         )
         _check_response(response)
         data = response.json()
@@ -139,6 +149,8 @@ def chat_completion(messages, *, max_tokens=512, tools=None, tool_choice=None, t
         payload["tool_choice"] = tool_choice or "auto"
     result = _post(payload)
     message = result["message"]
+    if result.get("finish_reason")=="length":
+        raise ModelGatewayError("MODEL_OUTPUT_TRUNCATED","模型输出达到长度限制，未返回完整结果。")
     if tools is None:
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
@@ -157,7 +169,7 @@ async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_ou
             async with client.stream(
                 "POST", config["base_url"] + "/chat/completions",
                 headers={"Authorization": "Bearer " + config["api_key"], "Accept": "text/event-stream"},
-                json={"model": config["model"], "messages": messages, "max_tokens": max_tokens,
+                json={"model": config["model"], **provider_options(config), "messages": messages, "max_tokens": max_tokens,
                       "response_format": response_format, "stream": True, **({"temperature": temperature} if temperature is not None else {})},
             ) as response:
                 _check_response(response)

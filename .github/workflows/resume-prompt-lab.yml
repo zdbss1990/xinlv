@@ -1,4 +1,4 @@
-name: Resume Prompt Lab Diagnostic
+name: Resume Prompt Lab Non-thinking
 on:
   workflow_dispatch:
   push:
@@ -19,7 +19,8 @@ jobs:
       XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
       XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
       XINGLV_MODEL_NAME: ${{ secrets.XINGLV_MODEL_NAME || vars.XINGLV_MODEL_NAME || 'deepseek-chat' }}
-      XINGLV_MODEL_TIMEOUT_SECONDS: '45'
+      XINGLV_MODEL_TIMEOUT_SECONDS: '90'
+      XINGLV_MODEL_THINKING: disabled
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -125,3 +125,14 @@ class ModelStreamingTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ModelHarnessTests(unittest.TestCase):
+    def test_native_thinking_disabled_and_proxy_default(self):
+        with patch.dict(os.environ,{"XINGLV_MODEL_THINKING":"auto"}):
+            self.assertEqual(model_gateway.provider_options({"base_url":"https://api.deepseek.com"}),{"thinking":{"type":"disabled"}})
+            self.assertEqual(model_gateway.provider_options({"base_url":"https://example.com"}),{})
+    def test_length_is_not_empty_or_success(self):
+        with patch.object(model_gateway,"_post",return_value={"finish_reason":"length","message":{"content":""}}):
+            with self.assertRaises(model_gateway.ModelGatewayError) as error:
+                model_gateway.chat_completion([],json_output=True)
+        self.assertEqual(error.exception.code,"MODEL_OUTPUT_TRUNCATED")

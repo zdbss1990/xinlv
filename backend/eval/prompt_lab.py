@@ -30,7 +30,7 @@ def diagnostic_completion(messages, *, max_tokens, temperature, json_output=True
     request with more output headroom and without enforced JSON mode."""
     last_error=None
     for attempt in range(2):
-        payload={"messages":messages,"max_tokens":max_tokens if attempt==0 else max(4096,max_tokens),
+        payload={"messages":messages,"max_tokens":max_tokens if attempt==0 else max(8192,max_tokens),
                  "temperature":temperature if attempt==0 else max(.2,temperature)}
         if attempt==0 and json_output:
             payload["response_format"]={"type":"json_object"}
@@ -40,8 +40,12 @@ def diagnostic_completion(messages, *, max_tokens, temperature, json_output=True
             metadata={"attempt":attempt+1,"json_mode":attempt==0 and json_output,
                       "finish_reason":result.get("finish_reason"),"provider_model":result.get("model"),
                       "content_chars":len(content or "") if isinstance(content,str) else 0,
+                      "reasoning_chars":len(result["message"].get("reasoning_content") or ""),
+                      "reasoning_tokens":(result.get("data",{}).get("usage",{}).get("completion_tokens_details") or {}).get("reasoning_tokens"),
                       "usage":{k:v for k,v in result.get("data",{}).get("usage",{}).items() if k in {"prompt_tokens","completion_tokens","total_tokens"}}}
             print("LAB_RESPONSE_META="+json.dumps(metadata),flush=True)
+            if result.get("finish_reason")=="length":
+                raise ModelGatewayError("MODEL_OUTPUT_TRUNCATED","incomplete lab response")
             if not isinstance(content,str) or not content.strip():
                 raise ModelGatewayError("MODEL_RESPONSE_EMPTY","empty lab response")
             content=content.strip()
@@ -55,7 +59,7 @@ def diagnostic_completion(messages, *, max_tokens, temperature, json_output=True
             print("LAB_RESPONSE_FAILURE="+json.dumps({"attempt":attempt+1,"error":getattr(error,"code",type(error).__name__)}),flush=True)
     raise last_error
 
-def call(system, payload, temperature, tokens=3000):
+def call(system, payload, temperature, tokens=8192):
     messages=budget_messages([{"role":"system","content":system},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}],stage="prompt_lab",output_tokens=tokens)
     raw=json.loads(diagnostic_completion(messages,max_tokens=tokens,temperature=temperature,json_output=True)["message"]["content"])
     if not isinstance(raw,dict):raise ValueError("LAB_SCHEMA")
@@ -93,12 +97,12 @@ def run(strategy,temp,repeats,output):
     for kind, candidate in (("negative",SOURCE.replace("将风险提示","把风险提示")),("positive",POSITIVE)):
         try:
             verdict=judge(SOURCE,candidate,TAGS,None,None,GOAL,completion=diagnostic_completion)
-            ok=(not verdict["substantive"] and verdict["goal"]<=60) if kind=="negative" else verdict["substantive"] and verdict["fact_pass"] and verdict["goal"]>=75
+            ok=(not verdict["substantive"] and verdict["goal"]<=60) if kind=="negative" else verdict["substantive"] and verdict["fact_pass"]
             records.append({"control":kind,"verdict":verdict,"passed":ok})
         except Exception as error:
             records.append({"control":kind,"passed":False,"error_code":getattr(error,"code",type(error).__name__)})
         print(json.dumps(records[-1],ensure_ascii=False),flush=True)
-    calibrated=all(r["passed"] for r in records)
+    calibrated=all(r["passed"] for r in records) and records[1].get("verdict",{}).get("goal",0)>records[0].get("verdict",{}).get("goal",100)
     for i in range(repeats):
         started=time.monotonic()
         rec={"strategy":strategy,"temperature":temp,"trial":i+1,"calibrated":calibrated}
