@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 from rewrite_quality import SOURCE, REFERENCE, CASES, judge, settings, chat_completion, budget_messages
-from model_gateway import _post, ModelGatewayError
+from model_service import _post, ModelServiceError
 from rewrite_goals import units
 
 TAGS, GOAL, _ = CASES["EVAL-02"]
@@ -45,16 +45,16 @@ def diagnostic_completion(messages, *, max_tokens, temperature, json_output=True
                       "usage":{k:v for k,v in result.get("data",{}).get("usage",{}).items() if k in {"prompt_tokens","completion_tokens","total_tokens"}}}
             print("LAB_RESPONSE_META="+json.dumps(metadata),flush=True)
             if result.get("finish_reason")=="length":
-                raise ModelGatewayError("MODEL_OUTPUT_TRUNCATED","incomplete lab response")
+                raise ModelServiceError("MODEL_OUTPUT_TRUNCATED","incomplete lab response")
             if not isinstance(content,str) or not content.strip():
-                raise ModelGatewayError("MODEL_RESPONSE_EMPTY","empty lab response")
+                raise ModelServiceError("MODEL_RESPONSE_EMPTY","empty lab response")
             content=content.strip()
             if content.startswith("```json") and content.endswith("```"):
                 content=content[7:-3].strip()
             parsed=json.loads(content)
             if not isinstance(parsed,dict):raise ValueError("LAB_SCHEMA")
             return {**result,"message":{**result["message"],"content":json.dumps(parsed,ensure_ascii=False)}}
-        except (ModelGatewayError,ValueError) as error:
+        except (ModelServiceError,ValueError) as error:
             last_error=error
             print("LAB_RESPONSE_FAILURE="+json.dumps({"attempt":attempt+1,"error":getattr(error,"code",type(error).__name__)}),flush=True)
     raise last_error

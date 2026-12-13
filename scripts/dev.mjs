@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { join } from 'node:path'
@@ -22,6 +22,13 @@ if (!python || !existsSync(vite)) {
 
 if (!existsSync(join(frontend, 'node_modules', 'china-area-data', 'data.json'))) {
   console.error('缺少新增行政区划依赖。请从项目根目录执行 npm --prefix xinglv-frontend install 后重试。')
+  process.exit(1)
+}
+
+const dependencyProbe = spawnSync(python, ['-c', 'from langchain_openai import ChatOpenAI; from langchain_deepseek import ChatDeepSeek'], { encoding: 'utf8' })
+if (dependencyProbe.status !== 0) {
+  console.error('模型依赖缺失或安装损坏。请使用当前虚拟环境重新安装后端依赖：')
+  console.error(`${process.platform === "win32" ? "& " : ""}"${python}" -m pip install -r backend/requirements.txt`)
   process.exit(1)
 }
 

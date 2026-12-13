@@ -13,7 +13,10 @@ ROOT=Path(os.getenv("XINGLV_EVAL_BACKEND",Path(__file__).resolve().parents[1])).
 sys.path[:0]=[str(ROOT),str(ROOT/"tests")]
 from account_fixtures import TestClient
 import app
-from model_gateway import chat_completion, settings
+if (ROOT/"model_service.py").is_file():
+    from model_service import chat_completion, settings
+else:
+    from model_gateway import chat_completion, settings  # historical isolated baseline only
 from context_engine import budget_messages
 
 SOURCE="""# 项目经历

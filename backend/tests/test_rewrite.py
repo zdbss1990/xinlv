@@ -621,7 +621,7 @@ class RewriteTest(unittest.TestCase):
         from rewrite_policy import semantic_review, settings_for
         self.assertEqual(settings_for(["highlight_results","quantify","detailed"],""),.5)
         self.assertEqual(settings_for(["detailed"],"再简洁一点"),.3)
-        with patch("model_gateway.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as client:
+        with patch("model_service.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as client:
             review=semantic_review("原文","候选","突出成果",["highlight_results"])
             self.assertEqual(review["fact_status"],"consistent")
             self.assertEqual(client.call_args.kwargs["temperature"],.1)
@@ -659,7 +659,7 @@ class RewriteTest(unittest.TestCase):
         self.assertTrue(unchanged_text(source,normalized))
         self.assertTrue(same_structure(source,normalized))
         from rewrite_policy import semantic_review
-        with patch("model_gateway.chat_completion",return_value={"message":{"content":json.dumps({"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["原文无量化指标","原文未区分个人与团队"]},ensure_ascii=False)}}):
+        with patch("model_service.chat_completion",return_value={"message":{"content":json.dumps({"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["原文无量化指标","原文未区分个人与团队"]},ensure_ascii=False)}}):
             review=semantic_review(source,normalized,"突出成果",["quantify"])
             self.assertEqual(review["fact_status"],"consistent")
             self.assertEqual(len(review["source_gaps"]),0)
@@ -713,7 +713,7 @@ class RewriteTest(unittest.TestCase):
 
     def test_v8_token_budget_every_model_stage_and_required_parent(self):
         from context_engine import budget_messages, rewrite_messages, context_metrics
-        from model_gateway import ModelGatewayError
+        from model_service import ModelServiceError
         from rewrite_policy import semantic_review
         metrics={}
         token=context_metrics.set(metrics)
@@ -721,25 +721,25 @@ class RewriteTest(unittest.TestCase):
             with patch.dict(os.environ,{"XINGLV_REWRITE_CONTEXT_TOKENS":"20000","XINGLV_REWRITE_CONTEXT_MARGIN":"100","XINGLV_REWRITE_INPUT_BYTES":"48000"}):
                 rewrite_messages("优化","原文")
                 self.assertEqual(metrics["output_reserved_tokens"],8192)
-                with self.assertRaises(ModelGatewayError):
+                with self.assertRaises(ModelServiceError):
                     rewrite_messages("优化","事实"*4000)
-                with patch("model_gateway.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as gateway:
+                with patch("model_service.chat_completion",return_value={"message":{"content":'{"fact_status":"consistent","goal_status":"met","feedback":[]}'}}) as gateway:
                     semantic_review("原文","候选","优化",[])
                     self.assertEqual(metrics["stage"],"evaluate")
                     self.assertEqual(metrics["output_reserved_tokens"],8192)
-                    with self.assertRaises(ModelGatewayError):
+                    with self.assertRaises(ModelServiceError):
                         semantic_review("事实"*5000,"候选","优化",[])
                     self.assertEqual(gateway.call_count,1)
             payload=json.dumps({"instruction":"优化","previous_draft":"旧稿"*1000,"require_previous_draft":True},ensure_ascii=False)
             with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"1000"}):
-                with self.assertRaises(ModelGatewayError):
+                with self.assertRaises(ModelServiceError):
                     rewrite_messages(payload,"原文")
         finally:
             context_metrics.reset(token)
 
     def test_rewrite_context_budget_full_source_and_optional_parent(self):
         from context_engine import compact_reference, rewrite_messages
-        from model_gateway import ModelGatewayError
+        from model_service import ModelServiceError
         source="React 事实资料。"*1200
         prompt="协议：输出JSON。\n"+json.dumps({"instruction":"保留事实","jd":None,"previous_draft":"旧稿"*8000},ensure_ascii=False)
         with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"40000","XINGLV_MODEL_INPUT_BYTES":"10000"}):
@@ -748,7 +748,7 @@ class RewriteTest(unittest.TestCase):
             self.assertNotIn("previous_draft",messages[1]["content"])
             self.assertIn("保留事实",messages[1]["content"])
         with patch.dict(os.environ,{"XINGLV_REWRITE_INPUT_BYTES":"1000"}):
-            with self.assertRaises(ModelGatewayError): rewrite_messages(prompt,source)
+            with self.assertRaises(ModelServiceError): rewrite_messages(prompt,source)
         self.assertEqual(compact_reference("甲\n甲\n乙"),"甲\n乙")
 
     def test_source_id_evidence_resolves_to_exact_text_and_rejects_unknown(self):

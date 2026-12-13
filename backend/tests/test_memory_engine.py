@@ -36,7 +36,7 @@ class MemoryTest(unittest.TestCase):
     def test_classifier_requires_exact_quote_and_scope(self):
         text="以后默认使用英语面试"
         data={"operations":[{"key":"interview.language","operation":"set","value":"en","quote":text},{"key":"career.primary_role","operation":"set","value":"后端","quote":"并不存在的文字"}]}
-        with patch("model_gateway.settings",return_value={"api_key":"test"}),patch("model_gateway.chat_completion",return_value={"message":{"content":json.dumps(data)}}):
+        with patch("model_service.settings",return_value={"api_key":"test"}),patch("model_service.chat_completion",return_value={"message":{"content":json.dumps(data)}}):
             self.assertEqual(classify_preference(text),[("interview.language","set","en")])
         self.assertTrue(first_message_request("我第一轮说了什么？"))
 

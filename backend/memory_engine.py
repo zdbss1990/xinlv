@@ -3,7 +3,7 @@ import json
 import os
 import re
 
-from model_gateway import ModelGatewayError
+from model_service import ModelServiceError
 from context_engine import budget_messages
 from profiles import KEYS, change_field, normalize, LIST_LENGTHS
 from fastapi import HTTPException
@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 def classify_preference(text):
     """Only explicit durable user preferences; the model never writes storage."""
-    from model_gateway import chat_completion, settings
+    from model_service import chat_completion, settings
     if os.getenv("XINGLV_MEMORY_SEMANTIC", "1") != "1" or not settings()["api_key"]:
         return []
     system = ("你是偏好意图提取器，仅识别用户明确要求长期生效的求职偏好变更。"

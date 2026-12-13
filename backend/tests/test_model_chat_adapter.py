@@ -5,10 +5,10 @@ from unittest.mock import patch
 import httpx
 from langchain_deepseek import ChatDeepSeek
 from langchain_openai import ChatOpenAI
-import model_gateway
+import model_service
 from langchain_model_adapter import create_model
 
-ENV={"XINGLV_MODEL_ADAPTER":"langchain","XINGLV_MODEL_PROVIDER":"deepseek","XINGLV_MODEL_API_KEY":"fixture","XINGLV_MODEL_BASE_URL":"https://api.deepseek.com","XINGLV_MODEL_NAME":"deepseek-chat"}
+ENV={"XINGLV_MODEL_PROVIDER":"deepseek","XINGLV_MODEL_API_KEY":"fixture","XINGLV_MODEL_BASE_URL":"https://api.deepseek.com","XINGLV_MODEL_NAME":"deepseek-chat"}
 def with_transport(transport):
     def factory(**kwargs):
         kwargs.update(http_client=httpx.Client(transport=transport),http_async_client=httpx.AsyncClient(transport=transport))
@@ -24,7 +24,7 @@ class ChatAdapterTest(unittest.TestCase):
             self.assertEqual(payload["response_format"],{"type":"json_object"})
             return httpx.Response(200,json={"id":"reply","object":"chat.completion","created":0,"model":"deepseek-chat","choices":[{"index":0,"message":{"role":"assistant","content":"{\"text\":\"ok\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}})
         with patch.dict(os.environ,ENV),patch("langchain_model_adapter.ChatDeepSeek",side_effect=with_transport(httpx.MockTransport(handler))):
-            out=model_gateway.chat_completion([{"role":"user","content":"JSON"}],max_tokens=8192,json_output=True)
+            out=model_service.chat_completion([{"role":"user","content":"JSON"}],max_tokens=8192,json_output=True)
         self.assertEqual(out["finish_reason"],"stop");self.assertEqual(out["data"]["usage"]["total_tokens"],14)
     def test_compatible_provider_class(self):
         with patch.dict(os.environ,{"XINGLV_MODEL_PROVIDER":"openai"}),patch("langchain_model_adapter.ChatOpenAI") as model:
@@ -37,5 +37,5 @@ class ChatAdapterStreamTest(unittest.IsolatedAsyncioTestCase):
         raw="".join("data: "+json.dumps(x)+"\n\n" for x in lines)+"data: [DONE]\n\n"
         parts=[]
         with patch.dict(os.environ,ENV),patch("langchain_model_adapter.ChatDeepSeek",side_effect=with_transport(httpx.MockTransport(lambda r:httpx.Response(200,headers={"content-type":"text/event-stream"},content=raw)))):
-            await model_gateway.stream_chat_completion([{"role":"user","content":"test"}],parts.append)
+            await model_service.stream_chat_completion([{"role":"user","content":"test"}],parts.append)
         self.assertEqual("".join(parts),"ab")

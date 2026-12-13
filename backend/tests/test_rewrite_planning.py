@@ -26,7 +26,7 @@ class PlanningTest(unittest.TestCase):
         raw={"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["覆盖多少客户？"],
              "unit_reviews":[{"id":"item-1","status":"met","reason":"事实一致","candidate_quote":"交付流程",
                               "goal_reviews":{"highlight_results":{"status":"met","reason":"结果优先"}}}]}
-        with patch("model_gateway.chat_completion",return_value={"message":{"content":json.dumps(raw)}}):
+        with patch("model_service.chat_completion",return_value={"message":{"content":json.dumps(raw)}}):
             review=semantic_review("- 完成流程","- 交付流程","突出成果且详细",["highlight_results","detailed"])
         self.assertEqual(review["goal_status"],"revise")
         self.assertEqual(review["source_gaps"],[])

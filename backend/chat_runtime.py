@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from chat import Turn, model_messages, respond, source_row
-from model_gateway import ModelGatewayError, stream_chat_completion
+from model_service import ModelServiceError, stream_chat_completion
 from profiles import conversation_reply, interview_context
 from workspace_routing import CONDITION_KEYS
 from workspace_route_preview import score_route
@@ -241,14 +241,14 @@ def evidence_for(conn, source, refs):
         if anchors:
             by_anchor = {block["anchor"]: block for block in blocks}
             if any(anchor not in by_anchor for anchor in anchors):
-                raise ModelGatewayError("ANCHOR_UNAVAILABLE", "所选简历段落已不可用，请重新选择。")
+                raise ModelServiceError("ANCHOR_UNAVAILABLE", "所选简历段落已不可用，请重新选择。")
             blocks = [by_anchor[anchor] for anchor in anchors]
         evidence = "\n".join(block["text"] for block in blocks)
     else:
         formal = conn.execute("SELECT body FROM resume_versions WHERE resume_id=? AND version=?",
                               (refs["resume_id"], version)).fetchone()
         if not formal or source["deleted"] or source["resume_id"] != refs["resume_id"]:
-            raise ModelGatewayError("VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。")
+            raise ModelServiceError("VERSION_UNAVAILABLE", "绑定的简历版本不可用，请重新选择。")
         evidence = formal["body"]
         if anchors:
             snapshot = conn.execute("SELECT sections FROM rewrite_versions WHERE source_id=? AND version=?",
@@ -258,10 +258,10 @@ def evidence_for(conn, source, refs):
             selected = [s for s in sections if target.intersection(s["anchors"])]
             covered = {anchor for s in selected for anchor in s["anchors"]}
             if covered != target or any(s.get("rewrite_blocked") for s in selected):
-                raise ModelGatewayError("ANCHOR_UNAVAILABLE", "该版本无法精确对应所选范围，请重新选择。")
+                raise ModelServiceError("ANCHOR_UNAVAILABLE", "该版本无法精确对应所选范围，请重新选择。")
             evidence = "\n".join(s["text"] for s in selected)
     if not evidence.strip():
-        raise ModelGatewayError("TEXT_UNAVAILABLE", "这份简历可预览，正文暂不可读。")
+        raise ModelServiceError("TEXT_UNAVAILABLE", "这份简历可预览，正文暂不可读。")
     return evidence
 
 
@@ -274,11 +274,11 @@ def build_input(conn, row):
     if refs["attachment"]:
         source = source_row(conn, row["session_id"], refs["attachment"])
         if not source or source["removed"] or source["status"] in {"failed", "cancelled"}:
-            raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。")
+            raise ModelServiceError("ATTACHMENT_UNAVAILABLE", "所选附件不可用，请重新选择。")
         if source["status"] != "ready":
             return None
         if context and source["generation"] != context["resources"]["resume"]["generation"]:
-            raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "附件版本已变化，请重新选择。")
+            raise ModelServiceError("ATTACHMENT_UNAVAILABLE", "附件版本已变化，请重新选择。")
         if row["name"] == "clarify":
             turn = Turn(text=text, attachment=refs["attachment"], anchors=refs["anchors"])
             _, reason, reply, _ = respond(conn, row["session_id"], turn, allow_library=True)
@@ -302,7 +302,7 @@ async def generate(row, messages):
             if not owns(conn, row):
                 raise asyncio.CancelledError
             if not attachment_active(conn, row):
-                raise ModelGatewayError("ATTACHMENT_UNAVAILABLE", "所绑定的附件已失效。")
+                raise ModelServiceError("ATTACHMENT_UNAVAILABLE", "所绑定的附件已失效。")
             publish(conn, row, "running", "MODEL_TOKEN", delta=delta)
         parts.append(delta)
 
@@ -325,14 +325,14 @@ async def generate(row, messages):
                             reply="；".join(("已更新" if r["status"]=="applied" else "已有较新设置，未覆盖")+ "「"+KEYS[r["key"]]+"」" for r in results)
                             finish(conn,row,"succeeded","PROFILE_UPDATED",reply)
                         return
-                except (ModelGatewayError,ValueError,TypeError,KeyError,HTTPException):
+                except (ModelServiceError,ValueError,TypeError,KeyError,HTTPException):
                     LOG.warning("memory_extract_unavailable run_id=%s",row["id"])
         await stream_chat_completion(messages, on_delta, max_tokens=512, json_output=False)
         reply = "".join(parts)
         if not reply.strip():
-            raise ModelGatewayError("MODEL_RESPONSE_EMPTY", "模型没有返回有效正文。")
+            raise ModelServiceError("MODEL_RESPONSE_EMPTY", "模型没有返回有效正文。")
         status, reason = "succeeded", "MODEL_REPLIED"
-    except ModelGatewayError as error:
+    except ModelServiceError as error:
         status, reason, reply = "failed", error.code, error.safe_message
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -393,7 +393,7 @@ async def supervise():
                         continue
                     try:
                         messages = build_input(conn, row)
-                    except ModelGatewayError as error:
+                    except ModelServiceError as error:
                         finish(conn, row, "failed", error.code, error.safe_message)
                         continue
                     if messages is None:

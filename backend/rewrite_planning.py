@@ -1,6 +1,6 @@
 """Model-based writing planning; output is advisory, never a new fact source."""
 import json
-from model_gateway import chat_completion, settings, ModelGatewayError
+from model_service import chat_completion, settings, ModelServiceError
 from pydantic import BaseModel
 from model_structured import typed_call
 from langchain_core.exceptions import OutputParserException

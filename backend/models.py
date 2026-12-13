@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 
 from access import current_user
 
-from model_gateway import ModelGatewayError, status, test_connection, test_tool_calling
+from model_service import ModelServiceError, status, test_connection, test_tool_calling
 
 router = APIRouter(prefix="/api/models", dependencies=[Depends(current_user)])
 
@@ -16,7 +16,7 @@ def model_status():
 def model_test():
     try:
         return test_connection()
-    except ModelGatewayError as exc:
+    except ModelServiceError as exc:
         return {
             "success": False,
             "provider": "DeepSeek",
@@ -31,7 +31,7 @@ def model_test():
 def model_test_tools():
     try:
         return test_tool_calling()
-    except ModelGatewayError as exc:
+    except ModelServiceError as exc:
         return {
             "success": False,
             "provider": "DeepSeek",

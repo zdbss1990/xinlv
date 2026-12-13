@@ -172,3 +172,13 @@ V11 仍未取得真实效果通过证据。基于同一合成六条项目经历�
 - LangGraph Node Cache：仅缓存 public_goal_contracts 的公开静态 Tag 合同；key 由版本与排序去重标签构成，TTL 300 秒，不包含用户 ID、原文、版本候选、已确认事实或工作流副作用；不缓存生成/评价/提交。
 - LangGraph InMemorySaver：每次 invocation 唯一 thread_id，运行结束清理，即使失败也清理。现有 SQLite Run/事件/版本继续作为跨进程持久化恢复权威；未引入独立持久化 checkpointer 或修改用户数据删除策略，不能宣称 LangGraph 跨进程恢复已实现。后续若采用 SQLite/Postgres saver，须定义图状态最小化、权限、删除、恢复幂等及迁移契约。
 - 官方参考：https://docs.langchain.com/oss/python/integrations/chat/deepseek 、https://docs.langchain.com/oss/python/integrations/chat/openai 、https://docs.langchain.com/oss/python/langgraph/graph-api 。本地 55 改写测试、13 模型测试及 2 组件测试（受控），CI ChatModel 实验仍需实测。
+
+## MODEL-SERVICE-18：移除旧 Model Gateway，仅保留 ChatModel
+
+基线 workspace-integration@228f84c18e798c6a94b9d116bfb3f865eb6e30ca。用户本地 Windows 虚拟环境报 ModuleNotFoundError: langchain_openai；根因是新增依赖未同步安装，不是两种模型调用冲突。
+
+- 删除 model_gateway.py 及旧手写 HTTP/SSE 路径、legacy 回退开关。业务函数改用 model_service.py，唯一供应商调用为 LangChain ChatDeepSeek/ChatOpenAI。保留配置、鉴权凭据、业务错误码及 SSE 事件契约，不改数据库与前端 API。旧基线比较脚本仅在独立历史 worktree 中读取对应旧模块。
+- 缺失 SDK 统一返回 MODEL_DEPENDENCY_MISSING 及安装提示，模型状态/测试与流式调用不再抛裸 ImportError；开发启动命令预检当前虚拟环境。安装时执行项目根目录的 .venv Python -m pip install -r backend/requirements.txt，之后重启后端。
+- 真实模型质量和通信测试分别记录；不因依赖安装成功宣称改写质量达标。
+
+用户随后报告本地启动失败：旧 running Run 在 lifespan 恢复时再次 INSERT 固定 generation=1 的 checkpoint，违反 (run_id,generation) 唯一约束。RUN-RECOVERY-18 改用实际 generation 的 UPSERT，事务内标记中断并保留历史，不删除数据库。隔离库覆盖 generation 1/3 已存在检查点、重复启动两次、事件与历史无重复。模型接口缺依赖 HTTP 回归验证返回可读错误而非500。

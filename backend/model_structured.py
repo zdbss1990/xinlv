@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.exceptions import OutputParserException
 from langchain_core.runnables import RunnableLambda
-from model_gateway import ModelGatewayError
+from model_service import ModelServiceError
 
 T=TypeVar("T",bound=BaseModel)
 
@@ -30,7 +30,7 @@ def typed_call(messages, schema: type[T], *, completion, max_tokens, temperature
     def invoke(_):
         response=completion(messages,max_tokens=max_tokens,temperature=temperature,json_output=True)
         if response.get("finish_reason")=="length":
-            raise ModelGatewayError("MODEL_OUTPUT_TRUNCATED","未完整输出结构化结果。")
+            raise ModelServiceError("MODEL_OUTPUT_TRUNCATED","未完整输出结构化结果。")
         return parse_complete(response["message"]["content"],schema)
     # Retry parsing failures once, never auth, network or truncated responses
     # with identical parameters. Caller retains its existing stage policy.

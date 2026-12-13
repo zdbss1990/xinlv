@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from context_engine import budget_messages
-from model_gateway import ModelGatewayError
+from model_service import ModelServiceError
 from memory.conversation import history
 
 LOG=logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def plan(conn,session,*,recent_bytes=8192,trigger_bytes=4096,trigger_turns=20):
 def maintain(session):
     """Background only: model failure leaves previous summary intact."""
     from app import db
-    from model_gateway import settings,chat_completion
+    from model_service import settings,chat_completion
     try:
         if os.getenv("XINGLV_MEMORY_SUMMARY","1")!="1" or not settings()["api_key"]:
             return False
@@ -91,6 +91,6 @@ def maintain(session):
              ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,revision=excluded.revision,
              body=excluded.body,updated_at=excluded.updated_at""",(session,batch["through"],batch["revision"]+1,body))
         return True
-    except (ModelGatewayError,ValueError,KeyError,TypeError):
+    except (ModelServiceError,ValueError,KeyError,TypeError):
         LOG.warning("memory_summary_unavailable")
         return False

@@ -526,7 +526,7 @@ def recover_draft(original, stream, capture, failure=None):
 
 def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None):
     from chat import stream_model_reply
-    from model_gateway import ModelGatewayError
+    from model_service import ModelServiceError
 
     writing_contract = (
         "PDF 原文中的视觉折行也必须逐行保留，不要将续行并回上一行。"
@@ -683,7 +683,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
             return "OUTPUT_EVIDENCE_MISMATCH", "模型返回的结构或原文引用无法验证。建议引用的证据无法在原文中逐字定位，请重试。"
     except asyncio.CancelledError:
         return "CANCELLED", "已取消改写。"
-    except ModelGatewayError as exc:
+    except ModelServiceError as exc:
         if capture is not None and template == RECOVERABLE_DRAFT_VERSION and stream.text:
             return recover_draft(original, stream, capture, exc.code)
         return exc.code, exc.safe_message
@@ -1070,7 +1070,7 @@ def _prepare_rewrite(state):
 def _plan_rewrite(state):
     from app import db
     from rewrite_planning import plan
-    from model_gateway import ModelGatewayError
+    from model_service import ModelServiceError
     prepared=state["prepared"]
     row=prepared["row"]
     if row["prompt_template_version"]!=EVALUATED_DRAFT_VERSION or prepared.get("patch_context"):
@@ -1078,7 +1078,7 @@ def _plan_rewrite(state):
     started=time.monotonic()
     try:
         strategy=plan(prepared["model_input"],prepared["shortcut_ids"],prepared["evaluation_goal"],prepared.get("confirmed_facts",[]),goal_contracts=state.get("goal_contracts"))
-    except (ModelGatewayError, ValueError, TypeError, KeyError):
+    except (ModelServiceError, ValueError, TypeError, KeyError):
         strategy=None
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1096,7 +1096,7 @@ def _plan_rewrite(state):
 def generate_fact_patch(original, patch_context, publish, is_active, capture, feedback=""):
     from chat import stream_model_reply
     from rewrite_patch import patch_targets, apply_patch
-    from model_gateway import ModelGatewayError
+    from model_service import ModelServiceError
     stream=CandidateTextStreamer(publish)
     target_data=patch_targets(patch_context["draft"])
     prompt="只修订本次事实或明确目标对应的一条已有候选正文；其余条目由程序原样合并。返回 JSON，text 为该条完整正文（含原小标题），unit_id 为目标ID。准确纳入用户新确认事实，保留原有职责和结果，不扩展其他条目。"+json.dumps({"targets":target_data,"confirmed_fact":patch_context["fact"],"goal":patch_context.get("goal",""),"required_unit_id":patch_context.get("target"),"feedback":feedback},ensure_ascii=False)
@@ -1121,7 +1121,7 @@ def generate_fact_patch(original, patch_context, publish, is_active, capture, fe
             raise ValueError("PATCH_SCOPE_MISMATCH")
         capture["patch_target"]=target
         return "MODEL_REPLIED",Candidate(text=merged,evidence=[""],concerns=[])
-    except ModelGatewayError as e:
+    except ModelServiceError as e:
         return e.code,e.safe_message
     except (ValueError,TypeError,KeyError):
         return "OUTPUT_SCHEMA_INVALID","本次补充未能安全写入目标条目，上一稿未改变，请重试。"
@@ -1290,7 +1290,7 @@ def _evaluate_chain(state):
     """Independent semantic reviewer for V8, with one bounded feedback cycle."""
     from app import db
     from rewrite_policy import semantic_review, settings_for
-    from model_gateway import ModelGatewayError
+    from model_service import ModelServiceError
     generated = state.get("generated")
     prepared = state["prepared"]
     if not generated or generated["row"]["prompt_template_version"] != EVALUATED_DRAFT_VERSION:
@@ -1319,7 +1319,7 @@ def _evaluate_chain(state):
         with db() as conn:
             excluded_questions=sorted(_question_states(conn,row["id"]))
         review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
-    except (ModelGatewayError, ValueError, KeyError, TypeError):
+    except (ModelServiceError, ValueError, KeyError, TypeError):
         review = {"fact_status":"uncertain","goal_status":"revise","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
         context_metrics.reset(metric_token)

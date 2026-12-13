@@ -232,12 +232,14 @@ async def lifespan(_app):
             conn.execute("UPDATE runs SET status='paused',generation=generation+1,reason='WORKER_RESTART' WHERE id=?", (row["id"],))
             publish(conn, row["id"])
         recover_chat(conn)
-        for row in conn.execute("SELECT r.id,r.session_id,r.trace_id FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.status='running' AND r.id NOT IN (SELECT run_id FROM artifacts)").fetchall():
-            result = {"run_id": row["id"], "trace_id": row["trace_id"], "status": "failed", "reason": "WORKER_RESTART"}
+        for row in conn.execute("SELECT r.id,r.session_id,r.trace_id,r.generation FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.status='running' AND r.id NOT IN (SELECT run_id FROM artifacts)").fetchall():
+            result = {"run_id": row["id"], "trace_id": row["trace_id"], "status": "failed", "reason": "WORKER_RESTART", "generation": row["generation"]}
             conn.execute("UPDATE runs SET status='failed',reason='WORKER_RESTART' WHERE id=?", (row["id"],))
             conn.execute("INSERT INTO messages(id,session_id,run_id,role,body) VALUES(?,?,?,?,?)", (uuid.uuid4().hex, row["session_id"], row["id"],
                                                                     "assistant", "服务已重启，本轮任务中断。请重新发送。"))
-            conn.execute("INSERT INTO checkpoints VALUES(?,1,'failed')", (row["id"],))
+            conn.execute("""INSERT INTO checkpoints(run_id,generation,node) VALUES(?,?,'failed')
+                          ON CONFLICT(run_id,generation) DO UPDATE SET node=excluded.node""",
+                         (row["id"],row["generation"]))
             conn.execute("INSERT INTO events(run_id,payload) VALUES(?,?)", (row["id"], json.dumps(result)))
             conn.execute("UPDATE commands SET response=? WHERE scope=? AND json_extract(response,'$.run_id')=?",
                          (json.dumps(result), "chat:" + row["session_id"], row["id"]))
