@@ -13,7 +13,7 @@ def settings_for(tags, instruction, stage="generate"):
     if stage == "evaluate":
         default = .1
     elif stage == "optimize":
-        default = .3
+        default = .5
     elif any(x in instruction for x in ("简洁","精简","太长","简短")):
         default = .3
     else:
@@ -33,7 +33,7 @@ def plan_instruction(tags, latest):
             "若精简与详细同时出现，删重复背景并保留有价值的技术细节。"
             "重组句子主干、动作、对象、方法和结果关系；不能只增减连接词或机械换同义词。"
             "仅修改用户要求的范围；资料明确写了参与，不得升级成主导。"
-            "原位适配时尽量保留段落与列表结构及篇幅，但内容优先。")
+            "保持逻辑条目层级；不为 PDF 排版限制写作篇幅，交付节点独立适配。")
 
 
 def semantic_review(source, candidate, goal, tags, *, confirmed_facts=(), jd=None, excluded_questions=()):
@@ -44,7 +44,7 @@ def semantic_review(source, candidate, goal, tags, *, confirmed_facts=(), jd=Non
               "仅输出 JSON：fact_status 为 consistent/uncertain/conflict；goal_status 为 met/revise；"
               "feedback 为候选实际错误或写作不足的具体可执行问题数组（没有问题为空）；source_gaps 为原始资料本身缺少的信息数组，不放入 feedback；不确定不可声称已核验。")
     from rewrite_goals import units, validate_review, GOALS
-    system += " 仅当 tags 非空时，对每个 logical_units 的 ID（start_line 对应 source 的1起始行号）评价全部适用目标；tags 为空且本轮是局部补充时只评价新增事实是否准确纳入及全稿事实一致性，返回 unit_reviews 数组，每项 id,status(met/retain/revise),reason,candidate_quote（候选逐字短引用）。retain 必须说明为何无需优化；有优化空间但照抄必须 revise。换个说法不得保留可编辑正文。不要因为已有两项改好就判整段 met。没有证据的新增指标、覆盖文档类型、客户数量都只能进入 source_gaps；不得以缺少这些资料为 revise 原因。仅当候选表达本身有改进空间或遗漏已提供事实才 revise。无须新增事实也可取得 met。feedback 与 unit_reviews 不重复。只有真正需要时才提出可选补充问题。excluded_questions 是该任务已跳过的问题，不得重复提出同义问题；已确认事实不要再次询问。 "
+    system += " 仅当 tags 非空时，对每个 logical_units 的 ID（start_line 对应 source 的1起始行号）评价全部适用目标；tags 为空且本轮是局部补充时只评价新增事实是否准确纳入及全稿事实一致性，返回 unit_reviews 数组，每项 id,status(met/retain/revise),reason,candidate_quote（候选逐字短引用），goal_reviews 对象按每个已选 tag 返回 met/retain/revise 及具体 reason；retain 只允许原文已满足目标或目标不适用，不能用事实一致代替写作达成。retain 必须说明为何无需优化；有优化空间但照抄必须 revise。换个说法不得保留可编辑正文。不要因为已有两项改好就判整段 met。没有证据的新增指标、覆盖文档类型、客户数量都只能进入 source_gaps；不得以缺少这些资料为 revise 原因。仅当候选表达本身有改进空间或遗漏已提供事实才 revise。无须新增事实也可取得 met。feedback 与 unit_reviews 不重复。先对事实和写作目标分别判定。对每个目标说明候选实际改变了哪个信息组织或表达逻辑；仅同义词、连接词、重复已有成果不算突出成果或详细。缺少数字不扣分，但必须提取已有可量化事实；不可把事实保留当成写作目标达成。只有候选已达成全部目标、补充后确实会改变具体成果表达且该信息无法从原文推导时才提出最多一个可选补充问题；否则 source_gaps 为空。excluded_questions 是该任务已跳过的问题，不得重复提出同义问题；已确认事实不要再次询问。 "
     payload = json.dumps({"logical_units":[{"id":u["id"],"start_line":u["start_line"]} for u in units(source)],"goal_contracts":{t:GOALS[t] for t in tags if t in GOALS},"source":source,"candidate":candidate,"goal":goal,"tags":tags,"confirmed_facts":confirmed_facts,"jd":jd,"excluded_questions":list(excluded_questions)},ensure_ascii=False)
     from context_engine import budget_messages
     messages = budget_messages([{"role":"system","content":system},{"role":"user","content":payload}], stage="evaluate", output_tokens=1536)
@@ -60,5 +60,20 @@ def semantic_review(source, candidate, goal, tags, *, confirmed_facts=(), jd=Non
     if not isinstance(gaps,list) or any(not isinstance(x,str) for x in gaps):
         gaps=[]
     reviews,unit_feedback=validate_review(source,candidate,tags,raw)
+    # Require explicit assessment of each selected objective; do not infer writing
+    # success from factual consistency or an aggregate "met".
+    raw_rows=raw.get("unit_reviews",[])
+    by_id={r.get("id"):r for r in raw_rows if isinstance(r,dict)} if isinstance(raw_rows,list) else {}
+    for unit in reviews:
+        if unit["status"]=="revise": continue
+        goals=by_id.get(unit["id"],{}).get("goal_reviews",{})
+        for tag in tags:
+            item=goals.get(tag,{}) if isinstance(goals,dict) else {}
+            if not isinstance(item,dict) or item.get("status") not in {"met","retain"} or not isinstance(item.get("reason"),str) or not item["reason"].strip():
+                unit["status"]="revise"
+                unit["reason"]=f"{tag} 写作目标未得到明确评价"
+                unit_feedback.append(unit["id"]+"："+unit["reason"])
+                break
+    completed=raw["fact_status"]=="consistent" and raw["goal_status"]=="met" and not unit_feedback
     return {"fact_status":raw["fact_status"],"goal_status":"revise" if unit_feedback else raw["goal_status"],"unit_reviews":reviews,"feedback":[x[:400] for x in list(dict.fromkeys(unit_feedback+([] if unit_feedback else feedback)))[:12]],
-            "source_gaps":[x.strip()[:240] for x in gaps if x.strip(" -•\n\t")][:2]}
+            "source_gaps":[x.strip()[:240] for x in gaps if x.strip(" -•\n\t")][:1] if completed else []}

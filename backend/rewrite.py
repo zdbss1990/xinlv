@@ -532,7 +532,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         "PDF 原文中的视觉折行也必须逐行保留，不要将续行并回上一行。"
         if template == 1 else
         "把每个正文段或条目当作完整的写作单位，交付连贯的整段成稿。"
-        "逐字要求只适用于固定结构和证据；允许保持事实的同义重写。"
+        "保留事实但重构表达；不要把同义替换当成优化。"
         "concerns 只记录具体的事实疑点。正常措辞变化或原文无数字不属于疑点。"
     )
     from context_engine import PARENT_MARKER, PARENT_END
@@ -552,7 +552,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     )
     if template == EVALUATED_DRAFT_VERSION:
         prompt += (
-            "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；默认保留原条目及列表层级以便原位替换，不要求每条都改变。"
+            "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；保留逻辑条目和列表语义，不考虑 PDF 行宽或原位排版；由交付阶段负责。已充分满足目标的条目允许保留。"
             "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。示例原句：负责页面状态管理，使用事件映射解决页面切换时数据丢失。优质改写：构建页面级状态管理机制，通过事件映射保持交互状态连续性，解决页面切换导致的数据丢失问题。优先重新组织主语、核心贡献与技术因果，而非增减连接词；已有结果可定性写清。示例只演示写法，不是用户事实。"
             "输出 JSON 对象：text（完整成稿）、evidence（原文短引用，可为空）、concerns（具体疑点，可为空）、"
             "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。原文已有的职责边界、缺少数字不是候选错误：保留原意，缺数字只写入 metric_hints。concerns 仅记录候选新增或改变的事实。"
@@ -1067,6 +1067,32 @@ def _prepare_rewrite(state):
     return {"prepared": {"row": dict(row), "filename": filename, "section": section, "shortcut_ids": shortcut_ids, "instruction": instruction, "mode": mode, "jd": jd, "original": original, "model_input": model_input, "boundaries": boundaries, "recoverable": recoverable, "confirmed_facts": confirmed_facts, "evaluation_goal": evaluation_goal, "patch_context":patch_context}}
 
 
+def _plan_rewrite(state):
+    from app import db
+    from rewrite_planning import plan
+    from model_gateway import ModelGatewayError
+    prepared=state["prepared"]
+    row=prepared["row"]
+    if row["prompt_template_version"]!=EVALUATED_DRAFT_VERSION or prepared.get("patch_context"):
+        return {}
+    started=time.monotonic()
+    try:
+        strategy=plan(prepared["model_input"],prepared["shortcut_ids"],prepared["evaluation_goal"],prepared.get("confirmed_facts",[]))
+    except (ModelGatewayError, ValueError, TypeError, KeyError):
+        strategy=None
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        current=run_row(conn,row["id"])
+        if current["status"]!="running" or current["generation"]!=row["generation"]:
+            return {"prepared":None}
+        audit(conn,row,"writing_plan","recorded" if strategy else "unavailable",started)
+        if strategy:
+            conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?,'writing_strategy',?,'recorded',0,'PLAN_READY')",(row["id"],row["generation"],json.dumps(strategy,ensure_ascii=False)))
+    if strategy:
+        return {"prepared":{**prepared,"instruction":prepared["instruction"]+"\n写作策划（仅为表达建议，不是事实来源）："+json.dumps(strategy,ensure_ascii=False)}}
+    return {}
+
+
 def generate_fact_patch(original, patch_context, publish, is_active, capture, feedback=""):
     from chat import stream_model_reply
     from rewrite_patch import patch_targets, apply_patch
@@ -1294,7 +1320,7 @@ def _evaluate_chain(state):
             excluded_questions=sorted(_question_states(conn,row["id"]))
         review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
     except (ModelGatewayError, ValueError, KeyError, TypeError):
-        review = {"fact_status":"uncertain","goal_status":"met","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
+        review = {"fact_status":"uncertain","goal_status":"revise","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
         context_metrics.reset(metric_token)
     evaluation = {**(generated.get("evaluation") or {}),"semantic_verified":review["fact_status"]=="consistent",
@@ -1305,7 +1331,7 @@ def _evaluate_chain(state):
         with db() as conn:
             skipped = _question_states(conn,row["id"])
         confirmed=prepared.get("confirmed_facts",[])
-        evaluation["source_gaps"] = [q for q in review.get("source_gaps",[]) if q not in skipped and not any(q in f["text"] for f in confirmed)]
+        evaluation["source_gaps"] = [q for q in review.get("source_gaps",[]) if q not in skipped and not any(q in f["text"] for f in confirmed)] if review["goal_status"]=="met" and not prepared.get("patch_context") and not row["parent_suggestion"] else []
     if review["fact_status"] != "consistent":
         findings.append({"code":"MODEL_CONCERNS","values":review["feedback"] or ["事实一致性尚未确认。"]})
     if review["goal_status"] != "met":

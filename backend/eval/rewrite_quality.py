@@ -17,13 +17,13 @@ from model_gateway import chat_completion, settings
 from context_engine import budget_messages
 
 SOURCE="""# 项目经历
-合同协作平台，面向企业文档业务。
-- 审查闭环：将风险提示、文档摘录与问答联动，支持审查、追问、修订和撤销。
-- 文档比对：基于段落匹配和字符级 Diff 支持双栏定位，采用段落 ID、坐标、文本锚点回退处理坐标漂移。
-- 流式会话：基于 Zustand 按会话隔离消息状态，解析 SSE 增量事件，以临时和正式 ID 映射解决会话切换丢失。
-- 嵌入鉴权：基于 postMessage 实现宿主和被嵌页鉴权，按访问域名配置 CSP 和 Token 静默续期，新增业务复用协议。
-- 多租户主题：服务端按访问域名注入配置，以单一色种生成色板，首屏无主题闪烁，新客户只需新增配置。
-- 双运行时：参与双形态构建，使用配置和特性开关隔离菜单、品牌及支付差异，实现单仓双流水线交付。"""
+合同协作平台，面向企业文档业务；支持风险审查、问答、比对、修订及撤销，嵌入合作方系统。
+- 审查闭环：将风险提示、文档摘录与问答联动，支持审查、追问、修订和撤销；原先需要在文档与对话间切换，现在统一在工作台完成。
+- 文档比对：基于段落匹配和字符级 Diff 支持双栏定位，差异以删除线和字体颜色回写文档渲染层；采用段落 ID、坐标、文本锚点回退处理坐标漂移，使批注可定位到具体段落。
+- 流式会话：基于 Zustand 按会话隔离消息状态，将 SSE 事件区分为过程、增量正文与结构化结果三类视图，以临时和正式 ID 映射解决会话切换丢失。
+- 嵌入鉴权：基于 postMessage 实现宿主和被嵌页鉴权，按访问域名配置 CSP 和 Token 静默续期，宿主侧监听握手并回传 Token，新增业务复用协议。
+- 多租户主题：服务端按访问域名注入配置，以单一色种生成色板，首屏无主题闪烁，新客户只需新增配置；将色板派生、组件主题映射与切换时机封装为统一接口。
+- 双运行时：参与双形态构建，使用配置和特性开关隔离菜单、品牌、支付及埋点差异，实现单仓双流水线交付。"""
 REFERENCE="""参考质量：将分散审查操作收敛到统一工作台；针对坐标漂移，用三级定位回退使双栏差异可定位；以会话级状态和 ID 映射解决切换丢失；将嵌入鉴权封装为可复用接入协议；通过域名注入与色板派生消除首屏闪烁；保留“参与”职责边界，明确单仓双流水线成果。不新增未确认数字。"""
 CASES={
  "EVAL-01":(["highlight_results"],"突出成果",None),
@@ -56,12 +56,12 @@ def generate(client,session,source,section, tags,text,parent=None,fact=None):
             "elapsed_ms":int((time.monotonic()-start)*1000),"diagnostics":diagnostics}
 
 def judge(source,candidate,tags,fact,previous,goal):
-    if not candidate:return {"goal":0,"writing":0,"fact_pass":False,"reason":"no candidate"}
-    prompt="独立质量评测，不是业务发布门禁。根据人工参考与原文，评分 goal(0-100)、writing(0-100)、fact_pass(boolean)、reason(简洁中文)。无数据不扣分，不要求逐字匹配。只评价实际正文，不以改写率评分。局部任务只评目标条目及是否保留其他内容。JSON。"
-    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=512)
-    response=chat_completion(messages,max_tokens=512,temperature=0,json_output=True)
+    if not candidate:return {"goal":0,"writing":0,"fact_pass":False,"substantive":False,"reason":"no candidate"}
+    prompt="独立质量评测，不是业务发布门禁。先比较原文与候选每个条目，说明具体信息组织、主句、因果关系和成果呈现的变化。只有连接词/同义词变化、照抄、重复、无依据扩写均不能算完成写作目标；事实保留不是优化价值。逐个评价选中标签；缺数字本身不扣分，但已有量化证据须利用。输出 JSON：goal(0-100，各适用目标最低分)、writing(0-100)、fact_pass(boolean)、reason(具体差异与不足)、substantive(boolean，是否存在与目标相符的实质表达改善)。对照参考，不要求逐字匹配。不按改写率评分。局部任务仅评目标及其他内容保留。仅轻度措辞变化的成果/详细/换说法目标不得超过60分。"
+    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=1024)
+    response=chat_completion(messages,max_tokens=1024,temperature=0,json_output=True)
     result=json.loads(response["message"]["content"])
-    if type(result.get("fact_pass")) is not bool or any(type(result.get(k)) not in (int,float) or not 0<=result[k]<=100 for k in ("goal","writing")):
+    if type(result.get("substantive")) is not bool or type(result.get("fact_pass")) is not bool or any(type(result.get(k)) not in (int,float) or not 0<=result[k]<=100 for k in ("goal","writing")):
         raise ValueError("INVALID_JUDGE")
     return result
 
@@ -106,10 +106,13 @@ def trial(case):
         checks={"confirmed_number":None if not fact else "90%" in last["candidate"].replace("％","%"),
                 "other_units_unchanged":unchanged_other(previous or "",last["candidate"]) if mode in ("补充","局部","多轮") else None,
                 "skip":skip_status,"apply":False}
+        checks["terminal_reason"]=last["state"].get("reason")
+        checks["suggestion_state"]=last["suggestion_state"]
         if last["suggestion_state"]=="pending":
             r=client.post(f"/api/rewrite/{session}/suggestions/{last['run']}/commands",json={"action":"apply","expected_version":0},headers=headers())
             checks["apply"]=r.is_success
-        passed=bool(verdict["fact_pass"] and verdict["goal"]>=85 and verdict["writing"]>=85 and checks["apply"] and checks["confirmed_number"] is not False and checks["other_units_unchanged"] is not False and skip_status!="failed")
+            checks["apply_status"]=r.status_code
+        passed=bool(verdict["fact_pass"] and verdict["substantive"] and verdict["goal"]>=85 and verdict["writing"]>=85 and checks["apply"] and checks["confirmed_number"] is not False and checks["other_units_unchanged"] is not False and skip_status!="failed")
         return {"case":case,"first":first,"last":last,"judge":verdict,"checks":checks,"passed":passed}
 
 def main():
@@ -117,9 +120,19 @@ def main():
     parser.add_argument("--case",choices=CASES,required=True)
     parser.add_argument("--repeats",type=int,default=10)
     parser.add_argument("--output",required=True)
+    parser.add_argument("--temperature",type=float,choices=[.3,.5,.7,.9])
+    parser.add_argument("--calibrate",action="store_true")
     args=parser.parse_args()
     if not settings()["api_key"]:raise SystemExit("LIVE_MODEL_NOT_CONFIGURED")
     if not 1<=args.repeats<=10:raise SystemExit("REPEATS_OUT_OF_RANGE")
+    if args.temperature is not None:
+        os.environ["XINGLV_REWRITE_GENERATE_TEMPERATURE"]=str(args.temperature)
+    if args.calibrate:
+        negative=SOURCE.replace("将风险提示","把风险提示").replace("采用段落","使用段落")
+        verdict=judge(SOURCE,negative,CASES["EVAL-02"][0],None,None,"突出成果、量化依据、写得更详细")
+        print("NEGATIVE_CONTROL="+json.dumps(verdict,ensure_ascii=False),flush=True)
+        if verdict["substantive"] or verdict["goal"]>60:
+            raise SystemExit("JUDGE_CALIBRATION_FAILED")
     records=[]
     output=Path(args.output);output.parent.mkdir(parents=True,exist_ok=True)
     for i in range(args.repeats):
@@ -127,11 +140,11 @@ def main():
             result=trial(args.case)
         except Exception as error:
             # No exception text, URL, credentials or private user data in stdout.
-            result={"case":args.case,"passed":False,"error_type":type(error).__name__}
+            result={"case":args.case,"passed":False,"error_type":type(error).__name__,"error_code":getattr(error,"code",None)}
         result["trial"]=i+1
         records.append(result)
         output.write_text(json.dumps(records,ensure_ascii=False,indent=2))
-        print(json.dumps({"case":args.case,"trial":i+1,"passed":result["passed"],"judge":result.get("judge"),"checks":result.get("checks"),"error_type":result.get("error_type")},ensure_ascii=False),flush=True)
+        print(json.dumps({"case":args.case,"trial":i+1,"passed":result["passed"],"judge":result.get("judge"),"checks":result.get("checks"),"error_type":result.get("error_type"),"error_code":result.get("error_code"),"temperature":args.temperature},ensure_ascii=False),flush=True)
     print("QUALITY_RESULT="+json.dumps({"case":args.case,"passed":sum(r["passed"] for r in records),"total":len(records)}),flush=True)
     return 0 if sum(r["passed"] for r in records)/len(records)>=.9 else 1
 

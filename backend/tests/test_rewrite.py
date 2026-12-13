@@ -604,7 +604,7 @@ class RewriteTest(unittest.TestCase):
             section=client.get(self.doc).json()["sections"][0]
             self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"","shortcut_ids":["highlight_results","quantify","detailed"]}
             run=self.create(client)
-            self.assertEqual(temps,[.5,.3])
+            self.assertEqual(temps,[.5,.5])
             self.assertIn("重组句子，减少重复",prompts[1])
             self.assertIn("候选稿",prompts[1])
             self.assertNotIn("previous_draft",prompts[1])
@@ -662,7 +662,7 @@ class RewriteTest(unittest.TestCase):
         with patch("model_gateway.chat_completion",return_value={"message":{"content":json.dumps({"fact_status":"consistent","goal_status":"met","feedback":[],"source_gaps":["原文无量化指标","原文未区分个人与团队"]},ensure_ascii=False)}}):
             review=semantic_review(source,normalized,"突出成果",["quantify"])
             self.assertEqual(review["fact_status"],"consistent")
-            self.assertEqual(len(review["source_gaps"]),2)
+            self.assertEqual(len(review["source_gaps"]),0)
             self.assertEqual(review["goal_status"],"revise")
             self.assertEqual(len(review["unit_reviews"]),2)
 

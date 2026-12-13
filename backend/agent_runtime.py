@@ -20,16 +20,18 @@ class RewriteState(TypedDict):
 
 @lru_cache(maxsize=1)
 def rewrite_graph():
-    from rewrite import _prepare_rewrite, _generate_rewrite, _publish_rewrite, _evaluate_chain
+    from rewrite import _prepare_rewrite, _generate_rewrite, _publish_rewrite, _evaluate_chain, _plan_rewrite
 
     graph = StateGraph(RewriteState)
     graph.add_node("prepare", _prepare_rewrite)
+    graph.add_node("plan", _plan_rewrite)
     graph.add_node("generate", _generate_rewrite)
     graph.add_node("evaluate", _evaluate_chain)
     graph.add_node("validate_publish", _publish_rewrite)
     graph.add_edge(START, "prepare")
-    graph.add_conditional_edges("prepare", lambda state: "generate" if state.get("prepared") else END,
-                                {"generate": "generate", END: END})
+    graph.add_conditional_edges("prepare", lambda state: "plan" if state.get("prepared") else END,
+                                {"plan": "plan", END: END})
+    graph.add_conditional_edges("plan", lambda state: "generate" if state.get("prepared") else END, {"generate":"generate", END:END})
     graph.add_conditional_edges("generate", lambda state: "evaluate" if state.get("generated") else END,
                                 {"evaluate": "evaluate", END: END})
     graph.add_conditional_edges("evaluate", lambda state: state.get("chain_action", "publish"),

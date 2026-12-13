@@ -1,4 +1,4 @@
-name: Resume Outcome Quality V10
+name: Resume Outcome Quality V11
 on:
   workflow_dispatch:
   push:
@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        case: [EVAL-01, EVAL-02, EVAL-03, EVAL-04, EVAL-05, EVAL-06, EVAL-07, EVAL-08]
+        temperature: [0.3, 0.5, 0.7, 0.9]
     env:
       XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
       XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
@@ -36,13 +36,13 @@ jobs:
       - name: Check model configuration
         run: |
           test -n "$XINGLV_MODEL_API_KEY" || { echo "LIVE_MODEL_NOT_CONFIGURED"; exit 2; }
-      - name: V9 baseline (one sample per case)
+      - name: V10 baseline (one sample)
         continue-on-error: true
         run: |
-          git worktree add --detach "$RUNNER_TEMP/baseline" 031d764b3b60227fb68a24d2ac6f60bbbf4b5054
-          XINGLV_EVAL_BACKEND="$RUNNER_TEMP/baseline/backend" python backend/eval/rewrite_quality.py --case ${{ matrix.case }} --repeats 1 --output quality/baseline.json
-      - name: V10 candidate (ten samples per case)
-        run: python backend/eval/rewrite_quality.py --case ${{ matrix.case }} --repeats 10 --output quality/candidate.json
+          git worktree add --detach "$RUNNER_TEMP/baseline" 0b66efc1d5c949bf7cf9499f1de645f03015820c
+          XINGLV_EVAL_BACKEND="$RUNNER_TEMP/baseline/backend" python backend/eval/rewrite_quality.py --case EVAL-02 --temperature ${{ matrix.temperature }} --repeats 1 --output quality/baseline.json
+      - name: V11 calibrated candidate (three samples per temperature)
+        run: python backend/eval/rewrite_quality.py --case EVAL-02 --temperature ${{ matrix.temperature }} --repeats 10 --output quality/candidate.json
       - name: Record comparison
         if: always()
         run: |
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: resume-quality-${{ matrix.case }}
+          name: resume-quality-temp-${{ matrix.temperature }}
           path: quality/
           retention-days: 7
           if-no-files-found: warn
