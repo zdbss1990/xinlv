@@ -9,7 +9,7 @@ from rewrite_goals import GOALS, units
 class PlanResponse(BaseModel):
     plans: list[dict]
 
-def plan(source, tags, goal, confirmed_facts):
+def plan(source, tags, goal, confirmed_facts, *, goal_contracts=None):
     if not settings()["api_key"]:
         return None
     prompt = (
@@ -22,7 +22,7 @@ def plan(source, tags, goal, confirmed_facts):
     items = units(source)
     if not items:
         items = [{"id":"body","text":source}]
-    payload = {"units":items,"goals":{t:GOALS[t] for t in tags if t in GOALS},
+    payload = {"units":items,"goals":goal_contracts if goal_contracts is not None else {t:GOALS[t] for t in tags if t in GOALS},
                "latest":goal,"confirmed_facts":confirmed_facts}
     messages=[{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}]
     try:

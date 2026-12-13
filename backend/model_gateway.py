@@ -104,7 +104,23 @@ def provider_options(config):
     return {"thinking":{"type":mode}} if mode in {"enabled","disabled"} else {}
 
 
+def adapter_name():
+    mode=os.getenv("XINGLV_MODEL_ADAPTER","langchain").strip().lower()
+    if mode not in {"langchain","legacy"}:
+        raise ModelGatewayError("MODEL_CONFIG_INVALID","模型适配器配置无效。")
+    return mode
+
+
 def _post(payload):
+    if adapter_name()=="legacy":return _legacy_post(payload)
+    config=settings()
+    if not config["api_key"]:
+        raise ModelGatewayError("MODEL_UNCONFIGURED","DeepSeek API Key 尚未配置。")
+    from langchain_model_adapter import invoke
+    return invoke(config,payload)
+
+
+def _legacy_post(payload):
     config = settings()
     if not config["api_key"]:
         raise ModelGatewayError("MODEL_UNCONFIGURED", "DeepSeek API Key 尚未配置，请在 backend/.env 中设置。")
@@ -162,6 +178,16 @@ async def stream_chat_completion(messages, on_delta, *, max_tokens=4096, json_ou
     config = settings()
     if not config["api_key"]:
         raise ModelGatewayError("MODEL_UNCONFIGURED", "DeepSeek API Key 尚未配置。")
+    if adapter_name()=="langchain":
+        from langchain_model_adapter import stream
+        try:
+            async with asyncio.timeout(120):
+                await stream(config,{"messages":messages,"max_tokens":max_tokens,
+                    **({"response_format":{"type":"json_object"}} if json_output else {}),
+                    **({"temperature":temperature} if temperature is not None else {})},on_delta)
+        except TimeoutError as exc:
+            raise ModelGatewayError("MODEL_TIMEOUT","模型生成超时，请重试。") from exc
+        return
     finish = None
     response_format = {"type": "json_object"} if json_output else {"type": "text"}
     try:

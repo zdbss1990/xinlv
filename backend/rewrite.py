@@ -1077,7 +1077,7 @@ def _plan_rewrite(state):
         return {}
     started=time.monotonic()
     try:
-        strategy=plan(prepared["model_input"],prepared["shortcut_ids"],prepared["evaluation_goal"],prepared.get("confirmed_facts",[]))
+        strategy=plan(prepared["model_input"],prepared["shortcut_ids"],prepared["evaluation_goal"],prepared.get("confirmed_facts",[]),goal_contracts=state.get("goal_contracts"))
     except (ModelGatewayError, ValueError, TypeError, KeyError):
         strategy=None
     with db() as conn:
@@ -1448,8 +1448,8 @@ def _publish_rewrite(state):
 
 
 def execute(run):
-    from agent_runtime import rewrite_graph
-    rewrite_graph().invoke({"run_id": run})
+    from agent_runtime import execute_graph
+    execute_graph(run)
 
 
 @router.get("/{session}/sources/{source}")

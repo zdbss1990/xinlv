@@ -10,6 +10,10 @@ import model_gateway
 
 
 class ModelGatewayTests(unittest.TestCase):
+    def setUp(self):
+        env=patch.dict(os.environ,{"XINGLV_MODEL_ADAPTER":"legacy"})
+        env.start();self.addCleanup(env.stop)
+
     def test_default_profile_is_deepseek_but_not_connected_without_key(self):
         with patch.dict(os.environ, {}, clear=True):
             value = model_gateway.status()
@@ -70,6 +74,10 @@ class ModelGatewayTests(unittest.TestCase):
 
 
 class ModelStreamingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        env=patch.dict(os.environ,{"XINGLV_MODEL_ADAPTER":"legacy"})
+        env.start();self.addCleanup(env.stop)
+
     async def test_stream_request_and_deltas_before_completion(self):
         received = asyncio.Event()
         release = asyncio.Event()

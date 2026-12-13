@@ -1,4 +1,4 @@
-name: Resume Prompt Lab Non-thinking
+name: Resume Prompt Lab ChatModel
 on:
   workflow_dispatch:
   push:
@@ -21,6 +21,7 @@ jobs:
       XINGLV_MODEL_NAME: ${{ secrets.XINGLV_MODEL_NAME || vars.XINGLV_MODEL_NAME || 'deepseek-chat' }}
       XINGLV_MODEL_TIMEOUT_SECONDS: '90'
       XINGLV_MODEL_THINKING: disabled
+      XINGLV_MODEL_ADAPTER: langchain
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

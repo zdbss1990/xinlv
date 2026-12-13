@@ -163,3 +163,12 @@ V11 仍未取得真实效果通过证据。基于同一合成六条项目经历�
 - 实验保存 reasoning 字符数、供应商返回的 reasoning_tokens（不可用为 null）、输出结束原因，不记录思考正文。离线正例校准改为事实一致且有实质改善且优于负例，不再因缺少未知指标扣分；生产发布仍检查事实及目标。
 - 缓存边界：现有 profile LRU 是本地自实现且按用户、修订号隔离；LangGraph InMemoryCache 不等同容量有界 LRU；暂不迁移用户记忆、不启用全局模型缓存，避免跨租户或复用旧候选污染评测。未来纯确定性节点可使用 CachePolicy，需明确作用域、版本、TTL 及失效策略。
 - 验证 55 项改写、10 项模型网关/结构化、5 项实验协议测试通过（受控）；真实效果等待非思考模式实验。无 DB 迁移。Model adapter 仍兼容现有 SSE 和工具接口，未擅自替换第三方传输。
+
+## AGENT-COMPONENTS-17：ChatModel / CachePolicy / Checkpointer
+
+基线 workspace-integration@2765c7f67ac6c831a38ff5dbabb39697a2956dce。关闭思考模式后的 V12 实际 direct 目标 78/78、写作 82/82；planned 目标 78/72、写作 82/74，第二次事实未通过。两组均 0/2 综合验收，不能宣传为写作达标。
+
+- 默认底层调用经 langchain-deepseek ChatDeepSeek（原生 DeepSeek 或型号前缀识别）或 langchain-openai ChatOpenAI（其他兼容供应商），保留 Gateway 鉴权、错误码、流式回调和供应商元数据归一化。复用 SDK 重试配置而禁用内部自动重试以避免叠加；无全局模型缓存。XINGLV_MODEL_ADAPTER=legacy 可显式回退，XINGLV_MODEL_PROVIDER=auto/deepseek/openai 可覆盖识别。真实 SDK + MockTransport 验证原生请求字段、Token 元数据、流式输出；不等于模型效果通过。
+- LangGraph Node Cache：仅缓存 public_goal_contracts 的公开静态 Tag 合同；key 由版本与排序去重标签构成，TTL 300 秒，不包含用户 ID、原文、版本候选、已确认事实或工作流副作用；不缓存生成/评价/提交。
+- LangGraph InMemorySaver：每次 invocation 唯一 thread_id，运行结束清理，即使失败也清理。现有 SQLite Run/事件/版本继续作为跨进程持久化恢复权威；未引入独立持久化 checkpointer 或修改用户数据删除策略，不能宣称 LangGraph 跨进程恢复已实现。后续若采用 SQLite/Postgres saver，须定义图状态最小化、权限、删除、恢复幂等及迁移契约。
+- 官方参考：https://docs.langchain.com/oss/python/integrations/chat/deepseek 、https://docs.langchain.com/oss/python/integrations/chat/openai 、https://docs.langchain.com/oss/python/langgraph/graph-api 。本地 55 改写测试、13 模型测试及 2 组件测试（受控），CI ChatModel 实验仍需实测。
