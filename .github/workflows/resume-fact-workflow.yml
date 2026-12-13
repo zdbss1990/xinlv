@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [workspace-integration]
-    paths: ['.github/workflows/resume-fact-workflow.yml', 'backend/fact_workflow.py', 'backend/rewrite_goals.py']
+    paths: ['.github/workflows/resume-fact-workflow.yml', 'backend/fact_workflow.py', 'backend/rewrite_goals.py', 'backend/eval/rewrite_quality.py', 'backend/rewrite_policy.py']
 permissions:
   contents: read
 jobs:
@@ -15,6 +15,7 @@ jobs:
       max-parallel: 2
       matrix:
         fact_workflow: ['0','1']
+        case: ['EVAL-02','EVAL-09']
     env:
       XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
       XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
@@ -32,7 +33,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - run: python -m pip install -r backend/requirements.txt
       - name: Generate and apply synthetic source (three independent samples)
-        run: python backend/eval/rewrite_quality.py --case EVAL-02 --repeats 3 --temperature .7 --output quality/result.json
+        run: python backend/eval/rewrite_quality.py --case ${{ matrix.case }} --repeats 3 --temperature .7 --output quality/result.json
       - name: Show actual candidate and subgraph coverage
         if: always()
         run: |
@@ -42,12 +43,12 @@ jobs:
           if p.exists():
               for row in json.loads(p.read_text()):
                   last=row.get("last",{})
-                  print(json.dumps({"trial":row.get("trial"),"candidate":last.get("candidate"),"state":last.get("state"),"checks":row.get("checks"),"judge":row.get("judge"),"error":row.get("error_code"),"elapsed_ms":last.get("elapsed_ms"),"fact_workflow":any(a.get("fact_workflow") for a in (last.get("diagnostics") or {}).get("attempts",[]))},ensure_ascii=False))
+                  print(json.dumps({"trial":row.get("trial"),"candidate":last.get("candidate"),"state":last.get("state"),"checks":row.get("checks"),"judge":row.get("judge"),"review":(last.get("evaluation") or {}).get("semantic_review"),"error":row.get("error_code"),"elapsed_ms":last.get("elapsed_ms"),"fact_workflow":any(a.get("fact_workflow") for a in (last.get("diagnostics") or {}).get("attempts",[]))},ensure_ascii=False))
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fact-workflow-${{ matrix.fact_workflow }}
+          name: fact-workflow-${{ matrix.fact_workflow }}-${{ matrix.case }}
           path: quality/
           retention-days: 7
           if-no-files-found: warn

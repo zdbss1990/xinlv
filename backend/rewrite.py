@@ -998,6 +998,7 @@ def _prepare_rewrite(state):
             return {}
         instructions = [directives[item] for item in shortcut_ids if item != "tailor_to_job" or mode == "targeted"]
         if row["jd_action"] == "continue_general":
+            shortcut_ids = [tag for tag in shortcut_ids if tag != "tailor_to_job"]
             instructions.append("用户已确认改为通用优化。只执行下面要求中的通用写作部分，忽略岗位定向要求。")
         instruction = "\n".join([*instructions, manual_instruction]).strip() or "请优化所选简历模块的表达。"
         evaluation_goal = instruction
@@ -1370,7 +1371,7 @@ def _evaluate_chain(state):
         conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?, 'semantic_evaluator',?, 'recorded',0,?)",
                      (row["id"],row["generation"],json.dumps(review,ensure_ascii=False),review["fact_status"]))
         # Layout is independent of generation quality; only validate at publish.
-        retry = (not prepared.get("fact_workflow") and not prepared.get("optimized") and (not review.get("unavailable") or generated["unchanged"])
+        retry = (not prepared.get("fact_workflow") and not prepared.get("optimized") and not review.get("unavailable")
                  and row["generation"]==prepared["row"]["generation"]
                  and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}

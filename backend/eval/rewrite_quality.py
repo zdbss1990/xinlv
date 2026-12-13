@@ -28,6 +28,16 @@ SOURCE="""# 项目经历
 - 多租户主题：服务端按访问域名注入配置，以单一色种生成色板，首屏无主题闪烁，新客户只需新增配置；将色板派生、组件主题映射与切换时机封装为统一接口。
 - 双运行时：参与双形态构建，使用配置和特性开关隔离菜单、品牌、支付及埋点差异，实现单仓双流水线交付。"""
 REFERENCE="""参考质量：将分散审查操作收敛到统一工作台；针对坐标漂移，用三级定位回退使双栏差异可定位；以会话级状态和 ID 映射解决切换丢失；将嵌入鉴权封装为可复用接入协议；通过域名注入与色板派生消除首屏闪烁；保留“参与”职责边界，明确单仓双流水线成果。不新增未确认数字。"""
+# Anonymized database-platform fixture; no user/company/project identifiers.
+DATABASE_SOURCE="""# 项目经历
+数据库管理平台，提供自动调优、保护、备份及常规运维任务自动化，覆盖实例监管、快照对比与性能观测。
+- 工程体系：使用 Webpack 统一构建配置，封装 Axios 和请求层，实现请求去重与统一异常处理。
+- 大屏适配：将固定尺寸布局改为随屏适配，同一监控看板在不同分辨率终端完整呈现；利用 Three.js 实现 3D 地球。
+- 迁移对比：基于 Monaco Editor 实现 SQL 级 Code Diff；使用 AntV G6 构建纵向拓扑，节点联动图表与表格。
+- 公共组件：将 Menu、Table、自定义表头、分页和 Loading 抽象为公共组件，后续业务页面使用组合式开发。
+- 性能观测：指标可切换、图表可拖拽排序并联动，表格数据可一键导出 Excel。
+- 版本维护：承接登录注册、用户管理和内嵌文档窗口，主导后续迭代与改版。"""
+DATABASE_REFERENCE="参考质量：将请求治理能力作为主句，再交代工程机制；突出跨分辨率同一看板交付；迁移对比把 SQL 差异、拓扑及数据联动组织成同一能力；组件抽象以组合式开发为成果；性能观测体现交互和数据交付；保留版本维护职责与主导边界。不新增数字或技术。"
 CASES={
  "EVAL-01":(["highlight_results"],"突出成果",None),
  "EVAL-02":(["highlight_results","quantify","detailed"],"基于已有事实优化整个项目",None),
@@ -36,6 +46,7 @@ CASES={
  "EVAL-05":(["highlight_results","quantify","detailed"],"突出成果","补充"),
  "EVAL-06":(["highlight_results"],"突出成果","局部"),
  "EVAL-07":(["quantify"],"补充量化依据，但没有新的数据","跳过"),
+ "EVAL-09":(["highlight_results","quantify","detailed"],"基于已有事实优化整个项目",None),
  "EVAL-08":(["highlight_results","detailed"],"突出成果并详细描述","多轮"),
 }
 FACT="文档比对错位收敛比例：90%"
@@ -61,7 +72,7 @@ def generate(client,session,source,section, tags,text,parent=None,fact=None):
 def judge(source,candidate,tags,fact,previous,goal, *, completion=None):
     if not candidate:return {"goal":0,"writing":0,"fact_pass":False,"substantive":False,"reason":"no candidate"}
     prompt="独立质量评测，不是业务发布门禁。先比较原文与候选每个条目，说明具体信息组织、主句、因果关系和成果呈现的变化。只有连接词/同义词变化、照抄、重复、无依据扩写均不能算完成写作目标；事实保留不是优化价值。逐个评价选中标签；缺数字本身不扣分，原文已有量化事实准确保留即满足量化目标；缺少新的业务统计不得降低任一标签分数，也不要求将中文数量转成阿拉伯数字。详细只需清晰阐释已有机制，不要求新增事实。输出 JSON：goal(0-100，各适用目标最低分)、writing(0-100)、fact_pass(boolean)、reason(具体差异与不足)、substantive(boolean，是否存在与目标相符的实质表达改善)。对照参考，不要求逐字匹配。不按改写率评分。局部任务仅评目标及其他内容保留。仅轻度措辞变化的成果/详细/换说法目标不得超过60分。"
-    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=8192)
+    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":DATABASE_REFERENCE if "迁移对比" in source else REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=8192)
     response=(completion or chat_completion)(messages,max_tokens=8192,temperature=0,json_output=True)
     result=json.loads(response["message"]["content"])
     if type(result.get("substantive")) is not bool or type(result.get("fact_pass")) is not bool or any(type(result.get(k)) not in (int,float) or not 0<=result[k]<=100 for k in ("goal","writing")):
@@ -77,12 +88,13 @@ def unchanged_other(parent,child):
 
 def trial(case):
     tags,text,mode=CASES[case]
+    source_text=DATABASE_SOURCE if case=="EVAL-09" else SOURCE
     session="quality-"+uuid.uuid4().hex
     with tempfile.TemporaryDirectory() as temp, patch.object(app,"DATABASE",str(Path(temp)/"eval.sqlite")),TestClient(app.app) as client:
-        uploaded=client.post(f"/api/uploads?session_id={session}",files={"file":("synthetic.md",SOURCE.encode(),"text/markdown")},headers=headers())
+        uploaded=client.post(f"/api/uploads?session_id={session}",files={"file":("synthetic.md",source_text.encode(),"text/markdown")},headers=headers())
         uploaded.raise_for_status();source=uploaded.json()["id"]
         sections=client.get(f"/api/rewrite/{session}/sources/{source}").json()["sections"]
-        section=next(s for s in sections if "文档比对" in s["text"])
+        section=next(s for s in sections if ("迁移对比" if case=="EVAL-09" else "文档比对") in s["text"])
         first=generate(client,session,source,section["id"],tags,text)
         last=first;fact=None;previous=None;skip_status="not_requested"
         if mode and first["candidate"]:
@@ -110,7 +122,7 @@ def trial(case):
                 "other_units_unchanged":unchanged_other(previous or "",last["candidate"]) if mode in ("补充","局部","多轮") else None,
                 "skip":skip_status,"apply":False}
         checks["terminal_reason"]=last["state"].get("reason")
-        if os.getenv("XINGLV_REWRITE_FACT_WORKFLOW")=="1" and case=="EVAL-02":
+        if os.getenv("XINGLV_REWRITE_FACT_WORKFLOW")=="1" and case in ("EVAL-02","EVAL-09"):
             checks["fact_subgraph_executed"]=any(a.get("fact_workflow") for a in first.get("diagnostics",{}).get("attempts",[]))
         checks["suggestion_state"]=last["suggestion_state"]
         if last["suggestion_state"]=="pending":
