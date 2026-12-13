@@ -209,3 +209,97 @@ def render(pdf_bytes, plans):
                 for point, text in zip(op["origins"], op["lines"]):
                     page.insert_text(point, text, fontname=alias, fontsize=op["size"], color=rgb)
         return document.tobytes(garbage=3, deflate=True)
+
+
+# A deterministic text-first fallback. It deliberately does not paint onto old
+# coordinates. Original PDF bytes are retained separately for undo / download.
+def reflow_document(pdf_bytes, blocks, sections):
+    """Generate a readable, paginated PDF and fresh section hit regions."""
+    if not pdf_bytes or not sections:
+        raise LayoutError("缺少可以重新排版的简历正文。")
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as original:
+        if not original.page_count:
+            raise LayoutError("原 PDF 没有可用页面。")
+        rect = original[0].rect
+        # Extremely narrow or unusual source pages use a conventional A4 sheet.
+        width, height = (rect.width, rect.height) if rect.width >= 400 and rect.height >= 550 else (595,842)
+    margin, bottom = 42.0, 42.0
+    body_size, title_size = 10.5, 13.0
+    font = fitz.Font(fontname="china-s")
+    font_data = font.buffer
+    alias = "XinglvReflow"
+    regions = {s["id"]:[] for s in sections}
+    expected = []
+    owned={anchor for s in sections for anchor in s.get("anchors",[])}
+    positions={b["anchor"]:i for i,b in enumerate(blocks)}
+    extra=[(i,b) for i,b in enumerate(blocks) if b["anchor"] not in owned and b.get("text","").strip()]
+    emitted=set()
+
+    def wrap(value,size,available):
+        # Use measured glyph widths including mixed Chinese/English. Preserve
+        # every character even for a very long unbroken technical identifier.
+        line=""
+        used=0.0
+        for ch in value:
+            if not ch.isspace() and not font.has_glyph(ord(ch)):
+                raise LayoutError("重新排版字体缺少正文所需字形。")
+            w=font.text_length(ch,fontsize=size)
+            if line and used+w>available:
+                yield line.rstrip()
+                line="";used=0.0
+            if not line and ch.isspace():
+                continue
+            line+=ch;used+=w
+        if line.strip():yield line.rstrip()
+
+    with fitz.open() as doc:
+        page=None
+        y=margin
+        def new_page():
+            nonlocal page,y
+            page=doc.new_page(width=width,height=height)
+            page.insert_font(fontname=alias,fontbuffer=font_data)
+            y=margin
+
+        def emit(value, section_id=None, heading=False):
+            nonlocal y
+            size=title_size if heading else body_size
+            leading=size*1.55
+            for raw in value.replace("\r\n","\n").replace("\r","\n").split("\n"):
+                if not raw.strip():continue
+                raw=raw.strip()
+                indent=12 if re.match(r"^(?:[•●▪·◦‣○■□]|[-*]\s|\d+[.、)）．]\s*)",raw) else 0
+                for line in wrap(raw,size,width-2*margin-indent):
+                    if page is None or y+leading>height-bottom:new_page()
+                    baseline=y+size
+                    page.insert_text((margin+indent,baseline),line,fontname=alias,fontsize=size,
+                                     color=(.12,.22,.38) if heading else (.13,.15,.19))
+                    expected.append(line)
+                    if section_id:
+                        regions[section_id].append({"page":page.number+1,"bbox":[margin+indent,y,width-margin,y+leading]})
+                    y+=leading
+            y+=5 if heading else 3
+
+        # Preserve standalone source headings / text not assigned a section.
+        # They are not editable selection targets, but must survive reflow.
+        for section in sections:
+            start=min((positions[a] for a in section.get("anchors",[]) if a in positions),default=len(blocks))
+            for idx,block in extra:
+                if idx<start and idx not in emitted:
+                    emit(block["text"],heading=True);emitted.add(idx)
+            if section.get("has_heading") and not section.get("parent_id"):
+                title=re.sub(r"（第 \d+ 页）$","",section.get("title",""))
+                if title.strip():emit(title,section["id"],heading=True)
+            emit(section.get("text",""),section["id"])
+            y+=6
+        for idx,block in extra:
+            if idx not in emitted:emit(block["text"],heading=True)
+        if not doc.page_count:
+            raise LayoutError("重新排版没有生成任何正文。")
+        # Verify the output text before committing a version: no clipping,
+        # silent character loss or omitted pages.
+        compact=lambda t:re.sub(r"\s+","",t)
+        actual="".join(p.get_text() for p in doc)
+        if compact(actual)!=compact("".join(expected)):
+            raise LayoutError("重新排版正文完整性检查未通过。")
+        return doc.tobytes(garbage=4,deflate=True),regions

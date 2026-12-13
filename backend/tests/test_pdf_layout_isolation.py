@@ -59,3 +59,42 @@ class PdfLayoutIsolationTests(unittest.TestCase):
                 with self.assertRaises(HTTPException) as error:
                     selected_section(sections, section["id"])
                 self.assertEqual(error.exception.detail, "AMBIGUOUS_LAYOUT")
+
+    def test_decorated_headings_and_outlier_date_baseline(self):
+        from pdf_blocks import normalize_text_geometry
+        def row(i,text,y,x=37,right=550,size=9):
+            return {"anchor":str(i),"text":text,"page":1,"bbox":[x,y-size,right,y+2],"page_height":842,
+                    "spans":[{"text":text,"bbox":[x,y-size,right,y+2],"origin":[x,y],"size":size}]}
+        rows=[row(1,"◆项目经历",100,44,92),row(2,"项目甲  2024.05 – 至今",130),
+              row(3,"角色：工程师",146,37,120),row(4,"负责甲项目。",160),
+              row(5,"项目乙  2021.03 – 2024.05",200),row(6,"负责乙项目。",216),
+              row(7,"◆专业技能",240,44,92),row(8,"React、FastAPI",258)]
+        # Mimic the real PDF: a date glyph moves the row bounding box 32pt up.
+        rows[4]["bbox"]=[37,158,550,202]
+        rows[4]["spans"].append({"text":"–","bbox":[500,158,508,166],"origin":[500,200],"size":8})
+        self.assertGreater(normalize_text_geometry(rows[4])["bbox"][1],185)
+        sections=group_blocks(rows)
+        self.assertEqual([s["title"] for s in sections],["项目甲  2024.05 – 至今","项目乙  2021.03 – 2024.05","专业技能"])
+        self.assertNotIn("负责甲项目",sections[1]["text"])
+
+    def test_reflow_paginates_without_losing_text_and_maps_regions(self):
+        import re
+        from rewrite_pdf import reflow_document
+        with fitz.open() as source:
+            source.new_page().insert_text((45,60),"Original")
+            raw=source.tobytes()
+        sections=[{"id":"a","title":"项目甲","has_heading":True,"anchors":["a"],"text":"• React 中文 → 版本回滚。\n"*100},
+                  {"id":"b","title":"项目乙","has_heading":True,"anchors":["b"],"text":"独立保留的相邻项目。"}]
+        blocks=[{"anchor":"h","text":"项目经历"},{"anchor":"a","text":"旧项目甲"},{"anchor":"b","text":"旧项目乙"}]
+        output,mapping=reflow_document(raw,blocks,sections)
+        with fitz.open(stream=output,filetype="pdf") as doc:
+            self.assertGreater(doc.page_count,1)
+            text=re.sub(r"\s+","","".join(p.get_text() for p in doc))
+            self.assertEqual(text.count("•React中文→版本回滚。"),100)
+            self.assertIn("独立保留的相邻项目。",text)
+            self.assertIn("项目经历",text)
+            for regions in mapping.values():
+                self.assertTrue(regions)
+                for r in regions:
+                    self.assertLessEqual(r["bbox"][3],doc[r["page"]-1].rect.height)
+        self.assertGreater(len({r["page"] for r in mapping["a"]}),1)

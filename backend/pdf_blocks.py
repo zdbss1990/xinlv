@@ -4,6 +4,33 @@ import re
 DATE_COLUMN = re.compile(r"^(?:19|20)\d{2}(?:\s*[-./年]\s*\d{1,2}月?)?(?:\s*(?:[-–—~～到]|至(?!今)|(?=至今))\s*(?:(?:19|20)\d{2}(?:\s*[-./年]\s*\d{1,2}月?)?|至今|现在|Present))?$", re.I)
 
 
+def normalize_text_geometry(block):
+    """Repair anomalous glyph ascent boxes using actual text baselines.
+
+    Some generators report a 40pt box for an 8pt span. The insertion
+    baseline remains correct; repairing only outliers preserves normal fonts.
+    """
+    spans=block.get("spans") or []
+    repaired=[]
+    changed=False
+    for span in spans:
+        box=span.get("bbox") or []
+        origin=span.get("origin") or []
+        size=span.get("size")
+        if len(box)==4 and len(origin)==2 and isinstance(size,(int,float)) and size>0 and (box[3]-box[1]>size*2 or box[3]<origin[1]-size*.35 or box[1]>origin[1]+size*.35):
+            span={**span,"bbox":[box[0],origin[1]-size*.95,box[2],origin[1]+size*.25]}
+            changed=True
+        repaired.append(span)
+    boxes=[s["bbox"] for s in repaired if len(s.get("bbox") or [])==4]
+    if changed and boxes:
+        return {**block,"spans":repaired,"bbox":[min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes)]}
+    return block
+
+
+def normalized_blocks(blocks):
+    return sorted((normalize_text_geometry(b) for b in blocks), key=lambda b:(b.get("page") or 0,(b.get("bbox") or [0,0])[1],(b.get("bbox") or [0,0])[0]))
+
+
 def _span_metadata(spans):
     values = []
     for span in spans:
@@ -89,6 +116,7 @@ def extract_pdf_blocks(page, page_number):
     # Preserve the existing top-to-bottom / left-to-right ordering for compatibility.
     # Semantic layout analysis can use the retained x/y geometry and span metadata;
     # no lossy column merge is performed here.
+    rows = [normalize_text_geometry(row) for row in rows]
     rows.sort(key=lambda row: (row["bbox"][1], row["bbox"][0]))
     titles = [row for row in rows if not DATE_COLUMN.fullmatch(row["text"])]
     consumed = set()

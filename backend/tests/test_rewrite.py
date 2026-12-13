@@ -641,10 +641,17 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(result["state"],"pending")
             self.assertEqual(result["proposed"],"- 负责 React 页面开发和接口联调。")
             applied=self.action(client,run,"apply",0)
-            self.assertEqual(applied.status_code,409)
-            self.assertEqual(applied.json()["detail"],"PDF_LAYOUT_UNSAFE")
-            self.assertEqual(client.get(self.doc).json()["version"],0)
+            self.assertEqual(applied.status_code,200,applied.text)
+            self.assertEqual(applied.json()["layout_mode"],"reflow")
+            document=client.get(self.doc).json()
+            self.assertEqual(document["version"],1)
+            self.assertEqual(document["layout_mode"],"reflow")
+            self.assertTrue(all(s["native_replacement"] and s["regions"] for s in document["sections"]))
+            with fitz.open(stream=client.get(self.doc+"/pdf/1").content,filetype="pdf") as rendered:
+                self.assertIn("负责 React 页面开发和接口联调", "".join(p.get_text() for p in rendered))
             self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content,raw)
+            self.assertEqual(self.action(client,run,"undo",1).status_code,200)
+            self.assertEqual(client.get(self.doc+"/pdf/2").content,raw)
 
     def test_evaluation_chain_feedback_and_policy(self):
         from rewrite_policy import temperature

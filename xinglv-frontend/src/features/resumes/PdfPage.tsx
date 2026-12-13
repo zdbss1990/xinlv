@@ -308,7 +308,7 @@ export function PdfPage({ id, chunks, header, versionUrl, ...props }: { id: stri
     setError(false)
     setPdf(undefined)
     const task = openResumePdf(id, versionUrl)
-    void task.promise.then(document => { if (mounted) setPdf(document) })
+    void task.promise.then(document => { if (mounted) { setPdf(document); setCurrentPage(page => Math.min(page, document.numPages)) } })
       .catch(() => { if (mounted) setError(true) })
     return () => { mounted = false; void task.destroy() }
   }, [id, versionUrl])

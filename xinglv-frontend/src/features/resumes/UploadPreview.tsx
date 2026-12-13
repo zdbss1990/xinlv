@@ -384,7 +384,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
         versionUrl={rewriteDocument?.source_id === selected.id && rewriteDocument.sections.some(section => section.native_replacement)
           ? `/api/rewrite/${encodeURIComponent(selectedSession)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
           : undefined}
-        header={previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}
+        header={<>{previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}{rewriteDocument?.layout_mode === "reflow" && <span className="muted text-xs" role="status">已自动重新排版 · 原文件保留</span>}</>}
         revision={rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined}
         sections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
         originalSections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}

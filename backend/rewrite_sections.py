@@ -5,13 +5,13 @@ from collections import Counter
 
 from fastapi import HTTPException
 
-from pdf_blocks import DATE_COLUMN
+from pdf_blocks import DATE_COLUMN, normalized_blocks
 
 EDUCATION_DATE = re.compile(r"(?:19|20)\d{2}\s*[-./年~～至到—–]\s*(?:(?:19|20)\d{2}|至今|现在)?")
 EDUCATION_CREDENTIAL = re.compile(r"(?:博士|硕士|本科|专科|大专|学士|研究生|MBA|EMBA|PhD|Master|Bachelor)", re.I)
 EDUCATION_SCHOOL = re.compile(r"(?:大学|学院|学校|University|College|Institute)", re.I)
 
-HEADINGS = re.compile(r"^(个人优势|个人总结|自我评价|个人简介|专业技能|技能|项目经历|项目经验|工作经历|实习经历|教育经历|证书荣誉)\s*[:：]?$")
+HEADINGS = re.compile(r"^(个人信息|职业概览|工作亮点|职业总结|个人优势|个人总结|自我评价|个人简介|专业技能|技能|项目经历|项目经验|工作经历|实习经历|教育经历|证书荣誉)\s*[:：]?$")
 PROJECT = re.compile(
     r"^(?:项目[一二三四五六七八九十\d]*\s*[:：]|"
     r"(?![•●▪·*–—]|[-]\s|\d+[.、])[^。！？]{2,120}\s+(?:19|20)\d{2}\s*[-./年]\s*\d{1,2}\b)"
@@ -106,6 +106,13 @@ def layout_tracks(blocks):
                 best = score, left, right, crossing, low, high
         if best:
             _, left, right, crossing, low, high = best
+            # A two-column personal-information header is not a two-column
+            # document. Keep the full-width resume body in its reading order.
+            page_height=max(b.get("page_height",842) for b in content)
+            full_width=[b for b in content if b["bbox"][1]>=high and b["bbox"][2]-b["bbox"][0]>=300]
+            if high < .30*page_height and len(full_width)>=3:
+                tracks.setdefault("single",[]).extend(content)
+                continue
             if crossing:
                 # Keep independently laid-out sections outside the ambiguous band selectable.
                 for b in content:
@@ -132,7 +139,7 @@ def layout_tracks(blocks):
 def group_blocks(blocks, *, legacy=False):
     if legacy:
         return group_track(blocks, legacy=True)
-    tracks = layout_tracks(blocks)
+    tracks = layout_tracks(normalized_blocks(blocks))
     sections = [section for track in tracks.values() for section in group_track(track)]
     return sorted(sections, key=lambda section: section["page"] or 0)
 
@@ -171,7 +178,9 @@ def group_track(blocks, *, legacy=False):
         lines = text.splitlines()
         first = lines[0].strip()
         label = re.sub(r"^#{1,6}\s*", "", first) if not legacy else first
-        heading = HEADINGS.fullmatch(label)
+        decorated=re.sub(r"^[◆◇◈■▪●•]\s*","",label)
+        heading = HEADINGS.fullmatch(decorated)
+        if heading: label=decorated
         markdown_heading = not legacy and label != first and not heading
         if block.get("split_before"):
             chapter = ""
@@ -312,8 +321,9 @@ def build_business_chunks(slices):
         if text:
             chunk["content_parts"].append(text)
         page = section.get("page")
-        if page is not None and page not in chunk["source_pages"]:
-            chunk["source_pages"].append(page)
+        for visual_page in {r.get("page") for r in section.get("regions",[]) } | {page}:
+            if visual_page is not None and visual_page not in chunk["source_pages"]:
+                chunk["source_pages"].append(visual_page)
         chunk["segments"].append({
             "segment_id": section.get("slice_id") or section["id"],
             "logical_id": logical_id,
@@ -341,7 +351,7 @@ def load_document(conn, session, source):
     """, (source, session)).fetchone()
     if not row or row["removed"] or row["status"] != "ready":
         raise HTTPException(404, "SOURCE_UNAVAILABLE")
-    blocks = json.loads(row["blocks"] or "[]")
+    blocks = normalized_blocks(json.loads(row["blocks"] or "[]"))
     linked = conn.execute("""
       SELECT d.resume_id, r.active_version, r.deleted, v.sections, r.owner_user_id
       FROM rewrite_documents d JOIN resume_library r ON r.id=d.resume_id

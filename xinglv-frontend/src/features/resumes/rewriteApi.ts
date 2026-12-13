@@ -2,7 +2,7 @@ import { apiFetch } from '../../lib/api'
 import type { ShortcutId } from './rewriteShortcuts'
 import type { ResumeChunk, ResumeSection } from './PdfPage'
 
-export type RewriteDocument = { source_id: string; version: number; sections: ResumeSection[]; original_sections: ResumeSection[]; chunks: ResumeChunk[] }
+export type RewriteDocument = { source_id: string; version: number; layout_mode?: "original" | "reflow"; sections: ResumeSection[]; original_sections: ResumeSection[]; chunks: ResumeChunk[] }
 export type RewriteSuggestion = {
   id: string; source_id: string; section_id: string; before_text: string; proposed: string
   instruction: string; shortcut_ids: ShortcutId[]; base_version: number; version: number; state: string
@@ -44,7 +44,8 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
       UNKNOWN_SHORTCUT: '快捷项已失效，请重新选择。',
       VERSION_CONFLICT: '简历版本已变化，请重新选择模块并生成建议。',
       SUGGESTION_STATE_CHANGED: '建议状态已变化，请刷新后重试。',
-      PDF_LAYOUT_UNSAFE: '版面检查未通过：当前正文无法安全放入原 PDF 选区，原简历未修改。',
+      PDF_LAYOUT_UNSAFE: '原版面无法直接替换，当前版本未修改。',
+      PDF_REFLOW_FAILED: '重新排版完整性检查未通过，已保留候选与原简历。',
       FACT_CONFIRMATION_REQUIRED: '请先人工确认候选稿中的事实。',
       NO_TEXT_CHANGE: '建议与原文一致，简历版本未更新。',
       AMBIGUOUS_LAYOUT: '该区域的版面边界无法安全确认，当前仅支持预览。',

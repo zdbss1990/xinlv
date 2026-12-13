@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from rewrite_sections import PROJECT_ROLE_LINE, build_business_chunks, digest, group_blocks, load_document, selected_section
 from resumes import write_version
 from pdf_blocks import DATE_COLUMN
-from rewrite_pdf import LayoutError, make_plan, render, source_pdf
+from rewrite_pdf import LayoutError, make_plan, render, source_pdf, reflow_document
 
 router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
@@ -1517,6 +1517,33 @@ def execute(run):
     execute_graph(run)
 
 
+def reflowed(sections):
+    return any("reflow_regions" in s for s in sections)
+
+
+def reflow_for_version(conn, source, blocks, sections):
+    from app import PDF_LOCK
+    with PDF_LOCK:
+        raw, mapping = reflow_document(source_pdf(conn, source), blocks, sections)
+    for section in sections:
+        section.pop("pdf_plan", None)
+        section["reflow_regions"] = mapping[section["id"]]
+    return raw
+
+
+def display_sections(sections):
+    output=[]
+    for item in sections:
+        section={key:value for key,value in item.items() if key not in {"pdf_plan","reflow_regions"}}
+        regions=item.get("reflow_regions")
+        if regions is not None:
+            section.update(regions=regions,body_regions=regions,page=regions[0]["page"] if regions else None,native_replacement=True)
+        else:
+            section["native_replacement"]="pdf_plan" in item
+        output.append(section)
+    return output
+
+
 @router.get("/{session}/sources/{source}")
 def document(session: str, source: str, actor: Actor = Depends(current_user)):
     from app import db
@@ -1531,11 +1558,11 @@ def document(session: str, source: str, actor: Actor = Depends(current_user)):
                 indexed[key] for section in sections
                 if (key := (section["id"], tuple(section.get("anchors", [])))) in indexed
             ]
+        visible=display_sections(sections)
         return {"source_id": source, "version": linked["active_version"] if linked else 0,
-                "sections": [{**{key: value for key, value in section.items() if key != "pdf_plan"},
-                              "native_replacement": "pdf_plan" in section} for section in sections],
-                "original_sections": original_sections,
-                "chunks": build_business_chunks(sections)}
+                "layout_mode":"reflow" if reflowed(sections) else "original",
+                "sections": visible, "original_sections": original_sections,
+                "chunks": build_business_chunks(visible)}
 
 
 @router.get("/{session}/sources/{source}/pdf/{version}")
@@ -1543,17 +1570,19 @@ def version_pdf(session: str, source: str, version: int, actor: Actor = Depends(
     from app import db, PDF_LOCK
     with db() as conn:
         owns_session(conn, actor, session)
-        _, linked, _, _ = load_document(conn, session, source)
+        _, linked, _, blocks = load_document(conn, session, source)
         stored = conn.execute("SELECT sections FROM rewrite_versions WHERE source_id=? AND version=?",
                               (source, version)).fetchone()
         if not linked or not stored:
             raise HTTPException(404, "VERSION_UNAVAILABLE")
-        plans = [section["pdf_plan"] for section in json.loads(stored["sections"]) if section.get("pdf_plan")]
+        stored_sections=json.loads(stored["sections"])
+        plans = [section["pdf_plan"] for section in stored_sections if section.get("pdf_plan")]
         pdf_bytes = source_pdf(conn, source)
         if not pdf_bytes:
             raise HTTPException(404, "PREVIEW_UNAVAILABLE")
     with PDF_LOCK:
-        return Response(render(pdf_bytes, plans), media_type="application/pdf",
+        output=reflow_document(pdf_bytes,blocks,stored_sections)[0] if reflowed(stored_sections) else render(pdf_bytes,plans)
+        return Response(output, media_type="application/pdf",
                         headers={"Cache-Control": "no-store"})
 
 
@@ -1795,19 +1824,32 @@ def candidate_pdf(session: str, run: str, actor: Actor = Depends(current_user)):
     with db() as conn:
         owns_session(conn,actor,session)
         row=run_row(conn,run,session)
-        name,_,sections,_=bound(conn,row)
+        name,_,sections,blocks=bound(conn,row)
         item=conn.execute("SELECT proposed,state FROM rewrite_suggestions WHERE id=?",(run,)).fetchone()
         if not item or item["state"]!="pending" or not name.lower().endswith(".pdf"):
             raise HTTPException(404,"PREVIEW_UNAVAILABLE")
-        try:
-            plan=pdf_plan(conn,row,item["proposed"])
+        use_reflow=reflowed(sections)
+        plan=None
+        raw=source_pdf(conn,row["source_id"])
+        if not use_reflow:
+            try:
+                plan=pdf_plan(conn,row,item["proposed"])
+            except (LayoutError,RuntimeError,ValueError) as exc:
+                if row["prompt_template_version"] != EVALUATED_DRAFT_VERSION:
+                    raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from exc
+                use_reflow=True
+        if use_reflow:
+            selected_section(sections,row["section_id"])["text"]=item["proposed"]
+            try:
+                output=reflow_for_version(conn,row["source_id"],blocks,sections)
+            except (LayoutError,RuntimeError,ValueError) as exc:
+                raise HTTPException(409,"PDF_REFLOW_FAILED") from exc
+        else:
             plans=[s["pdf_plan"] for s in sections if s["id"]!=row["section_id"] and s.get("pdf_plan")]
-            if plan: plans.append(plan)
-            raw=source_pdf(conn,row["source_id"])
-        except (LayoutError,RuntimeError,ValueError) as exc:
-            raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from exc
-    with PDF_LOCK:
-        return Response(render(raw,plans),media_type="application/pdf",headers={"Cache-Control":"no-store"})
+            if plan:plans.append(plan)
+            with PDF_LOCK:
+                output=render(raw,plans)
+        return Response(output,media_type="application/pdf",headers={"Cache-Control":"no-store"})
 
 
 @router.post("/{session}/suggestions/{run}/commands")
@@ -1819,7 +1861,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
         require_active(conn, actor)
         owns_session(conn, actor, session)
         row = run_row(conn, run, session)
-        name, linked, sections, _ = load_document(conn, session, row["source_id"])
+        name, linked, sections, blocks = load_document(conn, session, row["source_id"])
         existing = replay(conn, scope, key, fingerprint)
         if existing:
             return existing
@@ -1868,28 +1910,38 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
                         or (row["prompt_template_version"] == EVALUATED_DRAFT_VERSION and not manual_fact_confirmation and not proof_payload.get("evaluation", {}).get("semantic_verified"))
                         or (row["prompt_template_version"] != EVALUATED_DRAFT_VERSION and review(model_input, Candidate(text=item["proposed"], evidence=evidence, concerns=[])))):
                     raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
-            try:
-                plan = pdf_plan(conn, row, item["proposed"])
-            except (LayoutError, RuntimeError, ValueError) as error:
-                raise HTTPException(409, "PDF_LAYOUT_UNSAFE") from error
+            plan=None
+            use_reflow = name.lower().endswith(".pdf") and reflowed(sections)
+            if not use_reflow:
+                try:
+                    plan = pdf_plan(conn, row, item["proposed"])
+                except (LayoutError, RuntimeError, ValueError) as error:
+                    if row["prompt_template_version"] != EVALUATED_DRAFT_VERSION or not name.lower().endswith(".pdf"):
+                        raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from error
+                    use_reflow=True
+            section["text"]=item["proposed"]
+            if use_reflow:
+                try:
+                    reflow_for_version(conn,row["source_id"],blocks,sections)
+                except (LayoutError,RuntimeError,ValueError) as error:
+                    raise HTTPException(409,"PDF_REFLOW_FAILED") from error
+            elif plan is not None:
+                section["pdf_plan"]=plan
             if manual_fact_confirmation:
                 audit(conn,row,"human_fact_confirmation","confirmed",time.monotonic(),suggestion_id=run)
-            if plan is not None:
-                section["pdf_plan"] = plan
-            section["text"] = item["proposed"]
             state = "applied"
         elif body.action == "undo" and item["state"] == "applied":
             if version != item["applied_version"] or section["text"] != item["proposed"]:
                 raise HTTPException(409, "VERSION_CONFLICT")
             section["text"] = item["before_text"]
-            section.pop("pdf_plan", None)
             previous = conn.execute("SELECT sections FROM rewrite_versions WHERE source_id=? AND version=?",
                                     (row["source_id"], row["base_version"])).fetchone()
+            section.pop("pdf_plan",None)
             if previous:
-                original_version = next((entry for entry in json.loads(previous["sections"])
-                                         if entry["id"] == section["id"]), None)
-                if original_version and "pdf_plan" in original_version:
-                    section["pdf_plan"] = original_version["pdf_plan"]
+                sections=json.loads(previous["sections"])
+            else:
+                for entry in sections:
+                    entry.pop("reflow_regions",None)
             state = "undone"
         else:
             raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
@@ -1902,7 +1954,7 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             conn.execute("INSERT INTO rewrite_versions VALUES(?,?,?)", (row["source_id"], version, json.dumps(sections)))
         conn.execute("UPDATE rewrite_suggestions SET state=?,applied_version=? WHERE id=?",
                      (state, version if state == "applied" else item["applied_version"], run))
-        result = {"id": run, "state": state, "version": version}
+        result = {"id": run, "state": state, "version": version, **({"layout_mode":"reflow" if reflowed(sections) else "original"} if state in {"applied","undone"} else {})}
         event(conn, run, row["status"], state.upper(), suggestion_id=run, version=version)
         audit(conn, row, body.action, state, time.monotonic(), suggestion_id=run, command_id=key, new_version=version)
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))
