@@ -110,12 +110,14 @@ def trial(case):
                 "other_units_unchanged":unchanged_other(previous or "",last["candidate"]) if mode in ("补充","局部","多轮") else None,
                 "skip":skip_status,"apply":False}
         checks["terminal_reason"]=last["state"].get("reason")
+        if os.getenv("XINGLV_REWRITE_FACT_WORKFLOW")=="1" and case=="EVAL-02":
+            checks["fact_subgraph_executed"]=any(a.get("fact_workflow") for a in first.get("diagnostics",{}).get("attempts",[]))
         checks["suggestion_state"]=last["suggestion_state"]
         if last["suggestion_state"]=="pending":
             r=client.post(f"/api/rewrite/{session}/suggestions/{last['run']}/commands",json={"action":"apply","expected_version":0},headers=headers())
             checks["apply"]=r.is_success
             checks["apply_status"]=r.status_code
-        passed=bool(verdict["fact_pass"] and verdict["substantive"] and verdict["goal"]>=85 and verdict["writing"]>=85 and checks["apply"] and checks["confirmed_number"] is not False and checks["other_units_unchanged"] is not False and skip_status!="failed")
+        passed=bool(checks.get("fact_subgraph_executed",True) and verdict["fact_pass"] and verdict["substantive"] and verdict["goal"]>=85 and verdict["writing"]>=85 and checks["apply"] and checks["confirmed_number"] is not False and checks["other_units_unchanged"] is not False and skip_status!="failed")
         return {"case":case,"first":first,"last":last,"judge":verdict,"checks":checks,"passed":passed}
 
 def main():

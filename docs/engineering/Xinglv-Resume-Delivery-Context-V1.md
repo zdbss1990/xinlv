@@ -182,3 +182,23 @@ V11 仍未取得真实效果通过证据。基于同一合成六条项目经历�
 - 真实模型质量和通信测试分别记录；不因依赖安装成功宣称改写质量达标。
 
 用户随后报告本地启动失败：旧 running Run 在 lifespan 恢复时再次 INSERT 固定 generation=1 的 checkpoint，违反 (run_id,generation) 唯一约束。RUN-RECOVERY-18 改用实际 generation 的 UPSERT，事务内标记中断并保留历史，不删除数据库。隔离库覆盖 generation 1/3 已存在检查点、重复启动两次、事件与历史无重复。模型接口缺依赖 HTTP 回归验证返回可读错误而非500。
+
+## RES-FACT-19：事实驱动分项生成候选子图（待真实验收）
+
+基线 workspace-integration@8a9b7bcaf92a2c401fd3c3fe3b8be3a2ac591853。已确认问题是复制原文句式、评价故障被误当作写作失败。原则：LangChain/LangGraph 已有能力直接复用，业务差异才新增实现。
+
+```mermaid
+flowchart TD
+ A[现有 Prepare / 选区与目标] --> B[事实与策略提取 / Pydantic]
+ B --> C[Send 动态分派]
+ C --> D[Worker LCEL / 纯正文]
+ D --> E[原文与候选成对比较]
+ E -->|不安全或无改善 / 最多重试一次| D
+ E --> F[Reducer 聚合 / 原文或更好候选]
+ F --> G[现有整段事实复核 / PDF / 版本交付]
+```
+
+- fact_workflow.py 使用 StateGraph、Send、Annotated Reducer、ChatPromptTemplate、RunnableLambda、StrOutputParser 与现有 typed_call。模板策略仅为数据，事实必须有同一条目原文逐字证据；条目生成不输入整个旧句，只接收事实和策略。比较使用事实一致、择优、实质改善，不依赖改写率。最多两次单条生成，错误保留该条原文；并发上限2，最多12个单行逻辑条目。非结构化、跨行、后续轮/已确认事实继续现有路径，未扩展到任意选区。
+- 当前仅在 XINGLV_REWRITE_FACT_WORKFLOW=1 的初轮实验启用，旧业务默认为0；不擅自切换生产。现有选区、取消、SSE、最终事实复核、PDF、版本保留。只发布选出的最终正文，不发送各 worker 失败候选；未改动用户主动历史版本UI。
+- GitHub Actions resume-fact-workflow.yml 用相同合成项目、三标签，各3个独立样本评测现有路径/新子图，记录实际正文、诊断、子图是否执行、事实与应用结果。若评测未达标不得默认启用。未使用用户私人简历，不把受控测试视为真实效果。
+- 研发原则写入 Agent Harness Skill，并在本项目 AGENTS.md 固化。

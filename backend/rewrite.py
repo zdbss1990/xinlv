@@ -1075,6 +1075,9 @@ def _plan_rewrite(state):
     row=prepared["row"]
     if row["prompt_template_version"]!=EVALUATED_DRAFT_VERSION or prepared.get("patch_context"):
         return {}
+    from fact_workflow import eligible
+    if os.getenv("XINGLV_REWRITE_FACT_WORKFLOW","0")=="1" and eligible(prepared["model_input"]) and not row.get("parent_suggestion") and not prepared.get("confirmed_facts"):
+        return {"prepared":{**prepared,"fact_workflow":True}}
     started=time.monotonic()
     try:
         strategy=plan(prepared["model_input"],prepared["shortcut_ids"],prepared["evaluation_goal"],prepared.get("confirmed_facts",[]),goal_contracts=state.get("goal_contracts"))
@@ -1173,7 +1176,23 @@ def _generate_rewrite(state):
         temp = .25 if prepared.get("patch_context") else settings_for(shortcut_ids, row["instruction"], "optimize" if prepared.get("optimized") else "generate") if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else None
         token = temperature.set(temp)
         try:
-            if prepared.get("patch_context"):
+            if prepared.get("fact_workflow"):
+                from fact_workflow import run as fact_run
+                from model_service import ModelServiceError
+                from langchain_core.exceptions import OutputParserException
+                try:
+                    outcome=fact_run(model_input,shortcut_ids,prepared["evaluation_goal"],jd if mode=="targeted" else "",is_active)
+                    capture["fact_results"]=outcome["results"]
+                    capture["fact_workflow"]=True
+                    result=Candidate(text=outcome["candidate"],evidence=[u["text"] for u in outcome["plans"]][:40],concerns=[])
+                    reason="MODEL_REPLIED"
+                    if not is_active():return {}
+                    # Publish only the selected final candidate, never worker drafts.
+                    if not unchanged_text(model_input,result.text):publish(result.text)
+                except (ModelServiceError,ValueError,OutputParserException,KeyError,TypeError) as exc:
+                    reason=getattr(exc,"code","OUTPUT_SCHEMA_INVALID")
+                    result="本轮事实驱动优化未完成，原文未修改，请重试。"
+            elif prepared.get("patch_context"):
                 reason,result=generate_fact_patch(model_input,prepared["patch_context"],publish,is_active,capture,prepared.get("patch_feedback",""))
             else:
                 reason, result = rewrite_candidate(
@@ -1229,7 +1248,7 @@ def _generate_rewrite(state):
             if current["status"] != "running" or current["generation"] != row["generation"]:
                 audit(conn, row, "generate_candidate", "stale_attempt_rejected", started)
                 return {}
-            if recoverable or retry_reason != "MODEL_REPLIED":
+            if recoverable or retry_reason != "MODEL_REPLIED" or prepared.get("fact_workflow"):
                 diagnostic = {"generation": row["generation"], "reason": retry_reason,
                               "source": model_input, "section_title": row["section_title"],
                               "review_codes": [item["code"] for item in findings], **capture}
@@ -1318,7 +1337,7 @@ def _evaluate_chain(state):
     try:
         with db() as conn:
             excluded_questions=sorted(_question_states(conn,row["id"]))
-        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
+        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") or prepared.get("fact_workflow") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
     except (ModelServiceError, ValueError, KeyError, TypeError):
         review = {"fact_status":"uncertain","goal_status":"revise","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
@@ -1351,7 +1370,7 @@ def _evaluate_chain(state):
         conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?, 'semantic_evaluator',?, 'recorded',0,?)",
                      (row["id"],row["generation"],json.dumps(review,ensure_ascii=False),review["fact_status"]))
         # Layout is independent of generation quality; only validate at publish.
-        retry = (not prepared.get("optimized") and (not review.get("unavailable") or generated["unchanged"])
+        retry = (not prepared.get("fact_workflow") and not prepared.get("optimized") and (not review.get("unavailable") or generated["unchanged"])
                  and row["generation"]==prepared["row"]["generation"]
                  and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}
