@@ -28,6 +28,8 @@ frontend = Path(__file__).resolve().parents[2] / "xinglv-frontend"
 
 
 async def model(_prompt, source, emit):
+    if "unit_id" in _prompt and "confirmed_fact" in _prompt:
+        emit(json.dumps({"unit_id":"item-1","text":"1. 基于 React 开发页面，实际覆盖3家客户。"},ensure_ascii=False));return
     revised = source.replace("使用 React 开发前端页面。", "基于 React 开发页面。").replace("负责接口联调工作。", "负责接口联调。").replace("使用 CSS 完成页面布局。", "使用 CSS 实现布局。")
     revised = revised.replace("\n","\n\n")
     emit(json.dumps({"text": revised,
@@ -121,7 +123,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                     page.locator(".rewrite-fact-enhancement").screenshot(path=str(Path(evidence)/"scenario-01-facts-default.png"),animations="disabled")
                 page.get_by_role("button",name="补充实际数据").first.click()
                 expect(page.get_by_role("textbox",name="实际覆盖多少客户？")).to_be_visible()
-                expect(page.get_by_role("button",name="补充并继续")).to_be_disabled()
+                expect(page.get_by_role("button",name="确认并优化")).to_be_disabled()
                 before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
                 expect(before).to_have_text(["1.","2.","-","-"])
@@ -140,7 +142,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 page.get_by_role("button",name="补充实际数据").first.click()
                 page.get_by_role("textbox",name="实际覆盖多少客户？").fill("实际覆盖3家客户")
                 with page.expect_response(lambda r:r.url.endswith(f"/api/rewrite/{session}/runs") and r.request.method=="POST" and r.status==202) as child_response:
-                    page.get_by_role("button",name="补充并继续").click()
+                    page.get_by_role("button",name="确认并优化").click()
                 child=child_response.value.json()["run_id"]
                 assert child_response.value.request.post_data_json["confirmed_fact"]=="实际覆盖多少客户？：实际覆盖3家客户"
                 page.wait_for_function("async path => {const r=await fetch(path);return r.ok && (await r.json()).state==='pending'}",arg=f"/api/rewrite/{session}/suggestions/{child}")

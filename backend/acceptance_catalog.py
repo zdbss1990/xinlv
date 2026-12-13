@@ -144,6 +144,8 @@ CASES = {c.id: c for c in (
          "工作台确认面板、筛选和导航", (PYTHON, "tests/workspace_browser.py"), BACKEND,
          ("backend/tests/workspace_browser.py",), "模式切换、暂停继续、内嵌筛选、岗位可选通勤条件、附件悬停、窄屏与消息定位",
          BACKEND_PATHS+FRONTEND_PATHS, "browser", "local_browser", True),
+    Case("RES-PATCH-13", ("RES-PATCH-13",), ("简历","Agent Runtime"), "事实增量 Patch 与保真", (PYTHON,"-m","unittest","discover","-s","tests","-p","test_rewrite_patch.py","-v"), BACKEND, ("backend/tests/test_rewrite_patch.py","backend/rewrite_patch.py"), "指定条目合并、数字遗漏拦截、非目标原样继承", BACKEND_PATHS,"backend"),
+    Case("LIVE-QUALITY", ("RES-QUALITY-13",), ("简历",), "真实模型质量评测（单场景10次）", (PYTHON,"eval/rewrite_quality.py","--case","EVAL-02","--repeats","10","--output","quality/local.json"), BACKEND, ("backend/eval/rewrite_quality.py",), "独立评分、事实核验、交付及记录，真实模型密钥必需", BACKEND_PATHS,"external","model",True),
     Case("LIVE-MODEL", ("QA-01",), ("简历",), "真实模型改写", (PYTHON, "tests/model_acceptance.py"), BACKEND,
          ("backend/tests/model_acceptance.py",), "真实模型完成改写与证据校验", BACKEND_PATHS, "external", "model", True),
     Case("LIVE-CHROME", ("QA-01",), ("Chrome 插件",), "Chrome 扩展实机", (), BACKEND,

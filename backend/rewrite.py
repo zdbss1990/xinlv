@@ -553,7 +553,7 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     if template == EVALUATED_DRAFT_VERSION:
         prompt += (
             "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；默认保留原条目及列表层级以便原位替换，不要求每条都改变。"
-            "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。比如原句：使用缓存组件，支持读取历史记录。可改为：通过缓存组件实现历史记录读取。示例仅演示重构方法，不是用户事实。"
+            "保留可识别的标题及列表风格；不要为满足格式而删减关键信息。先交付有价值的成稿；资料缺失不阻断改写，不得原样复述来规避风险。示例原句：负责页面状态管理，使用事件映射解决页面切换时数据丢失。优质改写：构建页面级状态管理机制，通过事件映射保持交互状态连续性，解决页面切换导致的数据丢失问题。优先重新组织主语、核心贡献与技术因果，而非增减连接词；已有结果可定性写清。示例只演示写法，不是用户事实。"
             "输出 JSON 对象：text（完整成稿）、evidence（原文短引用，可为空）、concerns（具体疑点，可为空）、"
             "metric_hints（可选补证提示）。不要求逐行 ID 或逐段逐字引用；引用不足不应阻止成稿。原文已有的职责边界、缺少数字不是候选错误：保留原意，缺数字只写入 metric_hints。concerns 仅记录候选新增或改变的事实。"
         )
@@ -1042,15 +1042,63 @@ def _prepare_rewrite(state):
                 if diag:
                     detail=json.loads(diag[0])
                     instruction += "\n重试诊断："+str(detail.get("reason",""))+"；"+json.dumps(detail.get("issues",[])[:2],ensure_ascii=False)
+        patch_context = None
         if row["parent_suggestion"]:
             parent = conn.execute(
                 "SELECT proposed FROM rewrite_suggestions WHERE id=?", (row["parent_suggestion"],)
             ).fetchone()
             if parent:
+                from rewrite_patch import patch_targets, named_targets
+                prior_facts=conn.execute("SELECT input_ref FROM nodes WHERE run_id=? AND name='confirmed_rewrite_facts' ORDER BY id DESC LIMIT 1",(row["parent_suggestion"],)).fetchone()
+                old_facts=json.loads(prior_facts[0]) if prior_facts else []
+                if len(confirmed_facts)>len(old_facts) and len(patch_targets(parent["proposed"]))>=2:
+                    patch_context={"draft":parent["proposed"],"fact":confirmed_facts[-1]["text"]}
+                    matches=named_targets(parent["proposed"],patch_context["fact"])
+                    if len(matches)==1: patch_context["target"]=matches[0]["id"]
+                    evaluation_goal="仅核验本次新增确认事实是否准确写入对应条目；其他条目保持上一稿，不要求重新优化全选区。"
+                elif ("只" in manual_instruction or "仅" in manual_instruction) and len(patch_targets(parent["proposed"]))>=2:
+                    matches=named_targets(parent["proposed"],manual_instruction)
+                    if len(matches)==1:
+                        patch_context={"draft":parent["proposed"],"fact":"","goal":manual_instruction,"target":matches[0]["id"]}
+                        evaluation_goal="仅核验指定条目的修改目标；其他条目保持上一稿："+manual_instruction
                 instruction += ("\n在上一稿基础上修订，事实仍须来自本次选区。"
                                 "\n上一稿（仅供改写参考，非事实来源）：\n"
                                 + parent["proposed"] + "\n【上一稿结束】")
-    return {"prepared": {"row": dict(row), "filename": filename, "section": section, "shortcut_ids": shortcut_ids, "instruction": instruction, "mode": mode, "jd": jd, "original": original, "model_input": model_input, "boundaries": boundaries, "recoverable": recoverable, "confirmed_facts": confirmed_facts, "evaluation_goal": evaluation_goal}}
+    return {"prepared": {"row": dict(row), "filename": filename, "section": section, "shortcut_ids": shortcut_ids, "instruction": instruction, "mode": mode, "jd": jd, "original": original, "model_input": model_input, "boundaries": boundaries, "recoverable": recoverable, "confirmed_facts": confirmed_facts, "evaluation_goal": evaluation_goal, "patch_context":patch_context}}
+
+
+def generate_fact_patch(original, patch_context, publish, is_active, capture, feedback=""):
+    from chat import stream_model_reply
+    from rewrite_patch import patch_targets, apply_patch
+    from model_gateway import ModelGatewayError
+    stream=CandidateTextStreamer(publish)
+    target_data=patch_targets(patch_context["draft"])
+    prompt="只修订本次事实或明确目标对应的一条已有候选正文；其余条目由程序原样合并。返回 JSON，text 为该条完整正文（含原小标题），unit_id 为目标ID。准确纳入用户新确认事实，保留原有职责和结果，不扩展其他条目。"+json.dumps({"targets":target_data,"confirmed_fact":patch_context["fact"],"goal":patch_context.get("goal",""),"required_unit_id":patch_context.get("target"),"feedback":feedback},ensure_ascii=False)
+    async def generate():
+        model=asyncio.create_task(stream_model_reply(prompt,original,stream.feed))
+        async def watch():
+            while is_active():
+                await asyncio.sleep(.2)
+            model.cancel()
+        watcher=asyncio.create_task(watch())
+        try:
+            await model
+        finally:
+            watcher.cancel()
+            await asyncio.gather(watcher,return_exceptions=True)
+    try:
+        asyncio.run(generate())
+        capture["raw"]=stream.raw[:65536]
+        raw=json.loads(stream.raw)
+        merged,target=apply_patch(patch_context["draft"],raw,patch_context["fact"])
+        if patch_context.get("target") and target!=patch_context["target"]:
+            raise ValueError("PATCH_SCOPE_MISMATCH")
+        capture["patch_target"]=target
+        return "MODEL_REPLIED",Candidate(text=merged,evidence=[""],concerns=[])
+    except ModelGatewayError as e:
+        return e.code,e.safe_message
+    except (ValueError,TypeError,KeyError):
+        return "OUTPUT_SCHEMA_INVALID","本次补充未能安全写入目标条目，上一稿未改变，请重试。"
 
 
 def _generate_rewrite(state):
@@ -1096,10 +1144,13 @@ def _generate_rewrite(state):
         from context_engine import context_metrics
         metrics = {"stage":"optimize" if prepared.get("optimized") else "protocol_retry" if retry_count else "generate"}
         metric_token = context_metrics.set(metrics)
-        temp = settings_for(shortcut_ids, row["instruction"], "optimize" if prepared.get("optimized") else "generate") if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else None
+        temp = .25 if prepared.get("patch_context") else settings_for(shortcut_ids, row["instruction"], "optimize" if prepared.get("optimized") else "generate") if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else None
         token = temperature.set(temp)
         try:
-            reason, result = rewrite_candidate(
+            if prepared.get("patch_context"):
+                reason,result=generate_fact_patch(model_input,prepared["patch_context"],publish,is_active,capture,prepared.get("patch_feedback",""))
+            else:
+                reason, result = rewrite_candidate(
                 model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
                 capture=capture,
                 **({"template": row["prompt_template_version"]}
@@ -1122,7 +1173,7 @@ def _generate_rewrite(state):
         if reason == "MODEL_REPLIED" and not evaluated and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
             reason, result = "OUTPUT_UNIT_MISMATCH", mismatch[1]
         if reason == "MODEL_REPLIED":
-            if evaluated and prepared.get("optimized") and state.get("chain_fallback"):
+            if evaluated and prepared.get("optimized") and state.get("chain_fallback") and not prepared.get("patch_context"):
                 from rewrite_goals import merge_approved
                 prior=state["chain_fallback"]
                 if prior.get("evaluation",{}).get("semantic_verified"):
@@ -1241,7 +1292,7 @@ def _evaluate_chain(state):
     try:
         with db() as conn:
             excluded_questions=sorted(_question_states(conn,row["id"]))
-        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
+        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
     except (ModelGatewayError, ValueError, KeyError, TypeError):
         review = {"fact_status":"uncertain","goal_status":"met","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
@@ -1292,12 +1343,16 @@ def _evaluate_chain(state):
                 _,suffix=rest.split(PARENT_END,1)
                 base_instruction=prefix+suffix
             return {"generated":revised,"chain_fallback":revised,"chain_action":"optimize",
-                    "prepared":{**prepared,"row":dict(next_row),"optimized":True,
+                    "prepared":{**prepared,"row":dict(next_row),"optimized":True,"patch_feedback":"；".join(feedback),
                                 "instruction":base_instruction+("\n上一份候选稿仅复制原文，本次从原文重新构思句子，不复用失败稿。每条可优化的内容先找动作、问题、方法、结果，再重新组织成自然表达；不要只换空格、标点或连接词。\n" if generated["unchanged"] else "\n基于上一份候选稿，仅针对评价反馈修改，不改变原文事实。\n")
                                 +json.dumps({"feedback":feedback},ensure_ascii=False)
                                 +("" if generated["unchanged"] else PARENT_MARKER+result.text+PARENT_END)}}
-        if fallback and review["fact_status"]!="consistent" and fallback.get("evaluation",{}).get("semantic_verified"):
-            revised={**fallback,"row":row}
+        if fallback and fallback.get("evaluation",{}).get("semantic_verified"):
+            old_units=fallback["evaluation"].get("semantic_review",{}).get("unit_reviews",[])
+            new_units=review.get("unit_reviews",[])
+            quality=lambda rows:sum(u.get("status") in {"met","retain"} for u in rows)
+            if review["fact_status"]!="consistent" or (old_units and new_units and quality(new_units)<quality(old_units)):
+                revised={**fallback,"row":row}
         return {"generated":revised,"chain_action":"publish"}
 
 

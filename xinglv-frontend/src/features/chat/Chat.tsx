@@ -137,6 +137,7 @@ function RewritePrompt({ message, command, stream }: {
       <strong role="status">{stream?.phase === 'SEMANTIC_REVIEW' ? '正在核对候选稿' : stream?.generation && stream.generation > 1 ? '正在根据反馈优化' : '正在生成改写建议'}</strong>
       <RewriteSectionTitle title={message.section_title} />
       {stream?.reconnecting && <p role="status">连接中断，正在重连…</p>}
+      {stream?.text && stream.phase !== 'SEMANTIC_REVIEW' && <div className="rewrite-stream-preview"><small>生成中 · 尚未核验</small><p>{stream.text}</p></div>}
       <span className="caret" aria-hidden="true" />
     </section>
     <div className="rewrite-suggestion-actions">
@@ -354,7 +355,7 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
       {message.evaluation.source_gaps.filter(q=>q.trim()&&!skipped.includes(q)).slice(0,2).map(q=><article key={q} className="rewrite-fact-question">
         <strong>{q}</strong>
         {factOpen===q ? <div className="rewrite-fact-editor"><Input.TextArea aria-label={q} autoSize={{minRows:2,maxRows:4}} maxLength={700} placeholder="填写能够确认的真实信息" value={factAnswer} onChange={e=>setFactAnswer(e.target.value)}/>
-          <div className="rewrite-fact-actions"><span>仅填写真实信息</span><AntButton aria-label="收起补充" icon={<X size={14}/>} onClick={()=>{setFactOpen(undefined);setFactAnswer('')}}/><AntButton type="primary" aria-label="补充并继续" icon={<ArrowUp size={14}/>} disabled={!factAnswer.trim()||factBusy} loading={factBusy} onClick={async()=>{setFactBusy(true);setFactError('');try{await continueRewrite(message.suggestion_id!, '仅补充该问题涉及的事实，保留其他成稿。', false, q+'：'+factAnswer.trim());setFactOpen(undefined);setFactAnswer('')}catch(e){setFactError(String(e))}finally{setFactBusy(false)}}}/></div></div>
+          <div className="rewrite-fact-actions"><span>仅填写真实信息</span><AntButton onClick={()=>{setFactOpen(undefined);setFactAnswer('')}}>取消</AntButton><AntButton type="primary" aria-label="确认并优化" disabled={!factAnswer.trim()||factBusy} loading={factBusy} onClick={async()=>{setFactBusy(true);setFactError('');try{await continueRewrite(message.suggestion_id!, '仅补充该问题涉及的事实，保留其他成稿。', false, q+'：'+factAnswer.trim());setFactOpen(undefined);setFactAnswer('')}catch(e){setFactError(String(e))}finally{setFactBusy(false)}}}>确认并优化</AntButton></div></div>
         : <div className="rewrite-fact-actions"><AntButton icon={<Plus size={14}/>} onClick={()=>{setFactOpen(q);setFactAnswer('')}}>补充实际数据</AntButton><AntButton type="text" disabled={factBusy} onClick={()=>void skipFact(q)}>暂不清楚</AntButton></div>}
       </article>)}
       {factError && <p role="alert">{factError}</p>}

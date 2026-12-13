@@ -1,0 +1,138 @@
+"""Opt-in live quality benchmark. Synthetic reference data only; no private resume."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import uuid
+from unittest.mock import patch
+
+ROOT=Path(os.getenv("XINGLV_EVAL_BACKEND",Path(__file__).resolve().parents[1])).resolve()
+sys.path[:0]=[str(ROOT),str(ROOT/"tests")]
+from account_fixtures import TestClient
+import app
+from model_gateway import chat_completion, settings
+from context_engine import budget_messages
+
+SOURCE="""# 项目经历
+合同协作平台，面向企业文档业务。
+- 审查闭环：将风险提示、文档摘录与问答联动，支持审查、追问、修订和撤销。
+- 文档比对：基于段落匹配和字符级 Diff 支持双栏定位，采用段落 ID、坐标、文本锚点回退处理坐标漂移。
+- 流式会话：基于 Zustand 按会话隔离消息状态，解析 SSE 增量事件，以临时和正式 ID 映射解决会话切换丢失。
+- 嵌入鉴权：基于 postMessage 实现宿主和被嵌页鉴权，按访问域名配置 CSP 和 Token 静默续期，新增业务复用协议。
+- 多租户主题：服务端按访问域名注入配置，以单一色种生成色板，首屏无主题闪烁，新客户只需新增配置。
+- 双运行时：参与双形态构建，使用配置和特性开关隔离菜单、品牌及支付差异，实现单仓双流水线交付。"""
+REFERENCE="""参考质量：将分散审查操作收敛到统一工作台；针对坐标漂移，用三级定位回退使双栏差异可定位；以会话级状态和 ID 映射解决切换丢失；将嵌入鉴权封装为可复用接入协议；通过域名注入与色板派生消除首屏闪烁；保留“参与”职责边界，明确单仓双流水线成果。不新增未确认数字。"""
+CASES={
+ "EVAL-01":(["highlight_results"],"突出成果",None),
+ "EVAL-02":(["highlight_results","quantify","detailed"],"基于已有事实优化整个项目",None),
+ "EVAL-03":(["rephrase"],"换一种专业表达",None),
+ "EVAL-04":(["concise"],"更简洁",None),
+ "EVAL-05":(["highlight_results","quantify","detailed"],"突出成果","补充"),
+ "EVAL-06":(["highlight_results"],"突出成果","局部"),
+ "EVAL-07":(["quantify"],"补充量化依据，但没有新的数据","跳过"),
+ "EVAL-08":(["highlight_results","detailed"],"突出成果并详细描述","多轮"),
+}
+FACT="文档比对错位收敛比例：90%"
+def headers():return {"Idempotency-Key":str(uuid.uuid4())}
+
+def generate(client,session,source,section, tags,text,parent=None,fact=None):
+    payload={"source_id":source,"section_id":section,"version":0,"shortcut_ids":tags,"text":text,"confirmed":True}
+    if parent:payload["parent_suggestion"]=parent
+    if fact:payload["confirmed_fact"]=fact
+    start=time.monotonic()
+    r=client.post(f"/api/rewrite/{session}/runs",json=payload,headers=headers())
+    r.raise_for_status(); run=r.json()["run_id"]
+    state=client.get(f"/api/rewrite/{session}/runs/{run}").json()
+    reply=client.get(f"/api/rewrite/{session}/suggestions/{run}")
+    messages=client.get(f"/api/chat/{session}/messages").json()
+    message=next((m for m in messages if m.get("suggestion_id")==run),{})
+    diagnostics=client.get(f"/api/rewrite/{session}/runs/{run}/diagnostics").json()
+    return {"run":run,"state":state,"candidate":reply.json().get("proposed","") if reply.is_success else "",
+            "suggestion_state":reply.json().get("state") if reply.is_success else None,
+            "evaluation":message.get("evaluation"),"findings":message.get("review_findings"),
+            "elapsed_ms":int((time.monotonic()-start)*1000),"diagnostics":diagnostics}
+
+def judge(source,candidate,tags,fact,previous,goal):
+    if not candidate:return {"goal":0,"writing":0,"fact_pass":False,"reason":"no candidate"}
+    prompt="独立质量评测，不是业务发布门禁。根据人工参考与原文，评分 goal(0-100)、writing(0-100)、fact_pass(boolean)、reason(简洁中文)。无数据不扣分，不要求逐字匹配。只评价实际正文，不以改写率评分。局部任务只评目标条目及是否保留其他内容。JSON。"
+    messages=budget_messages([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"source":source,"candidate":candidate,"reference":REFERENCE,"tags":tags,"goal":goal,"confirmed_fact":fact,"previous":previous},ensure_ascii=False)}],stage="quality_judge",output_tokens=512)
+    response=chat_completion(messages,max_tokens=512,temperature=0,json_output=True)
+    result=json.loads(response["message"]["content"])
+    if type(result.get("fact_pass")) is not bool or any(type(result.get(k)) not in (int,float) or not 0<=result[k]<=100 for k in ("goal","writing")):
+        raise ValueError("INVALID_JUDGE")
+    return result
+
+def unchanged_other(parent,child):
+    def keyed(text):
+        import re
+        return {m[1]:line.strip() for line in text.splitlines() if (m:=re.match(r"^\s*[-•*]\s*([^：:]+)[：:]",line))}
+    a,b=keyed(parent),keyed(child)
+    return len(a)>=3 and a.keys()==b.keys() and all(a[k]==b[k] for k in a if k!="文档比对")
+
+def trial(case):
+    tags,text,mode=CASES[case]
+    session="quality-"+uuid.uuid4().hex
+    with tempfile.TemporaryDirectory() as temp, patch.object(app,"DATABASE",str(Path(temp)/"eval.sqlite")),TestClient(app.app) as client:
+        uploaded=client.post(f"/api/uploads?session_id={session}",files={"file":("synthetic.md",SOURCE.encode(),"text/markdown")},headers=headers())
+        uploaded.raise_for_status();source=uploaded.json()["id"]
+        sections=client.get(f"/api/rewrite/{session}/sources/{source}").json()["sections"]
+        section=next(s for s in sections if "文档比对" in s["text"])
+        first=generate(client,session,source,section["id"],tags,text)
+        last=first;fact=None;previous=None;skip_status="not_requested"
+        if mode and first["candidate"]:
+            previous=first["candidate"]
+            if mode=="补充":
+                fact=FACT
+                last=generate(client,session,source,section["id"],tags,"仅补充该问题涉及的事实，保留其他成稿。",first["run"],fact)
+            elif mode=="局部":
+                last=generate(client,session,source,section["id"],tags,"只修改文档比对条目，其他原样保留",first["run"])
+            elif mode=="跳过":
+                gaps=(first.get("evaluation") or {}).get("source_gaps",[])
+                if gaps:
+                    r=client.post(f"/api/rewrite/{session}/suggestions/{first['run']}/questions",json={"question":gaps[0]},headers=headers())
+                    skip_status="passed" if r.is_success and gaps[0] in r.json().get("skipped",[]) else "failed"
+                    last=generate(client,session,source,section["id"],tags,"按已知事实继续，不补充未知数据",first["run"])
+                    if gaps[0] in (last.get("evaluation") or {}).get("source_gaps",[]):skip_status="failed"
+                else:skip_status="not_needed"
+            else:
+                fact=FACT
+                second=generate(client,session,source,section["id"],tags,"仅补充该问题涉及的事实，保留其他成稿。",first["run"],fact)
+                last=generate(client,session,source,section["id"],tags,"只修改文档比对条目，保留90%事实和其他条目",second["run"]) if second["candidate"] else second
+                previous=second["candidate"] or previous
+        verdict=judge(section["text"],last["candidate"],[] if mode in ("补充","局部","多轮") else tags,fact,previous,mode or text)
+        checks={"confirmed_number":None if not fact else "90%" in last["candidate"].replace("％","%"),
+                "other_units_unchanged":unchanged_other(previous or "",last["candidate"]) if mode in ("补充","局部","多轮") else None,
+                "skip":skip_status,"apply":False}
+        if last["suggestion_state"]=="pending":
+            r=client.post(f"/api/rewrite/{session}/suggestions/{last['run']}/commands",json={"action":"apply","expected_version":0},headers=headers())
+            checks["apply"]=r.is_success
+        passed=bool(verdict["fact_pass"] and verdict["goal"]>=85 and verdict["writing"]>=85 and checks["apply"] and checks["confirmed_number"] is not False and checks["other_units_unchanged"] is not False and skip_status!="failed")
+        return {"case":case,"first":first,"last":last,"judge":verdict,"checks":checks,"passed":passed}
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--case",choices=CASES,required=True)
+    parser.add_argument("--repeats",type=int,default=10)
+    parser.add_argument("--output",required=True)
+    args=parser.parse_args()
+    if not settings()["api_key"]:raise SystemExit("LIVE_MODEL_NOT_CONFIGURED")
+    if not 1<=args.repeats<=10:raise SystemExit("REPEATS_OUT_OF_RANGE")
+    records=[]
+    output=Path(args.output);output.parent.mkdir(parents=True,exist_ok=True)
+    for i in range(args.repeats):
+        try:
+            result=trial(args.case)
+        except Exception as error:
+            # No exception text, URL, credentials or private user data in stdout.
+            result={"case":args.case,"passed":False,"error_type":type(error).__name__}
+        result["trial"]=i+1
+        records.append(result)
+        output.write_text(json.dumps(records,ensure_ascii=False,indent=2))
+        print(json.dumps({"case":args.case,"trial":i+1,"passed":result["passed"],"judge":result.get("judge"),"checks":result.get("checks"),"error_type":result.get("error_type")},ensure_ascii=False),flush=True)
+    print("QUALITY_RESULT="+json.dumps({"case":args.case,"passed":sum(r["passed"] for r in records),"total":len(records)}),flush=True)
+    return 0 if sum(r["passed"] for r in records)/len(records)>=.9 else 1
+
+if __name__=="__main__":sys.exit(main())

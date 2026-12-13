@@ -204,7 +204,10 @@ export function App({ signOut }: { signOut: () => void }) {
           lastStatus = undefined
           setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, text: '' } }))
         }
-        if (result.delta !== undefined) return
+        if (result.delta !== undefined) {
+          setRewriteStreams(current=>({ ...current,[run]:{...current[run],generation:result.generation,text:(current[run]?.generation===result.generation?current[run].text:"")+result.delta} }))
+          return
+        }
         if (result.reason === 'SEMANTIC_REVIEW' || result.reason === 'MODEL_RETRYING' || result.reason === 'MODEL_REQUESTED')
           setRewriteStreams(current => ({ ...current,[run]:{generation:result.generation,text:'',phase:result.reason} }))
         if (lastStatus === result.status) return
@@ -214,7 +217,7 @@ export function App({ signOut }: { signOut: () => void }) {
       }, connected => {
         if (terminal && connected) refresh()
         setRewriteStreams(current => ({
-          ...current, [run]: { ...current[run], generation, text: '', reconnecting: !connected },
+          ...current, [run]: { ...current[run], generation, text: current[run]?.generation===generation ? current[run].text : '', reconnecting: !connected },
         }))
       })
       return stop

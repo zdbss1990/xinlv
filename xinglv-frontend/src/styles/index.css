@@ -1001,3 +1001,6 @@ body { font-size:12px; }
 .rewrite-fact-actions .ant-btn-icon-only {justify-content:center; padding:0;}
 @media(max-width:700px){.rewrite-comparison{grid-template-columns:1fr;}}
 .rewrite-fact-actions .ant-btn-icon-only > .ant-btn-icon {display:flex;align-items:center;justify-content:center;width:100%;margin:0;}
+.rewrite-stream-preview {margin-top:10px;padding:10px 12px;background:#f5f7fb;border-radius:8px;font-size:12px;line-height:1.7;}
+.rewrite-stream-preview small {color:#667085;}
+.rewrite-stream-preview p {white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;}
