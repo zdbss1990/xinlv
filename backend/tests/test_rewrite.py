@@ -450,6 +450,13 @@ class RewriteTest(unittest.TestCase):
         self.assertEqual(rows,[[0],[1,2],[3]])
         self.assertEqual(rewrite_source({"text":original},"resume.pdf",8),"\n".join(units))
 
+    def test_v8_labeled_pdf_wrap_with_blank_slot(self):
+        from rewrite import semantic_pdf_lines
+        original="| 多级权限：针对六类角色，按照组\n\n织层级实现筛选。\n| 微前端：接入子应用，处理路由\n与生命周期。"
+        units,rows=semantic_pdf_lines(original,standalone_prose=True,fold_unlabeled_prose=True)
+        self.assertEqual(units,["| 多级权限：针对六类角色，按照组织层级实现筛选。","| 微前端：接入子应用，处理路由与生命周期。"])
+        self.assertEqual(rows,[[0,2],[3,4]])
+
     def test_structure_diagnostic_identifies_wrapped_line_and_list_marker(self):
         original = "内容：\n维护前端页面\n并开发组件\n1. 修复缺陷"
         self.assertEqual(structure_mismatch(original, "内容：\n维护页面并开发组件\n1. 修复缺陷")[0], "LINE_COUNT")
@@ -681,6 +688,30 @@ class RewriteTest(unittest.TestCase):
             self.assertIn("previous_draft",prompts[-1])
             self.assertIn("再简洁一点",prompts[-1])
             self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{child}").json()["state"],"pending")
+
+    def test_direct_concise_retries_longer_candidate_without_planner(self):
+        original="- 模块：参与了页面开发工作，并且负责对接口进行联调。"
+        longer="- 模块：参与了页面开发工作，并且负责对接口进行联调工作。"
+        shorter="- 模块：参与页面开发，负责接口联调。"
+        calls=[]
+        async def model(prompt,source,emit):
+            calls.append(prompt)
+            emit(json.dumps({"text":longer if len(calls)==1 else shorter,"evidence":[source],"concerns":[]},ensure_ascii=False))
+        review={"fact_status":"consistent","goal_status":"met","feedback":[]}
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_planning.plan") as planner,patch("rewrite_policy.semantic_review",return_value=review):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"","shortcut_ids":["concise"]}
+            run=self.create(client)
+            planner.assert_not_called()
+            self.assertEqual(len(calls),2)
+            self.assertIn("本轮只精简",calls[0])
+            self.assertNotIn("构建页面级状态管理机制",calls[0])
+            self.assertIn("正文未缩短",calls[1])
+            suggestion=client.get(f"/api/rewrite/session/suggestions/{run}").json()
+            self.assertEqual(suggestion["proposed"],shorter)
+            self.assertEqual(suggestion["state"],"pending")
 
     def test_model_policy_review_gateway(self):
         from rewrite_policy import semantic_review, settings_for

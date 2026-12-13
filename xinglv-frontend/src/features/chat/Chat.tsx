@@ -191,20 +191,7 @@ function RewriteComparison({ original, revised }: { original: string; revised: s
       const isHeading = !marker && (replyHeadings.has(heading.replace(/[：:]$/, '')) || /^#{1,6}\s/.test(line))
       return { marker, list, indent, heading: isHeading, text: marker ? line.slice(marker.length) : isHeading ? heading : line }
     }
-    const paragraphs = (text: string) => {
-      const out: ReturnType<typeof read>[] = []
-      let continuation = false
-      for (const raw of lines(text)) {
-        if (!raw.trim()) { continuation = false; continue }
-        const item = read(raw)
-        if (!item.list && !item.heading && out.at(-1) && (continuation && out.at(-1)?.list || (!out.at(-1)?.heading && /[一同或及与的为、，；：]$/.test(out.at(-1)!.text)))) {
-          const previous = out.at(-1)!
-          previous.text += /[A-Za-z0-9]$/.test(previous.text) && /^[A-Za-z0-9]/.test(item.text) ? ' ' + item.text : item.text
-        } else out.push(item)
-        continuation = Boolean(out.at(-1)?.list)
-      }
-      return out
-    }
+    const paragraphs = (text: string) => lines(text).filter(raw=>raw.trim()).map(read)
     return alignParagraphs(paragraphs(original), paragraphs(revised)).map(([a,b]) => {
       const left = a ?? read()
       const right = b ?? read()
@@ -305,6 +292,9 @@ function RewriteReply({ message, settle }: {
     {!unchanged && <><RewriteSectionTitle title={message.section_title} />
       <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} /></>}
     {unchanged && <p>建议与原文一致，简历版本未更新。</p>}
+    {!unchanged && message.shortcut_ids?.length === 1 && message.shortcut_ids[0] === 'concise' &&
+      (message.review_findings ?? []).some(f=>f.code==='CONCISE_TARGET_MISSED' || f.code==='INSUFFICIENT_REWRITE') &&
+      <p>{(message.review_findings ?? []).some(f=>f.code==='CONCISE_TARGET_MISSED') ? '本次未减少正文长度，建议保留原文。' : '本次精简效果有限，可保留原文。'}</p>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>取消</Button>

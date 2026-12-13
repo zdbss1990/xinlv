@@ -43,3 +43,19 @@ test('折行归并之后真正新增的职责仍标记',()=>{
   assert.ok(diffCharacters(pairs[0][0]!.text,pairs[0][1]!.text).flat().every(s=>!s.changed))
   assert.equal(diffCharacters(pairs[1][0]!.text,pairs[1][1]!.text)[1].filter(s=>s.changed).map(s=>s.text).join(''),'主导')
 })
+
+test('带竖线小标题的 PDF 续行与真实修改并存时，后续同文不误标',()=>{
+  const wrap=(xs:string[])=>xs.map(text=>({text}))
+  const before=wrap(['| 多级权限：针对六类角色，按照组','织层级实现多级筛选，结合缓存管理。','','| 微前端：接入子应用，处理路由与生命周期，','结合统一仓库管理多端模块。','| 文件：支持分片上传，结合断','点续传机制。'])
+  const after=wrap(['| 多级权限：针对六类角色，按照组织层级实现多级筛选，并结合缓存管理。','| 微前端：接入子应用，处理路由与生命周期，结合统一仓库管理多端模块。','| 文件：支持分片上传，结合断点续传机制。'])
+  const pairs=alignParagraphs(before,after)
+  assert.equal(pairs.length,3)
+  assert.equal(diffCharacters(pairs[0][0]!.text,pairs[0][1]!.text)[1].filter(x=>x.changed).map(x=>x.text).join(''),'并')
+  for(const [a,b] of pairs.slice(1)) assert.ok(diffCharacters(a!.text,b!.text).flat().every(x=>!x.changed))
+})
+
+test('带标签的正文插入不会错配后面的真实修改',()=>{
+  const wrap=(xs:string[])=>xs.map(text=>({text}))
+  const pairs=alignParagraphs(wrap(['模块甲：原文。','模块乙：保留。']),wrap(['模块甲：精简。','模块丙：新增。','模块乙：保留。']))
+  assert.deepEqual(pairs.map(([a,b])=>[a?.text,b?.text]),[['模块甲：原文。','模块甲：精简。'],[undefined,'模块丙：新增。'],['模块乙：保留。','模块乙：保留。']])
+})

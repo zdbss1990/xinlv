@@ -246,6 +246,8 @@ def semantic_pdf_lines(text, *, standalone_prose=False, fold_unlabeled_prose=Fal
     prose = False
     for index, raw in enumerate(text.strip().splitlines()):
         line = raw.strip()
+        if fold_unlabeled_prose and not line:
+            continue
         prose_heading = standalone_prose and BODY_LABEL.fullmatch(line) is not None
         if not line or prose_heading or FIXED_LINE.match(line) or DATE_COLUMN.fullmatch(line):
             prose = prose_heading
@@ -253,6 +255,9 @@ def semantic_pdf_lines(text, *, standalone_prose=False, fold_unlabeled_prose=Fal
         elif LIST_PREFIX.match(line) or BODY_LABEL.match(line):
             prose = False
             continuation = True
+        elif fold_unlabeled_prose and re.match(r"^(?:[|｜丨I]\s*)?[\w +／/（）()-]{1,30}[:：]", line):
+            # A named contribution or tech stack can span arbitrary PDF rows.
+            prose = continuation = not line.endswith(("。","！","？",".","!","?","；",";"))
         elif re.match(r"^[^：:。！？]{1,16}[:：]", line):
             prose = continuation = False
         elif continuation:
@@ -529,7 +534,7 @@ def recover_draft(original, stream, capture, failure=None):
     )
 
 
-def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None, rephrase_only=False):
+def rewrite_candidate(original, instruction, jd, publish, is_active, *, template=PROMPT_TEMPLATE_VERSION, capture=None, rephrase_only=False, concise_only=False):
     from chat import stream_model_reply
     from model_service import ModelServiceError
 
@@ -540,6 +545,8 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
         "保留事实但重构表达；不要把同义替换当成优化。"
         "concerns 只记录具体的事实疑点。正常措辞变化或原文无数字不属于疑点。"
     )
+    if concise_only:
+        writing_contract = "只删重复与冗余；保留事实和原有逻辑条目，不按 PDF 视觉折行组织正文。"
     from context_engine import PARENT_MARKER, PARENT_END
     payload = {"instruction": instruction, "jd": jd}
     if PARENT_MARKER in instruction and PARENT_END in instruction:
@@ -558,6 +565,9 @@ def rewrite_candidate(original, instruction, jd, publish, is_active, *, template
     if template == EVALUATED_DRAFT_VERSION and rephrase_only:
         from rewrite_policy import REPHRASE_CONTRACT
         prompt += "\n"+REPHRASE_CONTRACT+"\n输出 JSON 对象：text 为完整改写正文、evidence 为原文短引用数组、concerns 为具体事实疑点数组。保留原有条目，不新增段落或事实；不得保留可编辑原句再添总结。不要提供补证提示。"
+    elif template == EVALUATED_DRAFT_VERSION and concise_only:
+        from rewrite_policy import CONCISE_CONTRACT
+        prompt += "\n"+CONCISE_CONTRACT+"\n输出 JSON：text 为完整精简正文，evidence 为原文短引用数组，concerns 为具体事实疑点数组，不提出补证问题。"
     elif template == EVALUATED_DRAFT_VERSION:
         prompt += (
             "\n以优化目标为主，保留真实事实与业务含义。对每个逻辑条目重构句子主干、信息顺序和表达；保留逻辑条目和列表语义，不考虑 PDF 行宽或原位排版；由交付阶段负责。已充分满足目标的条目允许保留。"
@@ -1037,9 +1047,10 @@ def _prepare_rewrite(state):
         if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
             from rewrite_policy import plan_instruction
             from rewrite_goals import units
-            instruction = plan_instruction(shortcut_ids, manual_instruction) + "\n" + instruction
-            logical=units(model_input)
-            if logical:
+            if set(shortcut_ids)!={"concise"}:
+                instruction = plan_instruction(shortcut_ids, manual_instruction) + "\n" + instruction
+            logical=units(model_input,include_labels=set(shortcut_ids)=={"concise"})
+            if logical and set(shortcut_ids)!={"concise"}:
                 instruction += "\n逐条执行计划，完整覆盖以下原文逻辑条目 ID（不输出 ID 到正文），保留条目顺序及固定信息："+json.dumps([u["id"] for u in logical],ensure_ascii=False)
             previous_id = row["parent_suggestion"] or run
             previous = conn.execute("""SELECT json_extract(payload,'$.review_findings') AS findings,
@@ -1092,6 +1103,8 @@ def _plan_rewrite(state):
     row=prepared["row"]
     if row["prompt_template_version"]!=EVALUATED_DRAFT_VERSION or prepared.get("patch_context"):
         return {}
+    if set(prepared["shortcut_ids"]) == {"concise"}:
+        return {"prepared":{**prepared,"direct_concise":True}}
     if set(prepared["shortcut_ids"]) == {"rephrase"}:
         # Direct style transformation: no planning model call, no per-item fan-out.
         return {"prepared":{**prepared,"direct_rephrase":True}}
@@ -1219,6 +1232,7 @@ def _generate_rewrite(state):
                 model_input, attempt_instruction, jd if mode == "targeted" else None, publish, is_active,
                 capture=capture,
                 **({"rephrase_only":True} if prepared.get("direct_rephrase") else {}),
+                **({"concise_only":True} if prepared.get("direct_concise") else {}),
                 **({"template": row["prompt_template_version"]}
                    if row["prompt_template_version"] != PROMPT_TEMPLATE_VERSION else {}),
             )
@@ -1245,7 +1259,7 @@ def _generate_rewrite(state):
         if reason == "MODEL_REPLIED" and not evaluated and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
             reason, result = "OUTPUT_UNIT_MISMATCH", mismatch[1]
         if reason == "MODEL_REPLIED":
-            if evaluated and prepared.get("optimized") and state.get("chain_fallback") and not prepared.get("patch_context"):
+            if evaluated and prepared.get("optimized") and state.get("chain_fallback") and not prepared.get("patch_context") and not prepared.get("direct_concise"):
                 from rewrite_goals import merge_approved
                 prior=state["chain_fallback"]
                 if prior.get("evaluation",{}).get("semantic_verified"):
@@ -1388,6 +1402,17 @@ def _evaluate_chain(state):
             review={**review,"goal_status":"revise","feedback":list(dict.fromkeys(review.get("feedback",[])+copy_feedback))}
             evaluation["semantic_review"]=review
             evaluation["source_gaps"]=[]
+    if prepared.get("direct_concise"):
+        from rewrite_goals import concise_length
+        evaluation["source_gaps"]=[]
+        before_length=concise_length(prepared["model_input"])
+        after_length=concise_length(result.text)
+        evaluation["concise_lengths"]={"before":before_length,"after":after_length}
+        if after_length>=before_length and not generated["unchanged"]:
+            notice="正文未缩短；删除重复措辞，保留职责、技术与结果，不新增总结。"
+            findings.append({"code":"CONCISE_TARGET_MISSED","values":[notice]})
+            review={**review,"goal_status":"revise","feedback":list(dict.fromkeys(review.get("feedback",[])+[notice]))}
+            evaluation["semantic_review"]=review
     if review["goal_status"] != "met":
         findings.append({"code":"INSUFFICIENT_REWRITE","values":review["feedback"] or ["未达到本轮写作目标。"]})
     with db() as conn:
@@ -1407,11 +1432,11 @@ def _evaluate_chain(state):
         # Layout is independent of generation quality; only validate at publish.
         retry = (not prepared.get("direct_rephrase") and not prepared.get("fact_workflow") and not prepared.get("optimized") and not review.get("unavailable")
                  and row["generation"]==prepared["row"]["generation"]
-                 and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
+                 and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or (generated["unchanged"] and not prepared.get("direct_concise")) or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}
         if retry:
             passed=[{"id":u["id"],"quote":u["candidate_quote"]} for u in review.get("unit_reviews",[]) if u["status"] in {"met","retain"}]
-            feedback = (["保留已达成条目的原候选正文，不重写："+json.dumps(passed,ensure_ascii=False)] if passed else []) + review["feedback"] + (["候选与原文仅有空白或折行变化；重组实际句子表达，保留事实。"] if generated["unchanged"] else [])
+            feedback = (["保留已达成条目的原候选正文，不重写："+json.dumps(passed,ensure_ascii=False)] if passed and not prepared.get("direct_concise") else []) + review["feedback"] + (["候选与原文仅有空白或折行变化；重组实际句子表达，保留事实。"] if generated["unchanged"] else [])
             feedback += ["核对候选中新出现的数字或职责词："+ "、".join(f["values"]) for f in findings if f["code"]=="UNSUPPORTED_TERMS"]
             conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?",(row["id"],))
             next_row=run_row(conn,row["id"])
@@ -1431,7 +1456,12 @@ def _evaluate_chain(state):
             old_units=fallback["evaluation"].get("semantic_review",{}).get("unit_reviews",[])
             new_units=review.get("unit_reviews",[])
             quality=lambda rows:sum(u.get("status") in {"met","retain"} for u in rows)
-            if review["fact_status"]!="consistent" or (old_units and new_units and quality(new_units)<quality(old_units)):
+            old_review=fallback["evaluation"].get("semantic_review",{})
+            old_len=fallback["evaluation"].get("concise_lengths",{}).get("after")
+            new_len=evaluation.get("concise_lengths",{}).get("after")
+            prefer_shorter=(prepared.get("direct_concise") and old_len is not None and new_len is not None
+                            and old_len<new_len and not (review["goal_status"]=="met" and old_review.get("goal_status")!="met"))
+            if review["fact_status"]!="consistent" or prefer_shorter or (not prepared.get("direct_concise") and old_units and new_units and quality(new_units)<quality(old_units)):
                 revised={**fallback,"row":row}
         return {"generated":revised,"chain_action":"publish"}
 

@@ -38,3 +38,11 @@ class GoalTest(unittest.TestCase):
         original="公司 · 前端开发工程师\n"+intro+"\n- 鉴权：实现宿主接入。"
         revised="公司 · 前端开发工程师\n"+intro+"\n- 鉴权：宿主接入能力已实现。"
         self.assertTrue(any("项目介绍" in f for f in rephrase_copy_feedback(original,revised)))
+
+    def test_concise_labels_and_whitespace_do_not_count_as_reduction(self):
+        from rewrite_goals import units,concise_length
+        source="| 多级权限：针对六类角色，按照组\n织层级实现筛选。\n| 微前端：接入子应用。"
+        self.assertEqual(len(units(source,include_labels=True)),2)
+        self.assertIn("织层级",units(source,include_labels=True)[0]["text"])
+        self.assertEqual(concise_length(source),concise_length(source.replace("\n","").replace("，"," ")))
+        self.assertLess(concise_length("多级权限：按组织层级筛选六类角色。"),concise_length(source))

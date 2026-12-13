@@ -81,6 +81,28 @@ export function diffCharacters(original: string, revised: string): [Segment[], S
 
 const canonical = (text: string) => text.replace(/\s+/gu, '')
 
+// Recognize source layout labels, including PDF vertical-bar decorations.
+const logicalLabel = (text:string) => /^(?:[|｜丨I]\s*)?([\p{Script=Han}A-Za-z0-9 _+／/（）()-]{1,30})[：:]/u.exec(text)?.[1]?.trim()
+const sentenceEnded = (text:string) => /[。！？.!?；;]$/.test(text.trim())
+
+export function logicalParagraphs<T extends {text:string; list?:string; heading?:boolean}>(items:T[]):T[] {
+  const result:T[]=[]
+  for(const item of items){
+    if(!item.text.trim()) continue
+    const previous=result.at(-1)
+    const startsUnit=Boolean(item.list || item.heading || logicalLabel(item.text))
+    // A visual row can be split inside any labeled paragraph, not just a
+    // bullet, and blank extraction slots are not writing boundaries.
+    const wrapped=previous && !previous.heading && !sentenceEnded(previous.text) &&
+      (previous.list || logicalLabel(previous.text) || previous.text.length>=40 || /[、，；：及与的为]$/.test(previous.text))
+    if(!startsUnit && wrapped){
+      const join=/[A-Za-z0-9]$/.test(previous.text)&&/^[A-Za-z0-9]/.test(item.text)?' ':''
+      result[result.length-1]={...previous,text:previous.text+join+item.text}
+    }else result.push(item)
+  }
+  return result
+}
+
 /** A PDF can wrap one prose paragraph into several rows, including blank
  * extraction slots. Merge only when the other side proves exact content
  * equivalence; never merge list items/headings or hide actual text changes. */
@@ -110,18 +132,29 @@ function coalesceExactWraps<T extends {text: string; list?: string; heading?: bo
 
 /** Stable monotonic paragraph alignment: blank lines never offset later paragraphs. */
 export function alignParagraphs<T extends {text: string; list?: string; heading?: boolean}>(before: T[], after: T[]): [T | undefined, T | undefined][] {
+  before=logicalParagraphs(before)
+  after=logicalParagraphs(after)
   before=coalesceExactWraps(before,after)
   after=coalesceExactWraps(after,before)
   const a = before.map(x => canonical(x.text)), b = after.map(x => canonical(x.text))
   const n = a.length, m = b.length
+  const labelsA=before.map(x=>logicalLabel(x.text)), labelsB=after.map(x=>logicalLabel(x.text))
+  const countLabels=(labels:(string|undefined)[])=>{
+    const counts=new Map<string,number>()
+    for(const label of labels) if(label) counts.set(label,(counts.get(label)??0)+1)
+    return counts
+  }
+  const countA=countLabels(labelsA), countB=countLabels(labelsB)
+  const match=(i:number,j:number)=>a[i]===b[j] || Boolean(labelsA[i] && labelsA[i]===labelsB[j] &&
+    countA.get(labelsA[i]!)===1 && countB.get(labelsB[j]!)===1)
   const exact = new Uint16Array((n+1)*(m+1))
   const at = (i:number,j:number) => i*(m+1)+j
   for (let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--)
-    exact[at(i,j)] = a[i]===b[j] ? exact[at(i+1,j+1)]+1 : Math.max(exact[at(i+1,j)],exact[at(i,j+1)])
+    exact[at(i,j)] = match(i,j) ? exact[at(i+1,j+1)]+1 : Math.max(exact[at(i+1,j)],exact[at(i,j+1)])
   const anchors: [number,number][] = []
   let i=0,j=0
   while(i<n&&j<m){
-    if(a[i]===b[j]) {anchors.push([i++,j++]);continue}
+    if(match(i,j)) {anchors.push([i++,j++]);continue}
     if(exact[at(i+1,j)]>=exact[at(i,j+1)]) i++; else j++
   }
   anchors.push([n,m])

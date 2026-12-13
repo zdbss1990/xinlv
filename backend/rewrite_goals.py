@@ -12,12 +12,21 @@ GOALS = {
 }
 MARKER=re.compile(r"^\s*(?:[-*]\s+|[•●▪·◦‣○■□]\s*|\d+[.、)）．]\s*)")
 
-def units(source):
+def concise_length(text):
+    # Whitespace and punctuation are not substantive reductions.
+    return len(re.sub(r"[^\w]", "", text))
+
+def units(source, *, include_labels=False):
     result=[]
+    active=False
     for index,line in enumerate(source.splitlines(),1):
-        if MARKER.match(line):
+        if include_labels and re.match(r"^(?:技术栈|公司(?:名称)?|岗位(?:名称)?|职位|工作时间|任职时间|项目名称)[:：]",line.strip()):
+            active=False
+            continue
+        if MARKER.match(line) or (include_labels and re.match(r"^(?:[|｜丨I]\s*)?[\w +／/（）()-]{1,30}[:：]\s*\S",line.strip()) and not re.match(r"^(?:技术栈|公司|岗位|职位|工作时间|任职时间|项目名称)[:：]",line.strip())):
             result.append({"id":f"item-{len(result)+1}","start_line":index,"text":line.strip()})
-        elif result and line.strip():
+            active=True
+        elif result and line.strip() and (active or not include_labels):
             result[-1]["text"]+="\n"+line.strip()
     return result
 
@@ -48,14 +57,14 @@ def rephrase_copy_feedback(source, candidate):
 
 
 def validate_review(source, candidate, tags, raw):
-    expected=units(source)
+    expected=units(source,include_labels=set(tags)=={"concise"})
     if not expected or not tags:
         return [],[]
     rows=raw.get("unit_reviews",[])
     if not isinstance(rows,list):rows=[]
     by_id={r.get("id"):r for r in rows if isinstance(r,dict) and isinstance(r.get("id"),str)}
     reviews=[]; feedback=[]
-    candidate_units=units(candidate)
+    candidate_units=units(candidate,include_labels=set(tags)=={"concise"})
     aligned=len(candidate_units)==len(expected)
     for index,u in enumerate(expected):
         r=by_id.get(u["id"],{})
