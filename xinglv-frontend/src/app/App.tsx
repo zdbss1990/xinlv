@@ -245,7 +245,7 @@ export function App({ signOut }: { signOut: () => void }) {
     let result: SuggestionResult
     try {
       result = await rewriteRequest<SuggestionResult>(
-        session.id + '/suggestions/' + id + '/commands', { action, expected_version: version, ...(confirmFacts ? { confirm_facts: true } : {}) }, key,
+        session.id + '/suggestions/' + id + '/commands', { action, expected_version: version, ...(action === 'apply' ? { layout_mode: 'structured' } : {}), ...(confirmFacts ? { confirm_facts: true } : {}) }, key,
       )
     } catch (error) {
       await refreshMessages().catch(() => undefined)

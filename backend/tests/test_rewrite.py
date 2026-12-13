@@ -627,6 +627,37 @@ class RewriteTest(unittest.TestCase):
             self.assertEqual(accepted.status_code,200,accepted.text)
             self.assertEqual(accepted.json()["version"],1)
 
+    def test_structured_apply_bypasses_pdf_repaint_and_undo_restores_source(self):
+        async def model(_prompt,source,emit):
+            emit(json.dumps({"text":"- 负责 React 页面及接口联调。","evidence":["负责 React 页面开发。"],"concerns":[]},ensure_ascii=False))
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}),TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",return_value={"fact_status":"consistent","goal_status":"met","feedback":[]}),patch("rewrite.pdf_plan",side_effect=AssertionError("old renderer called")):
+            with fitz.open() as pdf:
+                p=pdf.new_page()
+                for i,line in enumerate(["项目经历","示例项目  2024.01-2024.06","- 负责 React 页面开发。","- 负责 React 接口联调。"]):
+                    p.insert_text((40,45+22*i),line,fontname="china-s")
+                raw=pdf.tobytes()
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.pdf",raw)},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            before=client.get(self.doc).json()
+            section=next(x for x in before["sections"] if "React" in x["text"])
+            self.assertIn("<li>",before["structured_html"])
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"更简洁"}
+            run=self.create(client)
+            # Mocked model only; new version commits structured text, not PDF paint.
+            path=f"/api/rewrite/session/suggestions/{run}/commands"
+            applied=client.post(path,headers=key(),json={"action":"apply","expected_version":0,"layout_mode":"structured"})
+            self.assertEqual(applied.status_code,200,applied.text)
+            self.assertEqual(applied.json()["layout_mode"],"structured")
+            after=client.get(self.doc).json()
+            self.assertEqual(after["layout_mode"],"structured")
+            self.assertIn("负责 React 页面及接口联调。",after["structured_html"])
+            self.assertNotIn("负责 React 页面开发。",after["structured_html"])
+            self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content,raw)
+            self.assertEqual(self.action(client,run,"undo",1).status_code,200)
+            undone=client.get(self.doc).json()
+            self.assertEqual(undone["structured_html"],before["structured_html"])
+            self.assertEqual(undone["layout_mode"],"original")
+
     def test_evaluated_pdf_layout_independent_of_content(self):
         async def model(_prompt,source,emit):
             self.assertIn("React",source)

@@ -17,6 +17,7 @@ from rewrite_sections import PROJECT_ROLE_LINE, build_business_chunks, digest, g
 from resumes import write_version
 from pdf_blocks import DATE_COLUMN
 from rewrite_pdf import LayoutError, make_plan, render, source_pdf, reflow_document, legacy_reflow_document
+from structured_resume import structured, activate as activate_structured, model as structured_model, html_document, document_text as structured_text, render_pdf as structured_pdf
 
 router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
@@ -158,6 +159,7 @@ class SuggestionCommand(BaseModel):
     action: Literal["apply", "withdraw", "undo"]
     expected_version: int = Field(ge=0)
     confirm_facts: bool = False
+    layout_mode: Literal["original", "structured"] | None = None
 
 
 def event(conn, run, status, reason, **data):
@@ -1547,6 +1549,11 @@ def execute(run):
     execute_graph(run)
 
 
+def structured_import_ready(conn, source):
+    row=conn.execute("SELECT format,pages,text_pages FROM artifacts WHERE run_id=?",(source,)).fetchone()
+    return bool(row and (row["format"]!="pdf" or (row["pages"] and row["text_pages"]==row["pages"])))
+
+
 def reflowed(sections):
     return any("reflow_regions" in s for s in sections)
 
@@ -1565,7 +1572,7 @@ def reflow_for_version(conn, source, blocks, sections):
 def display_sections(sections):
     output=[]
     for item in sections:
-        section={key:value for key,value in item.items() if key not in {"pdf_plan","reflow_regions","reflow_style_version"}}
+        section={key:value for key,value in item.items() if key not in {"pdf_plan","reflow_regions","reflow_style_version","presentation","structured_text"}}
         regions=item.get("reflow_regions")
         if regions is not None:
             section.update(regions=regions,body_regions=regions,page=regions[0]["page"] if regions else None,native_replacement=True)
@@ -1580,7 +1587,7 @@ def document(session: str, source: str, actor: Actor = Depends(current_user)):
     from app import db
     with db() as conn:
         owns_session(conn, actor, session)
-        _, linked, sections, blocks = load_document(conn, session, source)
+        filename, linked, sections, blocks = load_document(conn, session, source)
         original_sections = group_blocks(blocks)
         indexed = {(s["id"], tuple(s["anchors"])): s for s in original_sections}
         if linked:
@@ -1590,8 +1597,16 @@ def document(session: str, source: str, actor: Actor = Depends(current_user)):
                 if (key := (section["id"], tuple(section.get("anchors", [])))) in indexed
             ]
         visible=display_sections(sections)
+        semantic=None
+        try:
+            if not structured_import_ready(conn,source): raise LayoutError("原 PDF 含未识别页面。")
+            semantic=structured_model(blocks,sections,pdf=filename.lower().endswith((".pdf",".docx")))
+            web=html_document(semantic)
+        except LayoutError:
+            web=None
         return {"source_id": source, "version": linked["active_version"] if linked else 0,
-                "layout_mode":"reflow" if reflowed(sections) else "original",
+                "structured_html":web, "structured_document":semantic,
+                "layout_mode":"structured" if structured(sections) else "reflow" if reflowed(sections) else "original",
                 "sections": visible, "original_sections": original_sections,
                 "chunks": build_business_chunks(visible)}
 
@@ -1601,7 +1616,7 @@ def version_pdf(session: str, source: str, version: int, actor: Actor = Depends(
     from app import db, PDF_LOCK
     with db() as conn:
         owns_session(conn, actor, session)
-        _, linked, _, blocks = load_document(conn, session, source)
+        filename, linked, _, blocks = load_document(conn, session, source)
         stored = conn.execute("SELECT sections FROM rewrite_versions WHERE source_id=? AND version=?",
                               (source, version)).fetchone()
         if not linked or not stored:
@@ -1609,8 +1624,14 @@ def version_pdf(session: str, source: str, version: int, actor: Actor = Depends(
         stored_sections=json.loads(stored["sections"])
         plans = [section["pdf_plan"] for section in stored_sections if section.get("pdf_plan")]
         pdf_bytes = source_pdf(conn, source)
-        if not pdf_bytes:
+        if not pdf_bytes and not structured(stored_sections):
             raise HTTPException(404, "PREVIEW_UNAVAILABLE")
+    if structured(stored_sections):
+        try:
+            output=structured_pdf(structured_model(blocks,stored_sections,pdf=filename.lower().endswith((".pdf",".docx"))))
+        except LayoutError as exc:
+            raise HTTPException(503,"STRUCTURED_EXPORT_UNAVAILABLE") from exc
+        return Response(output,media_type="application/pdf",headers={"Cache-Control":"no-store"})
     with PDF_LOCK:
         renderer = reflow_document if any(s.get("reflow_style_version") == 1 for s in stored_sections) else legacy_reflow_document
         output=renderer(pdf_bytes,blocks,stored_sections)[0] if reflowed(stored_sections) else render(pdf_bytes,plans)
@@ -1851,14 +1872,27 @@ def suggestion(session: str, run: str, actor: Actor = Depends(current_user)):
 
 
 @router.get("/{session}/suggestions/{run}/pdf")
-def candidate_pdf(session: str, run: str, actor: Actor = Depends(current_user)):
+def candidate_pdf(session: str, run: str, layout_mode: Literal["original","structured"] | None = None, actor: Actor = Depends(current_user)):
     from app import db, PDF_LOCK
     with db() as conn:
         owns_session(conn,actor,session)
         row=run_row(conn,run,session)
         name,_,sections,blocks=bound(conn,row)
         item=conn.execute("SELECT proposed,state FROM rewrite_suggestions WHERE id=?",(run,)).fetchone()
-        if not item or item["state"]!="pending" or not name.lower().endswith(".pdf"):
+        if not item or item["state"]!="pending":
+            raise HTTPException(404,"PREVIEW_UNAVAILABLE")
+        if layout_mode=="structured" or structured(sections):
+            if not structured_import_ready(conn,row["source_id"]):
+                raise HTTPException(409,"STRUCTURED_IMPORT_UNSAFE")
+            selected=selected_section(sections,row["section_id"])
+            selected["text"]=item["proposed"]
+            selected["structured_text"]=True
+            try:
+                output=structured_pdf(structured_model(blocks,sections,pdf=name.lower().endswith((".pdf",".docx"))))
+            except LayoutError as exc:
+                raise HTTPException(503,"STRUCTURED_EXPORT_UNAVAILABLE") from exc
+            return Response(output,media_type="application/pdf",headers={"Cache-Control":"no-store"})
+        if not name.lower().endswith(".pdf"):
             raise HTTPException(404,"PREVIEW_UNAVAILABLE")
         use_reflow=reflowed(sections)
         plan=None
@@ -1887,7 +1921,7 @@ def candidate_pdf(session: str, run: str, actor: Actor = Depends(current_user)):
 @router.post("/{session}/suggestions/{run}/commands")
 def suggestion_command(session: str, run: str, body: SuggestionCommand, idempotency_key: uuid.UUID = Header(), actor: Actor = Depends(current_user)):
     from app import db, replay
-    scope, key, fingerprint = "rewrite.suggestion:" + run, str(idempotency_key), digest(body.model_dump_json())
+    scope, key, fingerprint = "rewrite.suggestion:" + run, str(idempotency_key), digest(body.model_dump_json(exclude={"layout_mode"} if body.layout_mode is None else set()))
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         require_active(conn, actor)
@@ -1942,23 +1976,34 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
                         or (row["prompt_template_version"] == EVALUATED_DRAFT_VERSION and not manual_fact_confirmation and not proof_payload.get("evaluation", {}).get("semantic_verified"))
                         or (row["prompt_template_version"] != EVALUATED_DRAFT_VERSION and review(model_input, Candidate(text=item["proposed"], evidence=evidence, concerns=[])))):
                     raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
-            plan=None
-            use_reflow = name.lower().endswith(".pdf") and reflowed(sections)
-            if not use_reflow:
+            if body.layout_mode=="structured" or structured(sections):
+                if not structured_import_ready(conn,row["source_id"]):
+                    raise HTTPException(409,"STRUCTURED_IMPORT_UNSAFE")
+                section["text"]=item["proposed"]
+                section["structured_text"]=True
                 try:
-                    plan = pdf_plan(conn, row, item["proposed"])
-                except (LayoutError, RuntimeError, ValueError) as error:
-                    if row["prompt_template_version"] != EVALUATED_DRAFT_VERSION or not name.lower().endswith(".pdf"):
-                        raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from error
-                    use_reflow=True
-            section["text"]=item["proposed"]
-            if use_reflow:
-                try:
-                    reflow_for_version(conn,row["source_id"],blocks,sections)
-                except (LayoutError,RuntimeError,ValueError) as error:
-                    raise HTTPException(409,"PDF_REFLOW_FAILED") from error
-            elif plan is not None:
-                section["pdf_plan"]=plan
+                    structured_model(blocks,sections,pdf=name.lower().endswith((".pdf",".docx")))
+                except LayoutError as error:
+                    raise HTTPException(409,"STRUCTURED_IMPORT_UNSAFE") from error
+                activate_structured(sections)
+            else:
+                plan=None
+                use_reflow = name.lower().endswith(".pdf") and reflowed(sections)
+                if not use_reflow:
+                    try:
+                        plan = pdf_plan(conn, row, item["proposed"])
+                    except (LayoutError, RuntimeError, ValueError) as error:
+                        if row["prompt_template_version"] != EVALUATED_DRAFT_VERSION or not name.lower().endswith(".pdf"):
+                            raise HTTPException(409,"PDF_LAYOUT_UNSAFE") from error
+                        use_reflow=True
+                section["text"]=item["proposed"]
+                if use_reflow:
+                    try:
+                        reflow_for_version(conn,row["source_id"],blocks,sections)
+                    except (LayoutError,RuntimeError,ValueError) as error:
+                        raise HTTPException(409,"PDF_REFLOW_FAILED") from error
+                elif plan is not None:
+                    section["pdf_plan"]=plan
             if manual_fact_confirmation:
                 audit(conn,row,"human_fact_confirmation","confirmed",time.monotonic(),suggestion_id=run)
             state = "applied"
@@ -1974,19 +2019,22 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             else:
                 for entry in sections:
                     entry.pop("reflow_regions",None)
+                    entry.pop("reflow_style_version",None)
+                    entry.pop("presentation",None)
+                    entry.pop("structured_text",None)
             state = "undone"
         else:
             raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
         if state in {"applied", "undone"}:
             resume = linked["resume_id"] if linked else str(uuid.uuid4())
-            content = "\n\n".join((section_item["title"] + "\n" if section_item.get("has_heading") else "") + section_item["text"] for section_item in sections)
+            content = (structured_text(structured_model(blocks,sections,pdf=name.lower().endswith((".pdf",".docx")))) if structured(sections) else "\n\n".join((section_item["title"] + "\n" if section_item.get("has_heading") else "") + section_item["text"] for section_item in sections))
             version = write_version(conn, resume, version, name, content, exists=bool(linked), owner_user_id=actor.id)
             if not linked:
                 conn.execute("INSERT INTO rewrite_documents VALUES(?,?)", (row["source_id"], resume))
             conn.execute("INSERT INTO rewrite_versions VALUES(?,?,?)", (row["source_id"], version, json.dumps(sections)))
         conn.execute("UPDATE rewrite_suggestions SET state=?,applied_version=? WHERE id=?",
                      (state, version if state == "applied" else item["applied_version"], run))
-        result = {"id": run, "state": state, "version": version, **({"layout_mode":"reflow" if reflowed(sections) else "original"} if state in {"applied","undone"} else {})}
+        result = {"id": run, "state": state, "version": version, **({"layout_mode":"structured" if structured(sections) else "reflow" if reflowed(sections) else "original"} if state in {"applied","undone"} else {})}
         event(conn, run, row["status"], state.upper(), suggestion_id=run, version=version)
         audit(conn, row, body.action, state, time.monotonic(), suggestion_id=run, command_id=key, new_version=version)
         conn.execute("INSERT INTO commands VALUES(?,?,?,?)", (scope, key, fingerprint, json.dumps(result)))

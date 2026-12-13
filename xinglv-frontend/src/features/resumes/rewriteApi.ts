@@ -2,7 +2,7 @@ import { apiFetch } from '../../lib/api'
 import type { ShortcutId } from './rewriteShortcuts'
 import type { ResumeChunk, ResumeSection } from './PdfPage'
 
-export type RewriteDocument = { source_id: string; version: number; layout_mode?: "original" | "reflow"; sections: ResumeSection[]; original_sections: ResumeSection[]; chunks: ResumeChunk[] }
+export type RewriteDocument = { source_id: string; version: number; layout_mode?: "original" | "reflow" | "structured"; structured_html?: string | null; sections: ResumeSection[]; original_sections: ResumeSection[]; chunks: ResumeChunk[] }
 export type RewriteSuggestion = {
   id: string; source_id: string; section_id: string; before_text: string; proposed: string
   instruction: string; shortcut_ids: ShortcutId[]; base_version: number; version: number; state: string
@@ -46,6 +46,8 @@ export async function rewriteRequest<T>(path: string, payload?: object, key?: st
       SUGGESTION_STATE_CHANGED: '建议状态已变化，请刷新后重试。',
       PDF_LAYOUT_UNSAFE: '原版面无法直接替换，当前版本未修改。',
       PDF_REFLOW_FAILED: '重新排版完整性检查未通过，已保留候选与原简历。',
+      STRUCTURED_IMPORT_UNSAFE: '原文结构无法可靠导入，已保留候选及原件。',
+      STRUCTURED_EXPORT_UNAVAILABLE: '服务端 PDF 导出不可用，可在预览中使用浏览器导出。',
       FACT_CONFIRMATION_REQUIRED: '请先人工确认候选稿中的事实。',
       NO_TEXT_CHANGE: '建议与原文一致，简历版本未更新。',
       AMBIGUOUS_LAYOUT: '该区域的版面边界无法安全确认，当前仅支持预览。',

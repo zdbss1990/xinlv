@@ -1,0 +1,2 @@
+# Optional server-side PDF export. Browser-side print requires no server install.
+playwright==1.62.0
