@@ -78,7 +78,9 @@ class JobDescriptionCardTest(unittest.TestCase):
                          (run, "general", "succeeded", "continue_general"))
         self.model.assert_called_once()
         prompt = self.model.call_args.args[1]
-        self.assertIn("精简表述", prompt)
+        self.assertIn("删除冗余，保留关键事实", prompt)
+        self.assertIn("concise", prompt)
+        self.assertNotIn("tailor_to_job", prompt)
         self.assertIn("保留 React", prompt)
         self.assertNotIn("结合已提供的岗位 JD", prompt)
         self.assertIsNone(self.model.call_args.args[2])
