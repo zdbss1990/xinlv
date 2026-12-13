@@ -79,14 +79,14 @@ class PdfLayoutIsolationTests(unittest.TestCase):
 
     def test_reflow_paginates_without_losing_text_and_maps_regions(self):
         import re
-        from rewrite_pdf import reflow_document
+        from rewrite_pdf import legacy_reflow_document
         with fitz.open() as source:
             source.new_page().insert_text((45,60),"Original")
             raw=source.tobytes()
         sections=[{"id":"a","title":"项目甲","has_heading":True,"anchors":["a"],"text":"• React 中文 → 版本回滚。\n"*100},
                   {"id":"b","title":"项目乙","has_heading":True,"anchors":["b"],"text":"独立保留的相邻项目。"}]
         blocks=[{"anchor":"h","text":"项目经历"},{"anchor":"a","text":"旧项目甲"},{"anchor":"b","text":"旧项目乙"}]
-        output,mapping=reflow_document(raw,blocks,sections)
+        output,mapping=legacy_reflow_document(raw,blocks,sections)
         with fitz.open(stream=output,filetype="pdf") as doc:
             self.assertGreater(doc.page_count,1)
             text=re.sub(r"\s+","","".join(p.get_text() for p in doc))
@@ -98,3 +98,58 @@ class PdfLayoutIsolationTests(unittest.TestCase):
                 for r in regions:
                     self.assertLessEqual(r["bbox"][3],doc[r["page"]-1].rect.height)
         self.assertGreater(len({r["page"] for r in mapping["a"]}),1)
+
+    def test_style_reflow_preserves_vectors_image_neighbor_and_pagination(self):
+        from rewrite_pdf import reflow_document
+        with fitz.open() as pdf:
+            p=pdf.new_page(width=400,height=550)
+            p.draw_rect(fitz.Rect(15,15,385,80),color=None,fill=(.1,.3,.7))
+            pix=fitz.Pixmap(fitz.csRGB,fitz.IRect(0,0,15,15),False)
+            pix.clear_with(160)
+            p.insert_image(fitz.Rect(330,25,355,50),pixmap=pix)
+            p.insert_text((30,50),"## Project A",fontname="hebo",fontsize=15,color=(1,1,1))
+            p.insert_text((30,110),"Original body has enough width for the content.",fontsize=10,color=(.2,.3,.4))
+            p.insert_text((30,155),"## Project B",fontname="hebo",fontsize=14,color=(.1,.3,.7))
+            p.insert_text((30,180),"Neighbor untouched.",fontname="tiro",fontsize=11,color=(.3,.1,.2))
+            raw=pdf.tobytes()
+            blocks=extract_pdf_blocks(p,1)
+            sections=group_blocks(blocks)
+            source_color=next(b["spans"][0]["color"] for b in blocks if b["text"].startswith("Original body"))
+            source_header=p.get_pixmap(clip=fitz.Rect(15,15,385,80)).samples
+        sections[0]["text"]="Expanded body with more detail. "*110
+        output,mapping=reflow_document(raw,blocks,sections)
+        with fitz.open(stream=output,filetype="pdf") as doc:
+            self.assertGreater(len(doc),1)
+            self.assertEqual(doc[0].get_pixmap(clip=fitz.Rect(15,15,385,80)).samples,source_header)
+            self.assertTrue(any(p.get_image_info() for p in doc))
+            spans=[s for p in doc for b in p.get_text("dict")["blocks"] for l in b.get("lines",[]) for s in l.get("spans",[])]
+            neighbor=next(s for s in spans if s["text"]=="Neighbor untouched.")
+            self.assertEqual(neighbor["font"],"Times-Roman")
+            self.assertAlmostEqual(neighbor["size"],11)
+            edited=next(s for s in spans if "Expanded body" in s["text"])
+            self.assertAlmostEqual(edited["size"],10)
+            self.assertEqual(edited["color"],source_color)
+            self.assertNotIn("Original body","".join(s["text"] for s in spans))
+            self.assertGreater(mapping[sections[1]["id"]][0]["page"],1)
+
+    def test_style_reflow_moves_original_vector_list_markers(self):
+        from rewrite_pdf import reflow_document
+        with fitz.open() as pdf:
+            p=pdf.new_page(width=400,height=550)
+            p.insert_text((40,60),"## Project A",fontname="hebo")
+            for y,text in [(110,"Original first item has sufficient line width."),
+                           (136,"Original second item has sufficient width.")]:
+                p.draw_circle((25,y-4),2,fill=(.1,.3,.7),color=None)
+                p.insert_text((40,y),text,fontsize=10)
+            raw=pdf.tobytes()
+            blocks=extract_pdf_blocks(p,1)
+            sections=group_blocks(blocks)
+        self.assertEqual(sum(bool(b.get("virtual_list_marker")) for b in blocks),2)
+        sections[0]["text"]="• Expanded first item with additional content.\n• Revised second item."
+        output,_=reflow_document(raw,blocks,sections)
+        with fitz.open(stream=output,filetype="pdf") as doc:
+            text="".join(p.get_text() for p in doc)
+            self.assertNotIn("•",text)
+            self.assertIn("Revised second item.",text)
+            dots=[d for p in doc for d in p.get_drawings() if d.get("fill") and 3.9<d["rect"].width<4.1 and 3.9<d["rect"].height<4.1]
+            self.assertEqual(len(dots),2)

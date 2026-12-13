@@ -211,9 +211,250 @@ def render(pdf_bytes, plans):
         return document.tobytes(garbage=3, deflate=True)
 
 
+from collections import Counter
+from statistics import median
+
+
+def _chars(text):
+    return Counter(c for c in text if not c.isspace())
+
+
+def _copy_band(dest, source, page_index, top, bottom, y):
+    """Physically remove outside text before copying a vector band."""
+    if bottom-top < .01:
+        return
+    width = source[page_index].rect.width
+    clip = fitz.Rect(0, top, width, bottom)
+    with fitz.open() as piece:
+        piece.insert_pdf(source, from_page=page_index, to_page=page_index)
+        piece[0].clip_to_rect(clip)
+        dest.show_pdf_page(fitz.Rect(0,y,width,y+bottom-top),piece,0,clip=clip)
+
+
+def _wrap_styled(text, font, size, width):
+    # Preserve Latin technical identifiers whenever they fit; use glyph-level
+    # wrapping only for individually oversized tokens.
+    line = ""
+    for token in re.findall(r"[A-Za-z0-9_./+%#-]+|\s+|[^\s]",text):
+        if any(not font.has_glyph(ord(ch)) for ch in token if not ch.isspace()):
+            raise LayoutError("原字体缺少候选字形。")
+        if token.isspace():
+            if line: line+=" "
+            continue
+        if line and font.text_length(line+token,fontsize=size)>width:
+            yield line.rstrip()
+            line=""
+        if font.text_length(token,fontsize=size)<=width:
+            line+=token
+            continue
+        for ch in token:
+            if line and font.text_length(line+ch,fontsize=size)>width:
+                yield line.rstrip()
+                line=""
+            line+=ch
+    if line.strip(): yield line.rstrip()
+
+
+def _source_bullets(page, rows):
+    """Locate only the small circular paths previously recognized as list markers."""
+    result={}
+    marked=[r for r in rows if r.get("virtual_list_marker")]
+    if not marked: return result
+    for d in page.get_drawings():
+        box=d["rect"]
+        if not (d.get("fill") is not None and 2<=box.width<=6 and 2<=box.height<=6
+                and abs(box.width-box.height)<=.4 and len(d.get("items",[]))>=4
+                and all(i[0]=="c" for i in d["items"])):
+            continue
+        for row in marked:
+            r=fitz.Rect(row["bbox"]); size=row.get("font_size") or 10
+            if r.y0<=box.y0+box.height/2<=r.y1 and .5*size<=r.x0-box.x1<=2*size:
+                result[row["anchor"]]=(box,d["fill"])
+    return result
+
+
+def reflow_document(pdf_bytes, blocks, sections):
+    """Preserve source PDF vectors and untouched text; replace only changed body bands.
+
+    Page size remains the source size. Overflow pages are clipped at whitespace
+    boundaries after composing a temporary expanded page. No whole-document
+    text-only fallback is permitted.
+    """
+    from rewrite import semantic_pdf_lines
+    if not pdf_bytes or not sections:
+        raise LayoutError("缺少原文定位。")
+    by_box={(b.get("page"),tuple(b.get("bbox") or [])):b for b in blocks}
+    result={s["id"]:[] for s in sections}
+    expected=Counter()
+    with fitz.open(stream=pdf_bytes,filetype="pdf") as source, fitz.open() as output:
+        for page_index, page in enumerate(source):
+            number=page_index+1
+            width,height=page.rect.width,page.rect.height
+            attached=[s for s in sections if s.get("page")==number]
+            edits=[]
+            bullet_marks={}
+            for section in attached:
+                body=section.get("body_regions") or []
+                rows=[by_box.get((number,tuple(r["bbox"]))) for r in body if r["page"]==number]
+                if not rows or any(r is None for r in rows):
+                    raise LayoutError("原始选区无法定位。")
+                raw="\n".join(("• " if r.get("virtual_list_marker") else "")+r["text"] for r in rows)
+                before, groups=semantic_pdf_lines(raw,standalone_prose=True,fold_unlabeled_prose=True)
+                after=[v.strip() for v in section["text"].splitlines() if v.strip()]
+                if _chars(raw)==_chars(section["text"]) and "".join(raw.split())=="".join(section["text"].split()):
+                    continue
+                if page.rotation or section.get("rewrite_blocked"):
+                    raise LayoutError("无法安全重排此原始版面。")
+                boxes=[fitz.Rect(r["bbox"]) for r in rows]
+                top=min(r.y0 for r in boxes)
+                bottom=max(r.y1 for r in boxes)
+                left=min(r.x0 for r in boxes)
+                right=max(r.x1 for r in boxes)
+                spans=[sp for r in rows for sp in r.get("spans",[]) if sp.get("size") and len(sp.get("origin",[]))==2]
+                if not spans:
+                    raise LayoutError("原始文字缺少样式。")
+                # Match paragraph style to its source paragraph whenever possible.
+                placement=[]
+                markers=_source_bullets(page,rows)
+                bullet_marks.update(markers)
+                y=top
+                for i,value in enumerate(after):
+                    group=groups[min(i,len(groups)-1)] if groups else [0]
+                    row=rows[group[0]]
+                    style=next((sp for sp in row.get("spans",[]) if sp.get("size") and len(sp.get("origin",[]))==2),spans[0])
+                    size=style["size"]
+                    try:
+                        font,alias,buffer=font_resource(source,page,style["font"])
+                        if alias == "china-s":
+                            alias="XinglvStyleCJK";buffer=font.buffer
+                        if any(not font.has_glyph(ord(ch)) for ch in value if not ch.isspace()):
+                            raise LayoutError("missing glyph")
+                    except (LayoutError,RuntimeError,ValueError):
+                        # CJK subset fonts cannot contain every new glyph; preserve
+                        # size and color with a CJK-compatible fallback for edited text.
+                        font=fitz.Font(fontname="china-s")
+                        alias="XinglvStyleFallback"
+                        buffer=font.buffer
+                    x=max(left,min(row["bbox"][0],right-size))
+                    leading=max(size*1.5, min(size*1.8, median([b.height for b in boxes])))
+                    if right-x<size*2: raise LayoutError("原文版面过窄。")
+                    marker=None
+                    if value.startswith("• ") and markers:
+                        # Keep vector markers separate from PDF text. Matching source
+                        # paragraph determines the bullet inset, radius and color.
+                        old_marker=markers.get(row["anchor"]) or next(iter(markers.values()))
+                        box,color=old_marker
+                        marker=(row["bbox"][0]-(box.x0+box.width/2),box.width/2,color)
+                        value=value[2:]
+                    for line in _wrap_styled(value,font,size,right-x):
+                        placement.append((x,y+size,line,alias,buffer,size,style.get("color") or 0,font.text_length(line,fontsize=size),marker))
+                        marker=None
+                        y+=leading
+                if not placement: raise LayoutError("没有可替换正文。")
+                extra=max(0,y-bottom)
+                edits.append((top,bottom,extra,section,rows,placement))
+            edits.sort(key=lambda e:e[0])
+            if any(a[1]>b[0] for a,b in zip(edits,edits[1:])):
+                raise LayoutError("多个变更选区在同一水平带交叠。")
+            # Refuse only actual overlap, never erase or cover other source text.
+            selected={r["anchor"] for _,_,_,_,rows,_ in edits for r in rows}
+            other=[fitz.Rect(b["bbox"]) for b in blocks if b.get("page")==number and b.get("bbox") and b["anchor"] not in selected]
+            for top,bottom,extra,section,rows,placement in edits:
+                for x,baseline,line,alias,buffer,size,color,line_width,marker in placement:
+                    if baseline-size<bottom and any(fitz.Rect(x,baseline-size,x+line_width,min(bottom,baseline+size*.2)).intersects(o) for o in other):
+                        raise LayoutError("候选正文与未选区域重叠。")
+            if not edits:
+                output.insert_pdf(source,from_page=page_index,to_page=page_index)
+                n=output.page_count
+                for s in attached:
+                    result[s["id"]]=[{**r,"page":n} for r in s.get("regions",[]) if r["page"]==number]
+                expected.update(_chars(page.get_text()))
+                continue
+            with fitz.open() as cleaned, fitz.open() as composed:
+                cleaned.insert_pdf(source,from_page=page_index,to_page=page_index)
+                p=cleaned[0]
+                original_chars=_chars(p.get_text())
+                # Remove only fully covered old vector bullets; leave all other
+                # artwork and underlying source text intact.
+                if bullet_marks:
+                    for box,_ in bullet_marks.values():
+                        p.add_redact_annot(fitz.Rect(box.x0-.05,box.y0-.05,box.x1+.05,box.y1+.05),fill=False,cross_out=False)
+                    p.apply_redactions(images=0,graphics=1,text=1)
+                deleted=Counter()
+                for _,_,_,_,rows,_ in edits:
+                    for row in rows:
+                        box=fitz.Rect(row["bbox"])
+                        # Use the line's actual original characters, not virtual list markers.
+                        deleted.update(_chars(row["text"]))
+                        mid=(box.y0+box.y1)/2
+                        p.add_redact_annot(fitz.Rect(box.x0,mid-.05,box.x1,mid+.05),fill=False,cross_out=False)
+                p.apply_redactions(images=0,graphics=0,text=0)
+                actual_remaining=_chars(p.get_text())
+                if original_chars-deleted!=actual_remaining:
+                    raise LayoutError("原文局部擦除完整性检查失败。")
+                expected.update(actual_remaining)
+                expanded=composed.new_page(width=width,height=height+sum(e[2] for e in edits))
+                offset=0
+                cursor=0
+                inserted={}
+                for top,bottom,extra,section,rows,placement in edits:
+                    _copy_band(expanded,cleaned,0,cursor,bottom,cursor+offset)
+                    new_regions=[]
+                    for x,baseline,line,alias,buffer,size,color,line_width,marker in placement:
+                        if buffer: expanded.insert_font(fontname=alias,fontbuffer=buffer)
+                        expanded.insert_text((x,baseline+offset),line,fontname=alias,fontsize=size,color=fitz.sRGB_to_pdf(color))
+                        expected.update(_chars(line))
+                        if marker:
+                            inset,radius,fill=marker
+                            expanded.draw_circle((x-inset,baseline+offset-size*.35),radius,color=None,fill=fill)
+                        new_regions.append([x,baseline+offset-size,x+line_width,baseline+offset+size*.2])
+                    inserted[section["id"]]=new_regions
+                    cursor=bottom
+                    offset+=extra
+                _copy_band(expanded,cleaned,0,cursor,height,cursor+offset)
+                def shift(box):
+                    delta=sum(e[2] for e in edits if box[1]>=e[1]-.01)
+                    return [box[0],box[1]+delta,box[2],box[3]+delta]
+                for s in attached:
+                    # Keep header hit zones and remap untouched rows.
+                    body_keys={tuple(r["bbox"]) for r in s.get("body_regions",[])}
+                    keep=[shift(r["bbox"]) for r in s.get("regions",[]) if r["page"]==number and (s["id"] not in inserted or tuple(r["bbox"]) not in body_keys)]
+                    result[s["id"]]=keep+inserted.get(s["id"],[])
+                # Select page boundaries between actual text lines, not in a glyph.
+                occupied=[fitz.Rect(l["bbox"]) for b in expanded.get_text("dict")["blocks"] for l in b.get("lines",[])]
+                occupied.extend(fitz.Rect(i["bbox"]) for i in expanded.get_image_info())
+                total=expanded.rect.height
+                start=0
+                page_ranges=[]
+                while start<total-.01:
+                    end=min(total,start+height)
+                    if end<total:
+                        for _ in range(len(occupied)+1):
+                            crossing=[r.y0 for r in occupied if r.y0<end<r.y1]
+                            if not crossing: break
+                            end=min(crossing)-.1
+                        if end<=start+height*.2:
+                            raise LayoutError("无法在不切断原版元素的情况下分页。")
+                    dest=output.new_page(width=width,height=height)
+                    _copy_band(dest,composed,0,start,end,0)
+                    page_ranges.append((output.page_count,start,end))
+                    start=end
+                for s in attached:
+                    remapped=[]
+                    for box in result[s["id"]]:
+                        for n,start,end in page_ranges:
+                            if box[1]<end and box[3]>start:
+                                remapped.append({"page":n,"bbox":[box[0],max(0,box[1]-start),box[2],min(end-start,box[3]-start)]})
+                    result[s["id"]]=remapped
+        if not output.page_count or _chars("".join(p.get_text() for p in output))!=expected:
+            raise LayoutError("重排前后文字完整性检查失败。")
+        return output.tobytes(garbage=4,deflate=True),result
+
+
+# Historical version rendering only; never use for new replacement.
 # A deterministic text-first fallback. It deliberately does not paint onto old
 # coordinates. Original PDF bytes are retained separately for undo / download.
-def reflow_document(pdf_bytes, blocks, sections):
+def legacy_reflow_document(pdf_bytes, blocks, sections):
     """Generate a readable, paginated PDF and fresh section hit regions."""
     if not pdf_bytes or not sections:
         raise LayoutError("缺少可以重新排版的简历正文。")

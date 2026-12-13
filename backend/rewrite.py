@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from rewrite_sections import PROJECT_ROLE_LINE, build_business_chunks, digest, group_blocks, load_document, selected_section
 from resumes import write_version
 from pdf_blocks import DATE_COLUMN
-from rewrite_pdf import LayoutError, make_plan, render, source_pdf, reflow_document
+from rewrite_pdf import LayoutError, make_plan, render, source_pdf, reflow_document, legacy_reflow_document
 
 router = APIRouter(prefix="/api/rewrite")
 LOG = logging.getLogger("uvicorn.error")
@@ -1528,13 +1528,14 @@ def reflow_for_version(conn, source, blocks, sections):
     for section in sections:
         section.pop("pdf_plan", None)
         section["reflow_regions"] = mapping[section["id"]]
+        section["reflow_style_version"] = 1
     return raw
 
 
 def display_sections(sections):
     output=[]
     for item in sections:
-        section={key:value for key,value in item.items() if key not in {"pdf_plan","reflow_regions"}}
+        section={key:value for key,value in item.items() if key not in {"pdf_plan","reflow_regions","reflow_style_version"}}
         regions=item.get("reflow_regions")
         if regions is not None:
             section.update(regions=regions,body_regions=regions,page=regions[0]["page"] if regions else None,native_replacement=True)
@@ -1581,7 +1582,8 @@ def version_pdf(session: str, source: str, version: int, actor: Actor = Depends(
         if not pdf_bytes:
             raise HTTPException(404, "PREVIEW_UNAVAILABLE")
     with PDF_LOCK:
-        output=reflow_document(pdf_bytes,blocks,stored_sections)[0] if reflowed(stored_sections) else render(pdf_bytes,plans)
+        renderer = reflow_document if any(s.get("reflow_style_version") == 1 for s in stored_sections) else legacy_reflow_document
+        output=renderer(pdf_bytes,blocks,stored_sections)[0] if reflowed(stored_sections) else render(pdf_bytes,plans)
         return Response(output, media_type="application/pdf",
                         headers={"Cache-Control": "no-store"})
 
