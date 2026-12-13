@@ -29,10 +29,20 @@ def safe_error(exc):
     if isinstance(exc,openai.APIConnectionError):return ModelServiceError("MODEL_NETWORK_ERROR","模型连接中断，请重试。")
     if isinstance(exc,openai.APIStatusError):
         status=exc.status_code
-        if status in (401,403):return ModelServiceError("MODEL_AUTH_FAILED","模型鉴权失败，请检查本机 API Key。")
-        if status==429:return ModelServiceError("MODEL_RATE_LIMITED","模型请求受限或额度不足，请稍后重试。")
-        if status>=500:return ModelServiceError("MODEL_UNAVAILABLE","模型服务暂时不可用，请稍后重试。")
-        return ModelServiceError("MODEL_REQUEST_REJECTED","模型请求被拒绝，请检查模型名称和请求参数。")
+        # Never return provider response bodies: they may contain private data.
+        codes={
+            400:("MODEL_BAD_REQUEST","模型请求格式错误，请检查请求参数与供应商兼容性。"),
+            401:("MODEL_AUTH_FAILED","模型鉴权失败，请检查本机 API Key。"),
+            402:("MODEL_INSUFFICIENT_BALANCE","模型 API 账户余额不足，请检查余额或调用额度。"),
+            403:("MODEL_FORBIDDEN","模型服务拒绝访问，请检查 API Key 权限与模型授权。"),
+            404:("MODEL_NOT_FOUND","模型或 API 地址不存在，请检查模型名称及服务地址。"),
+            408:("MODEL_TIMEOUT","模型请求超时，请检查网络后重试。"),
+            413:("MODEL_REQUEST_TOO_LARGE","模型请求体过大，请缩小选区后重试。"),
+            422:("MODEL_INVALID_PARAMETERS","模型请求参数无效，请检查供应商支持的参数。"),
+            429:("MODEL_RATE_LIMITED","模型请求频率或额度受限，请稍后重试。"),
+        }
+        code,message=codes.get(status,("MODEL_UNAVAILABLE","模型服务暂时不可用，请稍后重试。") if status>=500 else ("MODEL_REQUEST_REJECTED","模型请求被拒绝，请检查模型服务配置。"))
+        return ModelServiceError(code, message, http_status=status)
     return ModelServiceError("MODEL_RESPONSE_INVALID","模型响应或适配配置无效。")
 
 def text_content(message):

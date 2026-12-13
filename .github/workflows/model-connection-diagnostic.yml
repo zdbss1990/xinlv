@@ -1,0 +1,38 @@
+name: Model Connection Diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [workspace-integration]
+    paths: ['.github/workflows/model-connection-diagnostic.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
+      XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
+      XINGLV_MODEL_NAME: ${{ secrets.XINGLV_MODEL_NAME || vars.XINGLV_MODEL_NAME || 'deepseek-chat' }}
+      XINGLV_MODEL_TIMEOUT_SECONDS: '30'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      - name: One minimal real connection probe
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import json
+          from model_service import test_connection,ModelServiceError
+          try:
+              result=test_connection()
+              print(json.dumps({"success":True,"latency_ms":result["latency_ms"]}))
+          except ModelServiceError as exc:
+              print(json.dumps({"success":False,"code":exc.code,"http_status":exc.http_status}))
+              raise SystemExit(1)
+          PY

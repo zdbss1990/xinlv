@@ -153,7 +153,7 @@ def model_reply(history, text, evidence, historical_summary=None):
             "MODEL_NETWORK_ERROR": "无法连接模型服务，请检查网络和 DNS。",
             "MODEL_UNAVAILABLE": "模型服务暂时不可用，请稍后重试。",
         }
-        return exc.code if exc.code in safe_messages else "MODEL_FAILED", safe_messages.get(exc.code, "模型本轮返回失败，消息已保存。请重试。")
+        return exc.code, safe_messages.get(exc.code, exc.safe_message)
 
 
 @router.get("/{session_id}/messages")
@@ -293,7 +293,7 @@ def send(session_id: str, body: Turn, idempotency_key: uuid.UUID = Header(), str
             historical_summary = None
             text += "\n本次面试计划参数：" + json.dumps(context["parameters"], ensure_ascii=False)
         reason, reply = model_reply(history, text, evidence, historical_summary)
-    status = ("failed" if reason in {"MODEL_FAILED", "MODEL_UNCONFIGURED", "CONNECTOR_UNAVAILABLE", "KNOWLEDGE_UNAVAILABLE"}
+    status = ("failed" if (reason.startswith("MODEL_") and reason != "MODEL_REPLIED") or reason in {"CONNECTOR_UNAVAILABLE", "KNOWLEDGE_UNAVAILABLE"}
               else "succeeded" if reason in {"MODEL_REPLIED", "PREVIEW_AVAILABLE", "PROFILE_UPDATED", "HISTORY_RETRIEVED"} else "needs_input")
     elapsed = int((time.monotonic() - started) * 1000)
     with db() as conn:

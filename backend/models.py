@@ -23,6 +23,7 @@ def model_test():
             "model": status().get("model", "deepseek-chat"),
             "latency_ms": None,
             "safe_error_code": exc.code,
+            "http_status": exc.http_status,
             "message": exc.safe_message,
         }
 
@@ -38,5 +39,6 @@ def model_test_tools():
             "model": status().get("model", "deepseek-chat"),
             "latency_ms": None,
             "safe_error_code": exc.code,
+            "http_status": exc.http_status,
             "message": exc.safe_message,
         }

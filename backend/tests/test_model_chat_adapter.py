@@ -26,6 +26,15 @@ class ChatAdapterTest(unittest.TestCase):
         with patch.dict(os.environ,ENV),patch("langchain_model_adapter.ChatDeepSeek",side_effect=with_transport(httpx.MockTransport(handler))):
             out=model_service.chat_completion([{"role":"user","content":"JSON"}],max_tokens=8192,json_output=True)
         self.assertEqual(out["finish_reason"],"stop");self.assertEqual(out["data"]["usage"]["total_tokens"],14)
+    def test_http_error_classification_does_not_expose_response_body(self):
+        for status,code in [(400,"MODEL_BAD_REQUEST"),(402,"MODEL_INSUFFICIENT_BALANCE"),(403,"MODEL_FORBIDDEN"),(404,"MODEL_NOT_FOUND"),(422,"MODEL_INVALID_PARAMETERS"),(429,"MODEL_RATE_LIMITED"),(503,"MODEL_UNAVAILABLE")]:
+            with self.subTest(status=status),patch.dict(os.environ,ENV),patch("langchain_model_adapter.ChatDeepSeek",side_effect=with_transport(httpx.MockTransport(lambda r:httpx.Response(status,json={"error":{"message":"private-provider-response","code":"fixture"}})))):
+                with self.assertRaises(model_service.ModelServiceError) as error:
+                    model_service.chat_completion([{"role":"user","content":"test"}])
+                self.assertEqual(error.exception.code,code)
+                self.assertEqual(error.exception.http_status,status)
+                self.assertNotIn("private-provider-response",str(error.exception))
+
     def test_compatible_provider_class(self):
         with patch.dict(os.environ,{"XINGLV_MODEL_PROVIDER":"openai"}),patch("langchain_model_adapter.ChatOpenAI") as model:
             create_model({"base_url":"https://example.com","model":"other","api_key":"fixture"},{"max_tokens":100})

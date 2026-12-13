@@ -35,10 +35,11 @@ _load_local_env()
 
 
 class ModelServiceError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, *, http_status=None):
         super().__init__(message)
         self.code = code
         self.safe_message = message
+        self.http_status = http_status
 
 
 def settings():

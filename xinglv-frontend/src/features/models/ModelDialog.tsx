@@ -8,7 +8,7 @@ export const defaultProfile: ModelProfile = {
 }
 
 type ModelStatus = { configured: boolean; connected: boolean; provider: string; model: string; base_url: string }
-type TestResult = { success: boolean; provider: string; model: string; latency_ms: number | null; safe_error_code?: string | null; message?: string }
+type TestResult = { success: boolean; provider: string; model: string; latency_ms: number | null; safe_error_code?: string | null; http_status?: number | null; message?: string }
 
 export function ModelDialog({ profile, close, save }: {
   profile: ModelProfile; close: () => void; save: (profile: ModelProfile) => void
@@ -44,7 +44,7 @@ export function ModelDialog({ profile, close, save }: {
         setFeedback(`连接成功 · ${result.model} · ${result.latency_ms ?? 0} ms${tools ? ' · Function Calling 正常' : ''}`)
       } else {
         setStatus(current => current ? { ...current, connected: false } : current)
-        setFeedback(`${result.safe_error_code ?? 'MODEL_FAILED'} · ${result.message ?? '模型连接失败'}`)
+        setFeedback(`${result.safe_error_code ?? 'MODEL_FAILED'}${result.http_status ? ' · HTTP ' + result.http_status : ''} · ${result.message ?? '模型连接失败'}`)
       }
     } catch {
       setFeedback('无法访问模型测试接口，请检查 Xinglv 后端服务。')
