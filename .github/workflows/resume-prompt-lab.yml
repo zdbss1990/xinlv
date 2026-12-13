@@ -1,0 +1,39 @@
+name: Resume Prompt Lab
+on:
+  workflow_dispatch:
+  push:
+    branches: [workspace-integration]
+    paths: ['.github/workflows/resume-prompt-lab.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        strategy: [direct, planned, per_unit, revision]
+    env:
+      XINGLV_MODEL_API_KEY: ${{ secrets.XINGLV_MODEL_API_KEY }}
+      XINGLV_MODEL_BASE_URL: ${{ secrets.XINGLV_MODEL_BASE_URL || vars.XINGLV_MODEL_BASE_URL || 'https://api.deepseek.com' }}
+      XINGLV_MODEL_NAME: ${{ secrets.XINGLV_MODEL_NAME || vars.XINGLV_MODEL_NAME || 'deepseek-chat' }}
+      XINGLV_MODEL_TIMEOUT_SECONDS: '45'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      - name: Run isolated strategy comparison
+        run: python backend/eval/prompt_lab.py --strategy ${{ matrix.strategy }} --temperature .7 --repeats 2 --output quality/lab.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: prompt-lab-${{ matrix.strategy }}
+          path: quality/
+          retention-days: 7
+          if-no-files-found: warn
