@@ -127,7 +127,7 @@ class UploadTest(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM upload_page_checkpoints WHERE run_id=?", (run,)).fetchone()[0], 0)
                 progress = [json.loads(row[0])["progress"]["completed"] for row in conn.execute("SELECT payload FROM events WHERE run_id=? ORDER BY id", (run,)) if "progress" in json.loads(row[0])]
                 self.assertEqual(progress, sorted(progress))
-                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 11)
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 12)
 
     def test_pause_resume_stop_and_remove_with_in_flight_parse(self):
         real_open = fitz.open

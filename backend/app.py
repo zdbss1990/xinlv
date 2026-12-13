@@ -223,6 +223,8 @@ async def lifespan(_app):
             conn.executescript(Path(__file__).with_name("010.sql").read_text())
         if conn.execute("PRAGMA user_version").fetchone()[0] < 11:
             conn.executescript(Path(__file__).with_name("011.sql").read_text())
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 12:
+            conn.executescript(Path(__file__).with_name("012.sql").read_text())
         queued_rewrites = [row[0] for row in conn.execute(
             "SELECT r.id FROM runs r JOIN sessions s ON s.id=r.session_id WHERE s.owner_user_id IS NOT NULL AND r.name='resume_section_rewrite' AND r.status='queued'")]
         interrupted = conn.execute("SELECT id FROM runs WHERE status='running' AND id IN (SELECT run_id FROM artifacts)").fetchall()

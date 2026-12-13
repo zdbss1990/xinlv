@@ -79,7 +79,8 @@ def read_fields(conn, user_id, keys):
     result = {}
     for key in keys:
         row = fields.get(key)
-        value = json.loads(row["value_json"]) if row and row["value_json"] is not None else None
+        from memory.cache import profile_cache
+        value = profile_cache.get((user_id,key,row["revision"],row["value_json"]),lambda:json.loads(row["value_json"])) if row and row["value_json"] is not None else None
         result[key] = {"state": "set" if value is not None else "cleared" if row else "unset",
                        "value": value, "effective_value": value if value is not None else DEFAULTS.get(key),
                        "revision": row["revision"] if row else 0, "source": row["source"] if row else None}
@@ -118,18 +119,21 @@ def change_field(conn, user_id, key, operation, value, op_id, *, expected=None, 
     now = int(time.time())
     # For collections replay ordered operations after the latest whole-field reset.
     # A delayed append can coexist with a later append, but not resurrect a reset value.
+    from memory.snapshot import get_snapshot, maybe_snapshot
+    snapshot = get_snapshot(conn,user_id,key) if key in LIST_LENGTHS else None
+    floor = snapshot["through_seq"] if snapshot else 0
     if key in LIST_LENGTHS:
         reset = conn.execute("""SELECT MAX(event_seq) FROM memory_events
             WHERE user_id=? AND preference_key=? AND operation IN ('set','clear')""",(user_id,key)).fetchone()[0] or 0
-        outcome = "stale" if seq <= reset or conn.execute(
+        outcome = "stale" if seq <= max(reset,floor) or conn.execute(
             "SELECT 1 FROM memory_events WHERE user_id=? AND preference_key=? AND event_seq=?",(user_id,key,seq)).fetchone() else "applied"
     if outcome == "applied":
         conn.execute("INSERT INTO memory_events VALUES(?,?,?,?,?,?)",(user_id,key,seq,operation,json.dumps(value,ensure_ascii=False) if value is not None else None,message_id))
         latest_seq, latest_message = seq, message_id
         if key in LIST_LENGTHS:
-            value = None
-            events = conn.execute("""SELECT * FROM memory_events WHERE user_id=? AND preference_key=?
-                 ORDER BY event_seq""",(user_id,key))
+            value = json.loads(snapshot["value_json"]) if snapshot and snapshot["value_json"] is not None else None
+            events = conn.execute("""SELECT * FROM memory_events WHERE user_id=? AND preference_key=? AND event_seq>?
+                 ORDER BY event_seq""",(user_id,key,floor))
             for event in events:
                 v = json.loads(event["value_json"]) if event["value_json"] is not None else None
                 op = event["operation"]
@@ -148,6 +152,10 @@ def change_field(conn, user_id, key, operation, value, op_id, *, expected=None, 
             source=excluded.source,source_message_id=excluded.source_message_id,updated_at=excluded.updated_at""",
                      (user_id, key, json.dumps(value, ensure_ascii=False) if value is not None else None,
                       revision, latest_seq, source if value is not None else None, latest_message if value is not None else None, now))
+        from memory.cache import profile_cache
+        profile_cache.invalidate(lambda k:k[:2]==(user_id,key))
+        if key in LIST_LENGTHS:
+            maybe_snapshot(conn,user_id,key,latest_seq,value,latest_message,current_message=message_id)
     conn.execute("""INSERT INTO profile_mutations(user_id,operation_id,request_digest,preference_key,outcome,resulting_revision,created_at)
         VALUES(?,?,?,?,?,?,?)""", (user_id, op_id, input_digest, key, outcome, revision, now))
     return {"status": outcome, "key": key, "revision": revision}

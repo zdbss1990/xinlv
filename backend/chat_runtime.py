@@ -160,7 +160,7 @@ def accept(session, request, key, actor, transaction=None, *, confirmed_switch=F
         if not preference_reply and requested_tag in {None,"free_chat"} and not request.attachment:
             from memory_engine import first_message_request
             if first_message_request(text):
-                old=conn.execute("SELECT body FROM messages WHERE session_id=? AND role='user' AND id<>? ORDER BY rowid LIMIT 1",(session,run)).fetchone()
+                old=conn.execute("SELECT body FROM messages WHERE session_id=? AND role='user' AND id<>? ORDER BY sequence_no LIMIT 1",(session,run)).fetchone()
                 history_reply = True
                 preference_reply = "本会话最早一条消息是："+old[0] if old else "本会话还没有更早的消息。"
         if not preference_reply and reason in {None, "ATTACHMENT_NOT_READY"}:
@@ -209,7 +209,7 @@ def decide(session: str, run: str, body: Decision, actor: Actor = Depends(curren
         if saved is not None:
             return saved
         latest = conn.execute(
-            "SELECT id,body FROM messages WHERE session_id=? AND role='user' ORDER BY rowid DESC LIMIT 1",
+            "SELECT id,body FROM messages WHERE session_id=? AND role='user' ORDER BY sequence_no DESC LIMIT 1",
             (session,),
         ).fetchone()
         event = conn.execute(
@@ -286,10 +286,10 @@ def build_input(conn, row):
                 finish(conn, row, "succeeded", reason, reply, attachment=refs["attachment"])
                 return None
         return model_messages([], text, evidence_for(conn, source, refs))
-    from memory_engine import history_for
-    position = conn.execute("SELECT rowid FROM messages WHERE id=?",(row["id"],)).fetchone()[0]
-    history = history_for(conn,row["session_id"],position) if row["name"]=="general_qa" else []
-    return model_messages(history, text, None)
+    from context.orchestrator import conversation_context
+    position = conn.execute("SELECT sequence_no FROM messages WHERE id=?",(row["id"],)).fetchone()[0]
+    history,summary = conversation_context(conn,row["session_id"],position) if row["name"]=="general_qa" else ([],None)
+    return model_messages(history, text, None, summary)
 
 
 async def generate(row, messages):
@@ -368,6 +368,8 @@ def recover(conn):
 async def supervise():
     from app import db
     tasks = {}
+    maintenance = None
+    pending_summary = set()
     try:
         while True:
             # SQLite transaction claims each attempt once and fences old writers.
@@ -381,6 +383,8 @@ async def supervise():
                     if task.done():
                         if not task.cancelled() and task.exception() and owns(conn, row):
                             finish(conn, row, "failed", "WORKER_ERROR", "本轮生成中断，请重新发送。")
+                        if row["name"]=="general_qa" and get_run(conn,run)["status"]=="succeeded":
+                            pending_summary.add(row["session_id"])
                         del tasks[run]
                 for row in conn.execute(QUERY + " WHERE r.status IN ('queued','waiting_input') ORDER BY r.rowid").fetchall():
                     if len(tasks) >= 4:
@@ -398,8 +402,18 @@ async def supervise():
                         continue
                     transition(conn, row, "running", "MODEL_REQUESTED")
                     tasks[row["id"]] = (row, asyncio.create_task(generate(row, messages)))
+            if maintenance is not None and maintenance.done():
+                if not maintenance.cancelled() and maintenance.exception():
+                    LOG.warning("memory_summary_worker_failed")
+                maintenance=None
+            if maintenance is None and pending_summary:
+                from memory.summary import maintain
+                maintenance=asyncio.create_task(asyncio.to_thread(maintain,pending_summary.pop()))
             await asyncio.sleep(.12)
     finally:
+        if maintenance is not None:
+            maintenance.cancel()
+            await asyncio.gather(maintenance,return_exceptions=True)
         for _, task in tasks.values():
             task.cancel()
         await asyncio.gather(*(task for _, task in tasks.values()), return_exceptions=True)

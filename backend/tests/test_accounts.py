@@ -244,6 +244,11 @@ class AccountTest(unittest.TestCase):
         history=self.client.get("/api/chat/history-session/messages").json()
         self.assertIn("以后主要投前端开发",history[-1]["text"])
         self.assertEqual(self.b.get("/api/chat/history-session/messages").status_code,404)
+        first=self.client.get("/api/chat/history-session/history?limit=5").json()
+        self.assertEqual(len(first["items"]),5)
+        second=self.client.get("/api/chat/history-session/history",params={"before":first["next_before"],"limit":5}).json()
+        self.assertLess(second["items"][-1]["sequence_no"],first["items"][0]["sequence_no"])
+        self.assertEqual(self.b.get("/api/chat/history-session/history").status_code,404)
 
     def test_new_context_one_batch_and_explicit_language(self):
         self.registered_client(self.client, "context")

@@ -118,3 +118,20 @@ P0系统约束 > P1本轮指令 > P2任务/绑定资源 > P3当前有效偏好 >
 - npm run check：生产构建、TS类型检查、7项前端测试通过。
 - 8张 SVG XML 解析通过；本次未运行真实 Chromium UI 验收。
 - 模型密钥未配置，语义提取测试使用受控响应；不代表真实 DeepSeek 改写质量达标。真实样本连续10次评测尚未完成。
+
+## 7. 历史治理实施二期（MEM-STORAGE-01 / MEM-CACHE-01 / MEM-SUMMARY-01 / MEM-SNAPSHOT-01）
+
+基线 workspace-integration@98715c710967b66c2a2e564e1664268b637301e5。保留第4.1节确认图，不改业务 UI 或简历 Agent。本文此前拟议内容以本节实施范围为准。
+
+- SQLite v12：messages 增加 sequence_no（历史按原 rowid 回填，新消息由触发器分配会话递增序号）、created_at（历史未知留 NULL，不伪造时间，新消息 UTC 秒）、会话/序号唯一索引与 run/序号索引。新增 conversation_summaries、memory_snapshots；原始数据无删除。事件重置部分索引。当前不增加消息 Token 字段：仍按 UTF-8 保守估算。
+- GET /api/chat/{session_id}/history?before=可选正整数&limit=30：Cookie 会话归属校验，1–100；返回 items（按序号升序，每项 id/sequence_no/created_at/role/text/run_id）、next_before（有更早数据才返回）。越权404，无效参数422；旧 /messages 完全兼容，前端本轮不切换分页接口。
+- memory/cache.py：有锁有界 LRU 容量256、TTL300秒，返回副本；当前接入结构化偏好的 JSON 解码缓存，键含用户、字段、revision 与数据库原值；每次读仍查询权威状态，事务回滚也不会命中错误版本。摘要、简历解析、检索结果缓存暂未接入，不声称已缓存整个历史。
+- memory/summary.py：后台最多一个维护任务，聊天完成后调度；保留近期约8192 UTF-8 字节（非真实 token 数），旧完整轮次累计4096估算字节或20轮触发；每批最多400消息/12000字节，输出2048模型 tokens，并受当前对话输入预算1/4约束。无模型凭据或失败保留旧摘要，下一次成功聊天再尝试；不阻塞 SSE。摘要写入要求源批次和 revision 仍与生成前相同；暂停任务和跨越边界的完整 run 不压缩。单个超大旧轮次分片及持久后台队列待定。
+- conversation_summaries：session_id 主键、through_seq 正整数、revision 正整数、body TEXT、updated_at UTC秒。FK sessions CASCADE，按会话读取；摘要是历史参考，不作为当前个人事实。当前输入预算不足时退回未摘要的近期原文。
+- memory/snapshot.py：memory_snapshots (user_id,preference_key) 主键，through_seq 正整数、value_json 可空、source_message_id 可空 FK。集合增删达到100个尾部事件后尝试快照；只有所有较早可写任务已终结（排除本事务正在写的当前消息）才推进水位；旧事件保留，读当前值不用重放，写入仅重放快照之后事件。快照与偏好更新事务一致。
+- context/orchestrator.py：普通问答根据当前会话与序号装配摘要及近期完整对话，附件与面试计划保持现有按需契约，简历 rewrite Context 仍独立。精确首轮查询使用序号。全文/语义历史召回、跨业务统一需求契约、真实 tokenizer、彻底遗忘与归档删除策略仍待后续。
+- 迁移回滚：旧代码可读原消息但不维护新结构；不要直接在新数据上回退后再升级，需先备份库并制定重建索引、摘要和快照的策略。禁止删除原始事件。
+
+验收入口 MEM-STORAGE-01（test_memory_storage.py），覆盖 LRU/TTL/副本/失效、游标分页与会话隔离、摘要前缀及历史不删除、暂停任务阻止快照。账号验收补充历史分页的归属检查。真实模型摘要质量需另行验证。
+
+实测：MEM-STORAGE-01 4/4；后端全量105项104通过、1项既有 JD 文案断言失败（test_general_override_preserves_other_requirements_and_trace）；账号专项12/12（含新分页归属断言）。未改前端；未配置真实模型凭据，后台摘要规划已测，模型实际生成及质量未验证。此次无数据库生产迁移。

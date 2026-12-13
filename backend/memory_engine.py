@@ -56,8 +56,6 @@ def first_message_request(text):
 
 
 def history_for(conn,session,before_rowid):
-    """Whole turns newest-first, capped by the context assembly budget, not by turn count."""
-    rows=conn.execute("""SELECT m.role,m.body AS content,m.run_id FROM messages m JOIN runs r ON r.id=m.run_id
-      WHERE m.session_id=? AND m.rowid<? AND r.status='succeeded' AND r.name='general_qa' AND r.reason NOT IN ('PROFILE_UPDATED','HISTORY_RETRIEVED')
-      ORDER BY m.rowid DESC LIMIT 1000""",(session,before_rowid)).fetchall()
-    return [dict(row) for row in reversed(rows)]
+    """Compatibility wrapper; new callers use sequence-based context orchestrator."""
+    from memory.conversation import history
+    return history(conn,session,before_rowid)

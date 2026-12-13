@@ -14,13 +14,14 @@ class MemoryTest(unittest.TestCase):
         conn.row_factory=sqlite3.Row
         # Minimal real migration prerequisites; schema for preferences/mutations from migration 008.
         root=Path(__file__).resolve().parents[1]
-        conn.executescript("CREATE TABLE users(id TEXT PRIMARY KEY,profile_seq INTEGER); CREATE TABLE sessions(id TEXT PRIMARY KEY,owner_user_id TEXT); CREATE TABLE messages(id TEXT PRIMARY KEY,session_id TEXT,role TEXT,profile_intent_seq INTEGER); CREATE TABLE auth_settings(key TEXT PRIMARY KEY,value TEXT);")
+        conn.executescript("CREATE TABLE users(id TEXT PRIMARY KEY,profile_seq INTEGER); CREATE TABLE sessions(id TEXT PRIMARY KEY,owner_user_id TEXT); CREATE TABLE messages(id TEXT PRIMARY KEY,session_id TEXT,role TEXT,profile_intent_seq INTEGER,run_id TEXT); CREATE TABLE runs(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE auth_settings(key TEXT PRIMARY KEY,value TEXT);")
         sql=(root/"008.sql").read_text()
         conn.executescript(sql[sql.index("CREATE TABLE user_preferences"):sql.index("ALTER TABLE sessions ADD COLUMN")])
         conn.executescript((root/"011.sql").read_text())
+        conn.executescript((root/"012.sql").read_text())
         conn.execute("INSERT INTO users VALUES('a',10)")
         conn.execute("INSERT INTO sessions VALUES('s','a')")
-        for i in range(1,5): conn.execute("INSERT INTO messages VALUES(?, 's','user',?)",(str(i),i))
+        for i in range(1,5): conn.execute("INSERT INTO messages(id,session_id,role,profile_intent_seq) VALUES(?, 's','user',?)",(str(i),i))
         key="career.target_cities"
         change_field(conn,"a",key,"append",["杭州"],"2",message_id="2")
         change_field(conn,"a",key,"append",["上海"],"1",message_id="1")
