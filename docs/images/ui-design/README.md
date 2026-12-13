@@ -55,3 +55,12 @@
 
 ## 系统架构图（非 UI 原型）
 [Agent 架构图 V1](../architecture/v1/README.md)，与本目录 UI 确认稿分别管理。
+
+### 简历改写 V9 生效稿
+
+- [紧凑双栏 Diff](../architecture/acceptance/res-goal-12/scenario-01-comparison.png)
+- [方案一 · 对话式快捷补充默认态](../architecture/acceptance/res-goal-12/scenario-01-facts-default.png)
+- [方案一 · 单问题编辑态](../architecture/acceptance/res-goal-12/scenario-01-optional-facts.png)
+- [跨模块返回工作台正式 PDF 预览](../architecture/acceptance/res-goal-12/scenario-01-restored-preview.png)
+
+以上为实现后原尺寸真实 Chromium 图，替代旧简历改写比较/补充信息交互参考；旧图保留历史追溯。详细契约见 [V9](../../engineering/Xinglv-Resume-Delivery-Context-V1.md)。

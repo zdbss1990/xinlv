@@ -267,6 +267,8 @@ export function App({ signOut }: { signOut: () => void }) {
   }
 
   const continueSuggestion = async (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => {
+    if(confirmedFact && (sending || activeRun || operationPending.current)) throw new Error("上一轮正在处理")
+    if(confirmedFact) operationPending.current=true
     setChatError('')
     try {
       const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${id}`)
@@ -274,12 +276,22 @@ export function App({ signOut }: { signOut: () => void }) {
       const section = source.sections.find(value => value.id === item.section_id)
       if (!section) throw new Error('简历模块已变化，请重新选择。')
       setRequestedPreview({ id: item.source_id })
+      if(confirmedFact){
+        const payload={source_id:item.source_id,section_id:section.id,version:source.version,text:instruction || item.instruction,shortcut_ids:item.shortcut_ids,confirmed:true,parent_suggestion:id,confirmed_fact:confirmedFact}
+        const fingerprint=session.id+JSON.stringify(payload)
+        if(pendingChat.current?.fingerprint!==fingerprint) pendingChat.current={fingerprint,key:crypto.randomUUID()}
+        await rewriteRequest<RewriteRun>(`${session.id}/runs`,payload,pendingChat.current.key)
+        pendingChat.current=undefined
+        await refreshMessages()
+        return
+      }
       selectResumeReference({ id: item.source_id, name: section.title, blocks: [], section: {
         id: section.id, title: section.title, version: source.version, confirmed: true,
         parent: id, fitToPdf, confirmedFact, shortcutIds: item.shortcut_ids,
       } })
       setResumeInstruction({ text: instruction || item.instruction })
-    } catch (error) { setChatError(String(error)) }
+    } catch (error) { setChatError(String(error)); if(confirmedFact) throw error }
+    finally { if(confirmedFact) operationPending.current=false }
   }
 
   const commandRewrite = async (run: string, generation: number, action: 'cancel' | 'supply_jd' | 'continue_general' | 'retry', jd?: string) => {
@@ -292,6 +304,10 @@ export function App({ signOut }: { signOut: () => void }) {
 
   const navigate = (nextPage: Page) => {
     setDrawer(null)
+    if(nextPage === "workspace" && page !== "workspace"){
+      const id=sessionStorage.getItem(`preview:${session.id}`)
+      if(id){setRequestedPreview({id});setPreviewRevision(v=>v+1);setDrawer("resume")}
+    }
     setResumeDraft(undefined)
     setDiscoveryJob(undefined)
     setInterviewTitle(undefined)
@@ -507,7 +523,7 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div>}
         {!bootstrapping && <div style={page === 'workspace' ? undefined : { display: 'none' }} className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf, confirmedFact) => void continueSuggestion(id, instruction, fitToPdf, confirmedFact)} />
+          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf, confirmedFact) => continueSuggestion(id, instruction, fitToPdf, confirmedFact)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>
@@ -521,7 +537,7 @@ export function App({ signOut }: { signOut: () => void }) {
             </div>
           </section>}
           <Composer key={`composer:${session.id}`} skill={skill} setSkill={setSkill} slots={slots} setSlots={setSlots}
-            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview allowAttachment toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
+            model={profile.provider} attachmentBusy={attachmentBusy} shortcutIds={resumeReference?.section?.shortcutIds} instruction={resumeInstruction} consumeInstruction={clearResumeInstruction} resumeImport={(toolbar, conditions, editor, actions) => <UploadPreview workspaceActive={page === "workspace"} allowAttachment toolbar={toolbar} conditions={conditions} editor={editor} actions={actions}
               historyQuery={new URLSearchParams(sessions.map(entry => ['session_id', entry.id])).toString()} key={session.id} sessionId={session.id}
               input={workspaceResumeFile} setAttachmentBusy={setAttachmentBusy} previewContainer={previewContainer} openDrawer={openResumeDrawer} closeDrawer={() => setDrawer(null)}
               reference={resumeReference} selectReference={selectResumeReference}

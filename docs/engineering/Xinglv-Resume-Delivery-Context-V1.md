@@ -52,3 +52,51 @@ backend/context_engine.py、rewrite.py、rewrite_policy.py；前端 Chat/App/Upl
 - `cd xinglv-frontend && npm run check`：构建、类型检查、6 项前端单测通过。
 - 全后端 discover：97 项，5 failures + 3 errors。基线副本复跑 test_chat_runtime.py 同样 4 failures + 3 errors（缺少 semantic_router 依赖）；test_job_description_card.py 同样 1 failure（旧 prompt 文案断言）。本轮未改路由及 JD 文案；不是全量通过。
 - 真实模型：当前隔离环境未配置模型凭据，未执行十轮真实评测。截图仅验证交互，不证明改写质量。
+
+## V9 · Tag 目标驱动、快捷补充与预览恢复（现行方案）
+基线 workspace-integration@8de647d22b0b38a1c34d21edb86ba8152ec4aa6a。以下替代前版共享行高、单输入框补充和只在组件挂载期保持预览的行为。截图均为真实 Chromium、隔离测试账号与受控模型响应，原分辨率保存，非真实业务数据或模型质量证明。
+
+### 1. 紧凑对比（RES-GOAL-12）
+![原文和 AI 改写独立双栏](../images/architecture/acceptance/res-goal-12/scenario-01-comparison.png)
+
+两侧独立自然布局，去掉空行造成的跨列占位；保留标题和列表层级；对齐算法仅用于 Diff 计算，不为一侧插入空白行或共享行高。中文提取空格、续行的归一化只服务展示，不改变源 PDF。窄屏单列。
+
+### 2. 方案一：对话式快捷补充（RES-QUESTION-12）
+默认态（原尺寸实拍）：
+![方案一默认无输入框](../images/architecture/acceptance/res-goal-12/scenario-01-facts-default.png)
+
+展开态（原尺寸实拍）：
+![按问题展开输入](../images/architecture/acceptance/res-goal-12/scenario-01-optional-facts.png)
+
+每项问题独立展开；仅填写真实信息，箭头提交本问题+答案，沿关联 parent_suggestion 创建新改写任务；不提前改变正式简历。跳过不影响确认替换；失败保留输入。跳过持久化到已有 nodes，按父任务链继承；同一原问题过滤，语义等价问题通过模型提示避免，未承诺百分百去重。新独立任务不继承跳过记录。无需新增业务表。
+- GET /api/rewrite/{session}/suggestions/{run}/questions 返回 skipped 字符串数组。
+- POST 同路径，body {"question":"实际覆盖多少客户？"}；请求必须是本候选实际 source_gaps 中的原问题，未授权404/401，未知问题422，重复跳过幂等。
+- 确认答案复用 /runs 的 confirmed_fact（包含问题和答案），版本/父任务授权、幂等机制不变。
+
+### 3. 跨模块恢复最新生效版本（RES-PREVIEW-12）
+![返回工作台恢复 v1 PDF](../images/architecture/acceptance/res-goal-12/scenario-01-restored-preview.png)
+
+记录最近预览 source id（现有会话 scoped sessionStorage），返回工作台重新查询已授权资源及当前 RewriteDocument；加载中不展示旧 PDF 冒充最新版本；已删除、不可用或无权限不恢复。成功上传记录最近资源，不自动将恢复预览作为新会话附件。候选预览、确认后正式版本、撤销后的生效版本相互独立。原始 PDF 保持不变。暂不引入跨设备同步预览偏好。
+
+### 4. Tag 业务契约与逐条目标评价
+
+![条目级目标规划与评价（按对话确认布局复刻）](../images/architecture/acceptance/res-goal-12/rewrite-planner-flow.svg)
+
+| Tag | 执行目标 |
+|---|---|
+| 更简洁 | 去冗余，已有简洁条目可保留 |
+| 突出成果 | 逐条梳理问题、方案与定性/定量成果 |
+| 补充量化依据 | 提取已有数字、不虚构；没有数据不阻断 |
+| 写得更详细 | 用已有事实展开技术细节与业务价值 |
+| 换个说法 | 可编辑正文实质性句式重构，固定信息保留 |
+| 强调个人贡献 | 突出已证实职责，不升级为主导 |
+| 贴合目标岗位 | 调整相关能力表达，JD 不作为个人事实 |
+
+仍使用现有 LangGraph prepare → generate → evaluate → 有界 optimize → publish；不新增每条独立模型调用。rewrite_goals.py 声明目标契约及逻辑列表条目 ID，prepare 注入目标计划（不是另一个 Planner 模型），独立 evaluator 接收 source 行号索引、目标、候选和确认事实，逐条返回 met/retain/revise 与可定位候选引用。缺失条目评价不能自动判整段完成；换个说法明确不接受原样保留的可编辑列表项。正文非列表部分仍由整体语义评价覆盖。禁止固定改写比例或每条必须改变的统一规则。
+优化时仅把未达项目标反馈给生成器，已达成条目作为保护参考。若候选结构相同且唯一标题锚点稳定，程序合并保留已通过条目；其他结构由模型保留并整体复核，不强行按行号拼接。最多现有一次语义优化，最终再评价；不满足时保留候选待核对。上下文原文只发送一次，logical_units 仅发送 ID 和行号，仍用既有预算门禁。未配置真实模型时不得声称六条实质改写已验收。
+
+### 5. 实测
+- RES-GOAL-12 专项 test_rewrite_goals.py：3/3，部分条目未达目标、rephrase、稳定锚点合并。
+- test_rewrite.py：46/46；全后端108项107通过，1项既有 JD 文案断言失败。
+- 前端 npm run check：构建、类型检查、7项前端单测通过。
+- RT-SCENE-BROWSER：真实1440×900 Chromium，默认无输入框、按问题展开、跳过/刷新、箭头提交确认事实、候选确认、跨模块恢复当前版本、PDF 画布渲染、撤销；通过。受控响应仅证明工程交互，不证明模型改写质量。窄屏完整视觉验收及真实模型十轮评测未完成。

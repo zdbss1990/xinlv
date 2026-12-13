@@ -64,7 +64,7 @@ function previewHeader(name: string, version?: number) {
   </div>
 }
 
-export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy, editor, actions, allowAttachment = true }: {
+export function UploadPreview({ sessionId, editDraft, reference, selectReference, addInstruction, requestedPreview, input, previewContainer, openDrawer, closeDrawer, revision, toolbar, conditions, historyQuery, setAttachmentBusy, editor, actions, allowAttachment = true, workspaceActive = true }: {
   sessionId: string
   editDraft: (name: string, content: string) => void
   reference?: ResumeReference
@@ -72,6 +72,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   addInstruction: (text: string) => void
   requestedPreview?: { id: string }
   revision: number
+  workspaceActive?: boolean
   allowAttachment?: boolean
   toolbar: ReactNode
   editor: ReactNode
@@ -179,13 +180,19 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (!incoming) return
     if (incoming.status === 'ready') {
       selectReference({ id: incoming.id, name: incoming.name, blocks: [] })
+      sessionStorage.setItem(`preview:${sessionId}`,incoming.id)
+      if(workspaceActive) show(incoming.id)
     } else if (incoming.status !== 'cancelled') {
       setError('简历处理失败，请检查文件后重试。')
     }
   }, [pendingUpload, incoming, listing])
   useEffect(() => {
     if (previewContainer && !open && currentFile) show(currentFile.id)
-  }, [previewContainer, open, currentFile?.id])
+    else if(previewContainer && !open && listing === "ready"){
+      const remembered=sessionStorage.getItem(`preview:${sessionId}`)
+      if(remembered && uploads.some(f=>f.id===remembered && f.status==="ready")) show(remembered)
+    }
+  }, [previewContainer, open, currentFile?.id, listing, uploads])
   useEffect(() => {
     if (selected && requestedPreview?.id === selected.id) openDrawer()
   }, [selected?.id, openDrawer, requestedPreview])
@@ -193,8 +200,9 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
     if (!requestedPreview) return
     let mounted = true
     void request<Upload>(`${endpoint}/${requestedPreview.id}`).then(file => {
-      if (mounted) { update(file); show(file.id) }
-    }).catch(cause => { if (mounted) setError(String(cause)) })
+      if (mounted && file.status === "ready" && !file.removed) { update(file); show(file.id) }
+      else if(mounted) show('')
+    }).catch(cause => { if (mounted) {show('');setError(String(cause))} })
     return () => { mounted = false }
   }, [requestedPreview])
   const send = async (file: File) => {
@@ -372,7 +380,7 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {error && <p role="alert">{error}</p>}
       {selected.reason === 'TEXT_UNAVAILABLE_ON_SOME_PAGES' &&
         <p className="text-xs">部分页面没有可提取的文字，只能预览这些页面。</p>}
-      {selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+      {selected.has_pdf && rewriteDocument?.source_id !== selected.id ? <div role="status">正在加载当前生效版本…</div> : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
         versionUrl={rewriteDocument?.source_id === selected.id && rewriteDocument.sections.some(section => section.native_replacement)
           ? `/api/rewrite/${encodeURIComponent(selectedSession)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
           : undefined}

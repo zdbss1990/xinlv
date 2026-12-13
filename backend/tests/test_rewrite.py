@@ -663,7 +663,8 @@ class RewriteTest(unittest.TestCase):
             review=semantic_review(source,normalized,"突出成果",["quantify"])
             self.assertEqual(review["fact_status"],"consistent")
             self.assertEqual(len(review["source_gaps"]),2)
-            self.assertEqual(review["feedback"],[])
+            self.assertEqual(review["goal_status"],"revise")
+            self.assertEqual(len(review["unit_reviews"]),2)
 
     def test_v8_source_gaps_do_not_block_safe_rewrite(self):
         original="- 负责 React 页面开发。\n- 参与接口联调。"

@@ -1019,7 +1019,11 @@ def _prepare_rewrite(state):
             instruction += json.dumps([joined for _, joined in boundaries], ensure_ascii=False)
         if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
             from rewrite_policy import plan_instruction
+            from rewrite_goals import units
             instruction = plan_instruction(shortcut_ids, manual_instruction) + "\n" + instruction
+            logical=units(model_input)
+            if logical:
+                instruction += "\n逐条执行计划，完整覆盖以下原文逻辑条目 ID（不输出 ID 到正文），保留条目顺序及固定信息："+json.dumps([u["id"] for u in logical],ensure_ascii=False)
             previous_id = row["parent_suggestion"] or run
             previous = conn.execute("""SELECT json_extract(payload,'$.review_findings') AS findings,
                 json_extract(payload,'$.evaluation') AS evaluation FROM events WHERE run_id=?
@@ -1118,6 +1122,11 @@ def _generate_rewrite(state):
         if reason == "MODEL_REPLIED" and not evaluated and (not free_draft or len(model_input.splitlines()) == 1) and (mismatch := structure_mismatch(model_input, result.text)):
             reason, result = "OUTPUT_UNIT_MISMATCH", mismatch[1]
         if reason == "MODEL_REPLIED":
+            if evaluated and prepared.get("optimized") and state.get("chain_fallback"):
+                from rewrite_goals import merge_approved
+                prior=state["chain_fallback"]
+                if prior.get("evaluation",{}).get("semantic_verified"):
+                    result.text=merge_approved(prior["result"].text,result.text,prior["evaluation"].get("semantic_review",{}).get("unit_reviews",[]))
             if evaluated:
                 findings,evaluation = evaluate_draft("\n".join([model_input,*[f["text"] for f in prepared.get("confirmed_facts",[])]]),result,shortcut_ids)
                 if capture.get("invalid_evidence_count"):
@@ -1230,7 +1239,9 @@ def _evaluate_chain(state):
     metrics = {}
     metric_token = context_metrics.set(metrics)
     try:
-        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None)
+        with db() as conn:
+            excluded_questions=sorted(_question_states(conn,row["id"]))
+        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
     except (ModelGatewayError, ValueError, KeyError, TypeError):
         review = {"fact_status":"uncertain","goal_status":"met","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
@@ -1240,7 +1251,10 @@ def _evaluate_chain(state):
     findings = list(generated["findings"])
     if review["fact_status"] == "consistent":
         findings = [item for item in findings if item["code"] != "MODEL_CONCERNS"]
-        evaluation["source_gaps"] = review.get("source_gaps",[])
+        with db() as conn:
+            skipped = _question_states(conn,row["id"])
+        confirmed=prepared.get("confirmed_facts",[])
+        evaluation["source_gaps"] = [q for q in review.get("source_gaps",[]) if q not in skipped and not any(q in f["text"] for f in confirmed)]
     if review["fact_status"] != "consistent":
         findings.append({"code":"MODEL_CONCERNS","values":review["feedback"] or ["事实一致性尚未确认。"]})
     if review["goal_status"] != "met":
@@ -1265,7 +1279,8 @@ def _evaluate_chain(state):
                  and (review["goal_status"]=="revise" or review["fact_status"]=="conflict" or generated["unchanged"] or any(f["code"] == "UNSUPPORTED_TERMS" for f in findings)))
         revised={**generated,"findings":findings,"evaluation":evaluation}
         if retry:
-            feedback = review["feedback"] + (["候选与原文仅有空白或折行变化；重组实际句子表达，保留事实。"] if generated["unchanged"] else [])
+            passed=[{"id":u["id"],"quote":u["candidate_quote"]} for u in review.get("unit_reviews",[]) if u["status"] in {"met","retain"}]
+            feedback = (["保留已达成条目的原候选正文，不重写："+json.dumps(passed,ensure_ascii=False)] if passed else []) + review["feedback"] + (["候选与原文仅有空白或折行变化；重组实际句子表达，保留事实。"] if generated["unchanged"] else [])
             feedback += ["核对候选中新出现的数字或职责词："+ "、".join(f["values"]) for f in findings if f["code"]=="UNSUPPORTED_TERMS"]
             conn.execute("UPDATE runs SET generation=generation+1 WHERE id=?",(row["id"],))
             next_row=run_row(conn,row["id"])
@@ -1579,6 +1594,37 @@ def run_command(session: str, run: str, body: RunCommand, background: Background
         background.add_task(execute, run)
     return result
 
+
+
+def _question_states(conn,run):
+    rows=conn.execute("""WITH RECURSIVE lineage(id) AS (SELECT ? UNION SELECT r.parent_suggestion FROM rewrite_runs r JOIN lineage l ON r.run_id=l.id WHERE r.parent_suggestion IS NOT NULL)
+      SELECT n.input_ref FROM nodes n JOIN lineage l ON l.id=n.run_id WHERE n.name='rewrite_question_skip'""",(run,))
+    return {json.loads(r[0])["question"] for r in rows}
+
+class QuestionSkip(BaseModel):
+    question: str = Field(min_length=1,max_length=240)
+
+@router.get("/{session}/suggestions/{run}/questions")
+def question_states(session:str,run:str,actor:Actor=Depends(current_user)):
+    from app import db
+    with db() as conn:
+        owns_session(conn,actor,session)
+        run_row(conn,run,session)
+        return {"skipped":sorted(_question_states(conn,run))}
+
+@router.post("/{session}/suggestions/{run}/questions")
+def skip_question(session:str,run:str,body:QuestionSkip,actor:Actor=Depends(current_user)):
+    from app import db
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        require_active(conn,actor);owns_session(conn,actor,session)
+        row=run_row(conn,run,session)
+        evt=conn.execute("SELECT payload FROM events WHERE run_id=? AND json_extract(payload,'$.evaluation.source_gaps') IS NOT NULL ORDER BY id DESC LIMIT 1",(run,)).fetchone()
+        if not evt or body.question not in json.loads(evt[0]).get("evaluation",{}).get("source_gaps",[]):
+            raise HTTPException(422,"UNKNOWN_QUESTION")
+        if body.question not in _question_states(conn,run):
+            conn.execute("INSERT INTO nodes(run_id,generation,name,input_ref,status,elapsed_ms,reason) VALUES(?,?,'rewrite_question_skip',?,'recorded',0,'SKIPPED')",(run,row["generation"],json.dumps({"question":body.question},ensure_ascii=False)))
+        return {"skipped":sorted(_question_states(conn,run))}
 
 @router.get("/{session}/suggestions/{run}")
 def suggestion(session: str, run: str, actor: Actor = Depends(current_user)):
