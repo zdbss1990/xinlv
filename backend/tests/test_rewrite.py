@@ -561,11 +561,13 @@ class RewriteTest(unittest.TestCase):
             risky=self.create(client)
             result=client.get(f"/api/rewrite/session/suggestions/{risky}").json()
             self.assertEqual(result["state"],"needs_review")
-            self.assertEqual(self.action(client,risky,"apply",0).status_code,409)
+            refused=self.action(client,risky,"apply",0)
+            self.assertEqual(refused.status_code,409)
+            self.assertEqual(refused.json()["detail"],"FACT_CONFIRMATION_REQUIRED")
             self.assertEqual(client.get(self.doc).json()["version"],0)
             self.assertEqual(self.action(client,run,"apply",0).status_code,200)
 
-    def test_direct_rephrase_has_one_generation_and_rejects_copied_tail(self):
+    def test_direct_rephrase_has_one_generation_and_quality_advisory(self):
         original="- 大屏：将固定尺寸布局重构为随屏适配方案，同一套监控看板在不同分辨率终端完整呈现。"
         copied=original+"实现跨终端完整呈现。"
         calls=[]
@@ -583,8 +585,28 @@ class RewriteTest(unittest.TestCase):
             reviewer.assert_called_once()
             self.assertEqual(len(calls),1)
             self.assertIn("不是突出成果或扩写",calls[0])
-            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["state"],"needs_review")
-            self.assertEqual(self.action(client,run,"apply",0).status_code,409)
+            self.assertEqual(client.get(f"/api/rewrite/session/suggestions/{run}").json()["state"],"pending")
+            self.assertEqual(self.action(client,run,"apply",0).status_code,200)
+
+    def test_evaluated_fact_confirmation_is_explicit(self):
+        original="- 使用 React 开发页面。"
+        async def model(_prompt,source,emit):
+            emit(json.dumps({"text":"- 使用 React 开发页面，覆盖 3 家客户。","evidence":["使用 React 开发页面。"],"concerns":[]},ensure_ascii=False))
+        review={"fact_status":"uncertain","goal_status":"met","feedback":["客户数量需要确认"]}
+        with patch.dict(os.environ,{"XINGLV_REWRITE_POLICY":"evaluated"}), TestClient(app.app) as client,patch("chat.stream_model_reply",model),patch("rewrite_policy.semantic_review",return_value=review):
+            source=client.post("/api/uploads?session_id=session",files={"file":("fixture.md",original.encode())},headers=key()).json()["id"]
+            self.doc=f"/api/rewrite/session/sources/{source}"
+            section=client.get(self.doc).json()["sections"][0]
+            self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"突出成果"}
+            run=self.create(client)
+            path=f"/api/rewrite/session/suggestions/{run}/commands"
+            refused=client.post(path,headers=key(),json={"action":"apply","expected_version":0})
+            self.assertEqual(refused.status_code,409)
+            self.assertEqual(refused.json()["detail"],"FACT_CONFIRMATION_REQUIRED")
+            self.assertEqual(client.get(self.doc).json()["version"],0)
+            accepted=client.post(path,headers=key(),json={"action":"apply","expected_version":0,"confirm_facts":True})
+            self.assertEqual(accepted.status_code,200,accepted.text)
+            self.assertEqual(accepted.json()["version"],1)
 
     def test_evaluated_pdf_layout_independent_of_content(self):
         async def model(_prompt,source,emit):
@@ -602,11 +624,14 @@ class RewriteTest(unittest.TestCase):
             self.request={"source_id":source,"section_id":section["id"],"version":0,"confirmed":True,"text":"更简洁"}
             run=self.create(client)
             state=client.get(f"/api/rewrite/session/runs/{run}").json()
-            self.assertEqual(state["reason"],"PDF_LAYOUT_UNSAFE")
+            self.assertEqual(state["reason"],"SUGGESTION_READY")
             result=client.get(f"/api/rewrite/session/suggestions/{run}").json()
-            self.assertEqual(result["state"],"needs_review")
+            self.assertEqual(result["state"],"pending")
             self.assertEqual(result["proposed"],"- 负责 React 页面开发和接口联调。")
-            self.assertEqual(self.action(client,run,"apply",0).status_code,409)
+            applied=self.action(client,run,"apply",0)
+            self.assertEqual(applied.status_code,409)
+            self.assertEqual(applied.json()["detail"],"PDF_LAYOUT_UNSAFE")
+            self.assertEqual(client.get(self.doc).json()["version"],0)
             self.assertEqual(client.get(f"/api/uploads/{source}/pdf").content,raw)
 
     def test_evaluation_chain_feedback_and_policy(self):

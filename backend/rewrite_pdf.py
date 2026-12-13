@@ -163,8 +163,22 @@ def make_plan(pdf_bytes, blocks, original, proposed, *, adaptive=False):
             except LayoutError as error:
                 if not adaptive:
                     raise LayoutError(f"第 {group[0]+1} 行：{error}") from error
-                size = round(size*.95,2)
-                lines = wrap_lines(target,font,size,widths)
+                # Try bounded font-size adaptation without changing the candidate.
+                # Never shrink below the readable minimum or stretch the original region.
+                minimum = max(8.0, round(size*.85,2))
+                lines = None
+                for ratio in (.95,.90,.85):
+                    attempt_size = max(minimum,round(primary["size"]*ratio,2))
+                    if attempt_size >= primary["size"]:
+                        continue
+                    try:
+                        lines=wrap_lines(target,font,attempt_size,widths)
+                        size=attempt_size
+                        break
+                    except LayoutError:
+                        pass
+                if lines is None:
+                    raise LayoutError(f"第 {group[0]+1} 行：原版面无法安全容纳候选正文。") from error
             operations.append({"page":page_number,"erase":erase,"origins":origins[:len(lines)],
                                "lines":lines,"font":font_name,"size":size,"color":primary["color"],
                                **({"font_fallback":True} if fallback else {}),

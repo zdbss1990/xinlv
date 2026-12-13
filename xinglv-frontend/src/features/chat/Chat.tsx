@@ -1,11 +1,10 @@
-import { apiFetch } from '../../lib/api'
-import { AutoComplete, Button as AntButton, Dropdown, Input, Tag, Select, Radio, Tooltip } from 'antd'
+import { AutoComplete, Button as AntButton, Dropdown, Input, Tag, Select, Radio, Tooltip, Modal as AntModal } from 'antd'
 import { hasRewriteInstruction, rewriteShortcuts, type ShortcutId } from '../resumes/rewriteShortcuts'
 import { RegionSelector } from '../../components/RegionSelector'
 import { LocationPicker, RouteCard } from '../../components/LocationPicker'
 import { Choice } from '../../components/Select'
 import { useCallback, useEffect, useMemo, useRef, useState, Fragment, type ReactNode } from 'react'
-import { Bike, Car, ChevronDown, FileText, MapPin, CircleDot, Pause, Play, Send, SlidersHorizontal, TrainFront, UserRound, Ellipsis, Sparkles, Plus, X, ArrowUp } from 'lucide-react'
+import { Bike, Car, ChevronDown, FileText, MapPin, CircleDot, Pause, Play, Send, SlidersHorizontal, TrainFront, UserRound, Ellipsis, X, ArrowUp } from 'lucide-react'
 import { Brand, Button, Chip, IconButton } from '../../components/ui'
 import { jobs, type Job } from '../jobs/data'
 import { JobResultCard } from '../jobs/Jobs'
@@ -255,113 +254,64 @@ function RewriteReviewFindings({ findings }: { findings: NonNullable<Session['me
   </ul>
 }
 
-function RewriteReply({ message, settle, continueRewrite, sessionId }: {
-  sessionId: string
+function RewriteReply({ message, settle }: {
   message: Session['messages'][number]
-  settle: (message: Session['messages'][number], action: SuggestionAction) => Promise<void>
-  continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => void | Promise<void>
+  settle: (message: Session['messages'][number], action: SuggestionAction, confirmFacts?: boolean) => Promise<void>
 }) {
-  const [reviewAnswer, setReviewAnswer] = useState('')
-  const [factAnswer, setFactAnswer] = useState('')
-  const [factOpen, setFactOpen] = useState<string>()
-  const [skipped, setSkipped] = useState<string[]>([])
-  const [factBusy, setFactBusy] = useState(false)
-  const [factError, setFactError] = useState('')
-  const questionUrl = `/api/rewrite/${encodeURIComponent(sessionId)}/suggestions/${encodeURIComponent(message.suggestion_id ?? '')}/questions`
-  useEffect(() => { let live=true; void apiFetch(questionUrl).then(async r=> { if(r.ok && live) setSkipped((await r.json()).skipped) }).catch(()=>{}); return ()=>{live=false} },[questionUrl])
-  const skipFact = async(q:string) => { setFactBusy(true); setFactError(''); try { const r=await apiFetch(questionUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})}); if(!r.ok) throw Error('暂时无法保存跳过状态，请重试'); setSkipped((await r.json()).skipped); setFactOpen(undefined); setFactAnswer('') } catch(e) {setFactError(String(e))} finally {setFactBusy(false)} }
-  const [copyStatus, setCopyStatus] = useState('')
   const [action, setAction] = useState<SuggestionAction>()
   const pending = useRef(false)
   const [error, setError] = useState('')
-  const submit = async (next: SuggestionAction) => {
+  const submit = async (next: SuggestionAction, confirmFacts = false) => {
     if (pending.current) return
     pending.current = true
     setAction(next)
     setError('')
-    try { await settle(message, next) }
+    try { await settle(message, next, confirmFacts) }
     catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败，请重试。') }
     finally { pending.current = false; setAction(undefined) }
   }
   const state = message.suggestion_state
   const review = state === 'needs_review'
-  const findings = message.review_findings ?? []
-  const onlyFinding = findings.length === 1 ? findings[0] : undefined
-  const layoutOnly = onlyFinding?.code === 'PDF_LAYOUT_UNSAFE'
-  const qualityIncomplete = findings.some(finding => finding.code === 'INSUFFICIENT_REWRITE')
-  const partialDraft = findings.some(finding => finding.code === 'DRAFT_PARTIAL')
-  const concerns = findings.flatMap(finding => finding.code === 'MODEL_CONCERNS' ? finding.values : [])
-  const question = concerns.length === 1 ? concerns[0] : undefined
+  const advisory = new Set(['INSUFFICIENT_REWRITE','PDF_LAYOUT_UNSAFE','CONCISE_TARGET_MISSED','CONTRIBUTION_TARGET_MISSED'])
+  const factual = (message.review_findings ?? []).filter(f => !advisory.has(f.code))
+  const needsFacts = review && (factual.length > 0 || message.evaluation?.semantic_verified !== true)
   const unchanged = state === 'unchanged' || (state === 'pending' || review) &&
     message.before_text !== undefined &&
     message.before_text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n') ===
       message.text.trim().split(/\r\n?|\n/).map(line => line.trim()).join('\n')
-  if (unchanged) return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议">
-    <div className="rewrite-review-status">
-      <strong role="status">正文未变化</strong>
-      <Button onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
-    </div>
-    <p>建议与原文一致，简历版本未更新。</p>
-    {findings.length > 0 && <RewriteReviewFindings findings={findings} />}
-  </section>
   if (state === 'applied' || state === 'undone' || state === 'withdrawn') {
     const version = state === 'applied' ? message.applied_version : state === 'undone' ? message.undone_version : undefined
     return <section className="rewrite-reply-card rewrite-review-card">
       <div className="rewrite-review-status">
-        <strong role="status">{state === 'applied' ? '已应用' : state === 'undone' ? '已撤销' : '已撤回'}{version != null && ' · v' + version}</strong>
+        <strong role="status">{state === 'applied' ? '已应用' : state === 'undone' ? '已撤销' : '已取消'}{version != null && ' · v' + version}</strong>
         {state === 'applied' && <Button disabled={Boolean(action)} onClick={() => void submit('undo')}>{action ? '撤销中…' : '撤销'}</Button>}
       </div>
       {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     </section>
   }
+  const confirm = () => {
+    if (!needsFacts) { void submit('apply'); return }
+    AntModal.confirm({
+      title:'请确认事实内容',
+      content:<><p>请核对下列内容。只有确认候选稿事实属实时，才继续进行版面检查与替换。</p>
+        {!!factual.length && <RewriteReviewFindings findings={factual} />}</>,
+      okText:'确认属实并替换',cancelText:'取消',onOk:() => submit('apply',true),
+    })
+  }
   return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议" aria-busy={Boolean(action)}>
     <header className="rewrite-suggestion-actions">
-      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : partialDraft ? '已保留部分成稿' : qualityIncomplete ? '尚未达到优化目标' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
+      <strong>AI 改写建议</strong><Tag color="blue">{unchanged ? '正文未变化' : '待确认 · 尚未写入'}</Tag>
     </header>
-    <RewriteSectionTitle title={message.section_title} />
-    <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
-    {review && <RewriteReviewFindings findings={findings} />}
-    {review && question &&
-      <div className="rewrite-review-actions">
-        <input aria-label="疑点核对回复" placeholder="确认原文或补充这一处" value={reviewAnswer}
-          onChange={event => setReviewAnswer(event.target.value)} />
-        <Button disabled={!reviewAnswer.trim()} onClick={() => continueRewrite(message.suggestion_id!,
-          `针对疑点「${question}」，用户回复：${reviewAnswer.trim()}。只处理该处，保留其他成稿。`)}>带回复继续</Button>
-        <Button onClick={() => continueRewrite(message.suggestion_id!,
-          `保留疑点「${question}」涉及的原文，只优化其他已核实内容。`)}>保留原句继续</Button>
-      </div>}
-    {review && findings.some(finding => finding.code === 'PDF_LAYOUT_UNSAFE') &&
-      <Button onClick={() => continueRewrite(message.suggestion_id!,
-        '根据当前草稿生成适合原 PDF 位置的精简版。保留关键事实和原文结构，每个条目控制在原行可用宽度内。', true)}>
-        生成原位精简版
-      </Button>}
-
+    {!unchanged && <><RewriteSectionTitle title={message.section_title} />
+      <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} /></>}
+    {unchanged && <p>建议与原文一致，简历版本未更新。</p>}
     {error && <p className="rewrite-review-error" role="alert">{error}</p>}
     <footer className="rewrite-review-actions">
-      {(partialDraft || layoutOnly || state === 'pending' || Boolean(message.evaluation) && review) && <Button onClick={async () => {
-        try { await navigator.clipboard.writeText(message.text); setCopyStatus('已复制成稿') }
-        catch { setCopyStatus('复制失败，可选择正文手动复制。') }
-      }}>{message.evaluation && review && !layoutOnly ? '复制候选稿' : '复制可用正文'}</Button>}
-      {copyStatus && <span role="status">{copyStatus}</span>}
-      {state === 'pending' && message.evaluation?.layout_adjustment && <Button onClick={() => window.open(`/api/rewrite/${encodeURIComponent(sessionId)}/suggestions/${encodeURIComponent(message.suggestion_id!)}/pdf`, '_blank', 'noopener,noreferrer')}>预览替换效果</Button>}
-      <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>撤回建议</Button>
-      <Button disabled={Boolean(action)} onClick={() => continueRewrite(message.suggestion_id!)}>继续优化</Button>
-      <Button tone="primary" disabled={Boolean(action) || state !== 'pending'} onClick={() => void submit('apply')}>
-        {action === 'apply' ? '保存中…' : '确认替换'}
-      </Button>
+      <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>取消</Button>
+      {!unchanged && <Button tone="primary" disabled={Boolean(action)} onClick={confirm}>
+        {action === 'apply' ? '检查版面并替换中…' : '确认替换'}
+      </Button>}
     </footer>
-    {!!message.evaluation?.source_gaps?.filter(q=>q.trim()&&!skipped.includes(q)).length && <section className="rewrite-fact-enhancement" aria-label="进一步完善项目成果">
-      <header><Sparkles size={16}/><strong>让项目成果更有说服力</strong><Tag>选填</Tag></header>
-      <p>如果有实际数据，可以进一步突出你的项目贡献。</p>
-      {message.evaluation.source_gaps.filter(q=>q.trim()&&!skipped.includes(q)).slice(0,2).map(q=><article key={q} className="rewrite-fact-question">
-        <strong>{q}</strong>
-        {factOpen===q ? <div className="rewrite-fact-editor"><Input.TextArea aria-label={q} autoSize={{minRows:2,maxRows:4}} maxLength={700} placeholder="填写能够确认的真实信息" value={factAnswer} onChange={e=>setFactAnswer(e.target.value)}/>
-          <div className="rewrite-fact-actions"><span>仅填写真实信息</span><AntButton onClick={()=>{setFactOpen(undefined);setFactAnswer('')}}>取消</AntButton><AntButton type="primary" aria-label="确认并优化" disabled={!factAnswer.trim()||factBusy} loading={factBusy} onClick={async()=>{setFactBusy(true);setFactError('');try{await continueRewrite(message.suggestion_id!, '仅补充该问题涉及的事实，保留其他成稿。', false, q+'：'+factAnswer.trim());setFactOpen(undefined);setFactAnswer('')}catch(e){setFactError(String(e))}finally{setFactBusy(false)}}}>确认并优化</AntButton></div></div>
-        : <div className="rewrite-fact-actions"><AntButton icon={<Plus size={14}/>} onClick={()=>{setFactOpen(q);setFactAnswer('')}}>补充实际数据</AntButton><AntButton type="text" disabled={factBusy} onClick={()=>void skipFact(q)}>暂不清楚</AntButton></div>}
-      </article>)}
-      {factError && <p role="alert">{factError}</p>}
-      <p className="rewrite-fact-footer">不影响确认替换</p>
-    </section>}
   </section>
 }
 
@@ -437,7 +387,7 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initia
   </MessageRow>
 }
 
-export function Conversation({ session, submittingRewrite, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
+export function Conversation({ session, submittingRewrite, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, refreshChat, onControl }: {
   session: Session; submittingRewrite?: boolean; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => void | Promise<void>
@@ -498,7 +448,7 @@ export function Conversation({ session, submittingRewrite, openJob, settleSugges
             ? <p className="bubble">{message.text}</p>
             : <AssistantReply text={message.text} />)}
           {message.jobIds && <div className="job-result-list">{jobs.filter(job => message.jobIds?.includes(job.id)).map(job => <JobResultCard key={job.id} job={job} open={() => openJob(job)}/>)}</div>}
-          {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} continueRewrite={continueRewrite} sessionId={session.id} />}
+          {message.suggestion_id && <RewriteReply message={message} settle={settleSuggestion} />}
           {message.map_route && <RouteCard result={message.map_route}/>}
           {message.role === 'assistant' && message.text && !message.suggestion_id && <div className="message-actions">
             <Dropdown trigger={['click']} menu={{ items: [{ key: 'copy', label: '复制回复' }],

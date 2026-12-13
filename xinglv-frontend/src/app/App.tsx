@@ -235,17 +235,17 @@ export function App({ signOut }: { signOut: () => void }) {
     })])
   }
 
-  const settleSuggestion = async (message: Message, action: SuggestionAction) => {
+  const settleSuggestion = async (message: Message, action: SuggestionAction, confirmFacts = false) => {
     const version = action === 'undo' ? message.applied_version : message.source_version
     const id = message.suggestion_id
     if (!id || version == null) throw new Error('无法确认建议版本，请刷新后重试。')
-    const fingerprint = [session.id, id, action, version].join(':')
+    const fingerprint = [session.id, id, action, version, confirmFacts].join(':')
     const key = suggestionKeys.current.get(fingerprint) ?? crypto.randomUUID()
     suggestionKeys.current.set(fingerprint, key)
     let result: SuggestionResult
     try {
       result = await rewriteRequest<SuggestionResult>(
-        session.id + '/suggestions/' + id + '/commands', { action, expected_version: version }, key,
+        session.id + '/suggestions/' + id + '/commands', { action, expected_version: version, ...(confirmFacts ? { confirm_facts: true } : {}) }, key,
       )
     } catch (error) {
       await refreshMessages().catch(() => undefined)

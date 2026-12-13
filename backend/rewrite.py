@@ -157,6 +157,7 @@ class RunCommand(BaseModel):
 class SuggestionCommand(BaseModel):
     action: Literal["apply", "withdraw", "undo"]
     expected_version: int = Field(ge=0)
+    confirm_facts: bool = False
 
 
 def event(conn, run, status, reason, **data):
@@ -901,6 +902,8 @@ def pdf_plan(conn, row, proposed):
     if not filename.lower().endswith(".pdf") or row["prompt_template_version"] < 5:
         return None
     current = selected_section(sections, row["section_id"])
+    if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION and page_continuations(current, sections):
+        raise LayoutError("跨页原句无法在当前单页选区安全替换。")
     if row["prompt_template_version"] >= FREE_DRAFT_VERSION and not same_structure(
             rewrite_source(current, filename, FREE_DRAFT_VERSION), proposed):
         raise LayoutError("成稿已重组为新的段落；生成原位精简版后再替换 PDF。")
@@ -1417,6 +1420,10 @@ def _evaluate_chain(state):
         return {"generated":revised,"chain_action":"publish"}
 
 
+ADVISORY_FINDINGS = {"INSUFFICIENT_REWRITE", "CONCISE_TARGET_MISSED", "CONTRIBUTION_TARGET_MISSED", "PDF_LAYOUT_UNSAFE"}
+FACT_REVIEW_FINDINGS = {"MODEL_CONCERNS", "UNSUPPORTED_TERMS", "UNSUPPORTED_LINE_QUANTITIES"}
+
+
 def _publish_rewrite(state):
     from app import db
     run = state["run_id"]
@@ -1427,7 +1434,7 @@ def _publish_rewrite(state):
     filename, section, shortcut_ids, original, model_input, boundaries = (
         prepared[k] for k in ("filename", "section", "shortcut_ids", "original", "model_input", "boundaries")
     )
-    if reason == "MODEL_REPLIED" and not unchanged:
+    if reason == "MODEL_REPLIED" and not unchanged and row["prompt_template_version"] != EVALUATED_DRAFT_VERSION:
         with db() as conn:
             current=run_row(conn,run)
             if current["status"]=="running" and current["generation"]==row["generation"]:
@@ -1445,7 +1452,7 @@ def _publish_rewrite(state):
         if reason != "MODEL_REPLIED":
             fail(conn, row, reason, result)
             return {}
-        if not unchanged and (not findings or row["prompt_template_version"] == EVALUATED_DRAFT_VERSION):
+        if not unchanged and not findings and row["prompt_template_version"] != EVALUATED_DRAFT_VERSION:
             try:
                 if free_draft and (boundaries or model_input != rewrite_source(section, filename, row["prompt_template_version"])):
                     raise LayoutError("成稿涉及跨页原句，原位精简版需保留该句并按页写回。")
@@ -1458,7 +1465,9 @@ def _publish_rewrite(state):
                 findings.append({"code": "PDF_LAYOUT_UNSAFE", "values": [
                     str(error) if isinstance(error, LayoutError) else "无法生成可靠的 PDF 替换预览。"
                 ]})
-        state = "unchanged" if unchanged else "needs_review" if findings else "pending"
+        # Writing quality is a recommendation; the user, not the evaluator, decides whether to accept it.
+        blocking = [f for f in findings if f["code"] not in ADVISORY_FINDINGS] if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else findings
+        state = "unchanged" if unchanged else "needs_review" if blocking else "pending"
         status = "needs_review" if state == "needs_review" else "succeeded"
         if state == "needs_review":
             codes = {finding["code"] for finding in findings}
@@ -1805,9 +1814,9 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
         section = selected_section(sections, row["section_id"], require_safe=body.action == "apply")
         if body.expected_version != version:
             raise HTTPException(409, "VERSION_CONFLICT")
-        if body.action == "withdraw" and item["state"] in {"pending", "needs_review"}:
+        if body.action == "withdraw" and item["state"] in {"pending", "needs_review", "unchanged"}:
             state = "withdrawn"
-        elif body.action == "apply" and item["state"] == "pending":
+        elif body.action == "apply" and (item["state"] == "pending" or (item["state"] == "needs_review" and row["prompt_template_version"] == EVALUATED_DRAFT_VERSION)):
             if version != row["base_version"] or digest(section["text"]) != row["section_hash"]:
                 raise HTTPException(409, "VERSION_CONFLICT")
             if item["before_text"] != section["text"]:
@@ -1818,23 +1827,37 @@ def suggestion_command(session: str, run: str, body: SuggestionCommand, idempote
             if unchanged_text(model_input, item["proposed"]):
                 raise HTTPException(409, "NO_TEXT_CHANGE")
             proof = conn.execute(
-                "SELECT payload FROM events WHERE run_id=? AND json_extract(payload,'$.reason')='SUGGESTION_READY' ORDER BY id DESC LIMIT 1",
+                "SELECT payload FROM events WHERE run_id=? AND json_extract(payload,'$.reason') IN ('SUGGESTION_READY','INSUFFICIENT_REWRITE','PDF_LAYOUT_UNSAFE','UNVERIFIED_FACTS','DRAFT_PARTIAL') ORDER BY id DESC LIMIT 1",
                 (run,),
             ).fetchone()
             proof_payload = json.loads(proof["payload"]) if proof else {}
             evidence = proof_payload.get("evidence")
+            manual_fact_confirmation = False
+            if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION:
+                if not proof or evidence is None:
+                    raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
+                codes = {f.get("code") for f in proof_payload.get("review_findings", [])}
+                unresolved = codes - ADVISORY_FINDINGS
+                if unresolved - FACT_REVIEW_FINDINGS:
+                    raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
+                needs_fact_review = bool(unresolved or not proof_payload.get("evaluation",{}).get("semantic_verified"))
+                if needs_fact_review and not body.confirm_facts:
+                    raise HTTPException(409, "FACT_CONFIRMATION_REQUIRED")
+                manual_fact_confirmation = needs_fact_review and body.confirm_facts
             if evidence is not None:
                 free_draft = row["prompt_template_version"] >= FREE_DRAFT_VERSION
                 review = (lambda original,candidate: evaluate_draft(original,candidate)[0]) if row["prompt_template_version"] == EVALUATED_DRAFT_VERSION else (free_draft_findings if free_draft else review_findings)
                 if ((not free_draft and not same_structure(model_input, item["proposed"]))
                         or any(not quote.strip() or quote not in model_input for quote in evidence)
-                        or (row["prompt_template_version"] == EVALUATED_DRAFT_VERSION and not proof_payload.get("evaluation", {}).get("semantic_verified"))
+                        or (row["prompt_template_version"] == EVALUATED_DRAFT_VERSION and not manual_fact_confirmation and not proof_payload.get("evaluation", {}).get("semantic_verified"))
                         or (row["prompt_template_version"] != EVALUATED_DRAFT_VERSION and review(model_input, Candidate(text=item["proposed"], evidence=evidence, concerns=[])))):
                     raise HTTPException(409, "SUGGESTION_STATE_CHANGED")
             try:
                 plan = pdf_plan(conn, row, item["proposed"])
             except (LayoutError, RuntimeError, ValueError) as error:
                 raise HTTPException(409, "PDF_LAYOUT_UNSAFE") from error
+            if manual_fact_confirmation:
+                audit(conn,row,"human_fact_confirmation","confirmed",time.monotonic(),suggestion_id=run)
             if plan is not None:
                 section["pdf_plan"] = plan
             section["text"] = item["proposed"]

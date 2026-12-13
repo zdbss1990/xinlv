@@ -132,15 +132,11 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 assert preview.ok,preview.text()
                 with fitz.open(stream=preview.body(),filetype="pdf") as pdf:
                     assert "基于 React" in pdf[0].get_text()
-                expect(page.get_by_role("button",name="预览替换效果")).to_be_visible()
-                expect(page.get_by_text("信息覆盖信号",exact=False)).to_have_count(0)
-                expect(page.get_by_text("让项目成果更有说服力",exact=True)).to_be_visible()
-                expect(page.get_by_role("textbox",name="实际覆盖多少客户？")).to_have_count(0)
-                if evidence := os.getenv("XINGLV_RT_EVIDENCE"):
-                    page.locator(".rewrite-fact-enhancement").screenshot(path=str(Path(evidence)/"scenario-01-facts-default.png"),animations="disabled")
-                page.get_by_role("button",name="补充实际数据").first.click()
-                expect(page.get_by_role("textbox",name="实际覆盖多少客户？")).to_be_visible()
-                expect(page.get_by_role("button",name="确认并优化")).to_be_disabled()
+                card=page.locator(".rewrite-review-card").filter(has=compare)
+                expect(card.get_by_role("button")).to_have_count(2)
+                expect(card.get_by_role("button",name="取消",exact=True)).to_be_visible()
+                expect(card.get_by_role("button",name="确认替换",exact=True)).to_be_enabled()
+                expect(page.get_by_text("让项目成果更有说服力",exact=True)).to_have_count(0)
                 before=compare.get_by_role("region",name="原文").locator(".rewrite-list-marker")
                 after=compare.get_by_role("region",name="AI 改写建议").locator(".rewrite-list-marker")
                 expect(before).to_have_text(["1.","2.","-","-"])
@@ -150,19 +146,6 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 expect(unchanged.locator("del,ins")).to_have_count(0)
                 if evidence := os.getenv("XINGLV_RT_EVIDENCE"):
                     compare.screenshot(path=str(Path(evidence)/"scenario-01-comparison.png"),animations="disabled")
-                    page.locator(".rewrite-fact-enhancement").screenshot(path=str(Path(evidence)/"scenario-01-optional-facts.png"),animations="disabled")
-                page.get_by_role("button",name="暂不清楚").click()
-                expect(page.get_by_text("处理过多少份合同？",exact=True)).to_have_count(0)
-                page.reload()
-                expect(page.get_by_text("实际覆盖多少客户？",exact=True)).to_be_visible()
-                expect(page.get_by_text("处理过多少份合同？",exact=True)).to_have_count(0)
-                page.get_by_role("button",name="补充实际数据").first.click()
-                page.get_by_role("textbox",name="实际覆盖多少客户？").fill("实际覆盖3家客户")
-                with page.expect_response(lambda r:r.url.endswith(f"/api/rewrite/{session}/runs") and r.request.method=="POST" and r.status==202) as child_response:
-                    page.get_by_role("button",name="确认并优化").click()
-                child=child_response.value.json()["run_id"]
-                assert child_response.value.request.post_data_json["confirmed_fact"]=="实际覆盖多少客户？：实际覆盖3家客户"
-                page.wait_for_function("async path => {const r=await fetch(path);return r.ok && (await r.json()).state==='pending'}",arg=f"/api/rewrite/{session}/suggestions/{child}")
                 expect(page.get_by_role("button",name="确认替换",exact=True).first).to_be_visible()
                 page.get_by_role("button",name="确认替换",exact=True).first.click()
                 expect(page.get_by_text("已应用 · v1",exact=True)).to_be_visible()
