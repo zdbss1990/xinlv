@@ -29,13 +29,22 @@ def validate_review(source, candidate, tags, raw):
     if not isinstance(rows,list):rows=[]
     by_id={r.get("id"):r for r in rows if isinstance(r,dict) and isinstance(r.get("id"),str)}
     reviews=[]; feedback=[]
-    for u in expected:
+    candidate_units=units(candidate)
+    aligned=len(candidate_units)==len(expected)
+    for index,u in enumerate(expected):
         r=by_id.get(u["id"],{})
         status=r.get("status")
         why=r.get("reason")
         quote=r.get("candidate_quote")
         if status not in {"met","retain","revise"} or not isinstance(why,str) or not why.strip() or not isinstance(quote,str) or (status!="revise" and (not quote.strip() or quote not in candidate)):
             status,why,quote="revise","该条目的目标完成情况尚未得到可定位的评价",""
+        # A cited quote must belong to the corresponding item, not merely any item.
+        if status in {"met","retain"} and aligned:
+            target=candidate_units[index]["text"]
+            if quote not in target:
+                status,why,quote="revise","候选引用不属于该条目",""
+            elif status=="met" and any(t in tags for t in ("highlight_results","detailed","rephrase","emphasize_contribution","concise")) and re.sub(r"\s+","",u["text"])==re.sub(r"\s+","",target):
+                status,why="revise","正文未改变；如原文已经满足目标须明确评价为 retain 并说明理由"
         # A rephrase request cannot justify retaining editable list text unchanged.
         if "rephrase" in tags and status=="retain":
             status,why="revise","换个说法要求重构可编辑正文"

@@ -1337,7 +1337,7 @@ def _evaluate_chain(state):
     try:
         with db() as conn:
             excluded_questions=sorted(_question_states(conn,row["id"]))
-        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") or prepared.get("fact_workflow") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
+        review = semantic_review(prepared["model_input"],result.text,prepared["evaluation_goal"],[] if prepared.get("patch_context") else prepared["shortcut_ids"], confirmed_facts=prepared.get("confirmed_facts",[]), jd=prepared["jd"] if prepared["mode"]=="targeted" else None, excluded_questions=excluded_questions)
     except (ModelServiceError, ValueError, KeyError, TypeError):
         review = {"fact_status":"uncertain","goal_status":"revise","feedback":["独立语义审核未完成，候选需人工核对。"],"unavailable":True}
     finally:
@@ -1411,6 +1411,11 @@ def _publish_rewrite(state):
     filename, section, shortcut_ids, original, model_input, boundaries = (
         prepared[k] for k in ("filename", "section", "shortcut_ids", "original", "model_input", "boundaries")
     )
+    if reason == "MODEL_REPLIED" and not unchanged:
+        with db() as conn:
+            current=run_row(conn,run)
+            if current["status"]=="running" and current["generation"]==row["generation"]:
+                event(conn,run,"running","PDF_LAYOUT_CHECK",generation=row["generation"])
     with db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         current = run_row(conn, run)

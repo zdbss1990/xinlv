@@ -121,6 +121,7 @@ export function App({ signOut }: { signOut: () => void }) {
   const [requestedPreview, setRequestedPreview] = useState<{ id: string }>()
   const [chatError, setChatError] = useState('')
   const [sending, setSending] = useState(false)
+  const [submittingRewrite, setSubmittingRewrite] = useState<string>()
   const [controls, setControls] = useState<Record<string, ChatControl>>({})
   const [commandBusy, setCommandBusy] = useState(false)
   const [decisionBusy, setDecisionBusy] = useState(false)
@@ -182,7 +183,7 @@ export function App({ signOut }: { signOut: () => void }) {
     setSessions(current => current.map(item => item.id === session.id ? { ...item, messages } : item))
   }, [session.id, setSessions])
 
-  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; reconnecting?: boolean }>>({})
+  const [rewriteStreams, setRewriteStreams] = useState<Record<string, { generation: number; reconnecting?: boolean; stage?: number }>>({})
   const liveRewrites = session.messages.filter(message => message.role === 'user' && message.rewrite_run &&
     ['queued', 'running', 'waiting_input'].includes(message.rewrite_status ?? ''))
     .map(message => message.rewrite_run).join(',')
@@ -202,9 +203,15 @@ export function App({ signOut }: { signOut: () => void }) {
         if (result.generation > generation) {
           generation = result.generation
           lastStatus = undefined
-          setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, reconnecting: current[run]?.reconnecting } }))
+          setRewriteStreams(current => ({ ...current, [run]: { generation: result.generation, reconnecting: current[run]?.reconnecting, stage: current[run]?.stage } }))
         }
-        // Candidate deltas and evaluator phases are internal; only persisted terminal replies are shown.
+        // Use real milestones, never candidate text or internal retries.
+        const stage = result.reason === 'PDF_LAYOUT_CHECK' ? 3 : result.reason === 'SEMANTIC_REVIEW' ? 2 : ['MODEL_REQUESTED','MODEL_RETRYING','MODEL_TOKEN'].includes(result.reason) ? 1 : 0
+        setRewriteStreams(current => {
+          const previous = current[run]
+          if (previous && (previous.stage ?? 0) >= stage) return current
+          return {...current, [run]: {...previous, generation, stage}}
+        })
         if (result.delta !== undefined) return
         if (lastStatus === result.status) return
         lastStatus = result.status
@@ -425,6 +432,7 @@ export function App({ signOut }: { signOut: () => void }) {
     setSending(true)
     try {
       if (resumeReference?.section && (skill === '自由对话' || skill === '简历优化')) {
+        setSubmittingRewrite(session.id)
         const { section, id } = resumeReference
         const payload = { source_id: id, section_id: section.id, version: section.version, text, shortcut_ids: section.shortcutIds,
           confirmed: section.confirmed, parent_suggestion: section.parent,
@@ -441,6 +449,7 @@ export function App({ signOut }: { signOut: () => void }) {
       }
       const followup = !resumeReference && (skill === '自由对话' || skill === '简历优化') ? rewriteFollowup(text, session.messages) : undefined
       if (followup) {
+        setSubmittingRewrite(session.id)
         const item = await rewriteRequest<RewriteSuggestion>(`${session.id}/suggestions/${followup}`)
         const payload = { source_id: item.source_id, section_id: item.section_id, version: item.version,
           text, shortcut_ids: item.shortcut_ids, confirmed: true, parent_suggestion: followup }
@@ -476,6 +485,7 @@ export function App({ signOut }: { signOut: () => void }) {
       pendingChat.current = undefined
     } finally {
       setSending(false)
+      setSubmittingRewrite(undefined)
     }
   }
   const toggle = (target: 'queue' | 'resume') => setDrawer(current => current === target ? null : target)
@@ -522,7 +532,7 @@ export function App({ signOut }: { signOut: () => void }) {
           {initialSessionError && <Button onClick={() => setInitialSessionRetry(value => value + 1)}>重试</Button>}
         </div>}
         {!bootstrapping && <div style={page === 'workspace' ? undefined : { display: 'none' }} className={`chat-layout flex min-h-0 min-w-0 flex-col ${session.messages.length ? "" : "chat-layout-empty"}`}>
-          <Conversation key={`conversation:${session.id}`} session={session} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf, confirmedFact) => continueSuggestion(id, instruction, fitToPdf, confirmedFact)} />
+          <Conversation key={`conversation:${session.id}`} session={session} submittingRewrite={submittingRewrite === session.id && !liveRewrites} openJob={setJob} openFile={id => { setRequestedPreview({ id }); if (page === 'workspace') openResumeDrawer() }} settleSuggestion={settleSuggestion} rewriteCommand={commandRewrite} rewriteStreams={rewriteStreams} refreshChat={refreshMessages} onControl={updateControl} continueRewrite={(id, instruction, fitToPdf, confirmedFact) => continueSuggestion(id, instruction, fitToPdf, confirmedFact)} />
           {chatError && <p role="alert">{chatError}</p>}
           {pendingAction && <section className="workspace-action-panel" aria-label="待确认操作">
             <div><strong>{pendingAction.title}</strong>

@@ -107,7 +107,7 @@ type RewriteAction = 'supply_jd' | 'continue_general' | 'cancel' | 'retry'
 
 function RewritePrompt({ message, command, stream }: {
   message: Session['messages'][number]
-  stream?: { generation: number; reconnecting?: boolean }
+  stream?: { generation: number; reconnecting?: boolean; stage?: number }
   command: (run: string, generation: number, action: RewriteAction, jd?: string) => Promise<void>
 }) {
   const [jd, setJd] = useState('')
@@ -135,6 +135,7 @@ function RewritePrompt({ message, command, stream }: {
   if (pending) return <MessageRow role="assistant">
     <section className="rewrite-reply-card" aria-busy="true">
       <div className="rewrite-progress"><span className="caret" aria-hidden="true" /><strong role="status">正在优化简历…</strong></div>
+      <p className="rewrite-progress-detail" aria-live="polite">{['正在读取所选经历与优化目标','正在根据已有事实组织表达','正在核对事实与写作目标','正在检查 PDF 替换效果'][stream?.stage ?? 0]}</p>
       {stream?.reconnecting && <p role="status">连接中断，正在重连…</p>}
     </section>
     <div className="rewrite-suggestion-actions">
@@ -287,6 +288,7 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
   const findings = message.review_findings ?? []
   const onlyFinding = findings.length === 1 ? findings[0] : undefined
   const layoutOnly = onlyFinding?.code === 'PDF_LAYOUT_UNSAFE'
+  const qualityIncomplete = findings.some(finding => finding.code === 'INSUFFICIENT_REWRITE')
   const partialDraft = findings.some(finding => finding.code === 'DRAFT_PARTIAL')
   const concerns = findings.flatMap(finding => finding.code === 'MODEL_CONCERNS' ? finding.values : [])
   const question = concerns.length === 1 ? concerns[0] : undefined
@@ -314,7 +316,7 @@ function RewriteReply({ message, settle, continueRewrite, sessionId }: {
   }
   return <section className="rewrite-reply-card rewrite-review-card" aria-label="改写建议" aria-busy={Boolean(action)}>
     <header className="rewrite-suggestion-actions">
-      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : partialDraft ? '已保留部分成稿' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
+      <strong>AI 改写建议</strong><Tag color="blue">{layoutOnly ? '成稿可保留 · PDF 待适配' : partialDraft ? '已保留部分成稿' : qualityIncomplete ? '尚未达到优化目标' : review ? '待核对' : '待确认 · 尚未写入'}</Tag>
     </header>
     <RewriteSectionTitle title={message.section_title} />
     <RewriteComparison original={message.comparison_before ?? message.before_text ?? ''} revised={message.text} />
@@ -435,8 +437,8 @@ function ChatProgress({ sessionId, run, initialStatus, initialGeneration, initia
   </MessageRow>
 }
 
-export function Conversation({ session, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
-  session: Session; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
+export function Conversation({ session, submittingRewrite, openJob, settleSuggestion, openFile, rewriteCommand, rewriteStreams, continueRewrite, refreshChat, onControl }: {
+  session: Session; submittingRewrite?: boolean; openJob: (job: Job) => void; openFile: (id: string) => void; settleSuggestion: Parameters<typeof RewriteReply>[0]["settle"]
   rewriteStreams: Record<string, NonNullable<Parameters<typeof RewritePrompt>[0]['stream']>>
   continueRewrite: (id: string, instruction?: string, fitToPdf?: boolean, confirmedFact?: string) => void | Promise<void>
   refreshChat: () => Promise<void>
@@ -461,7 +463,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
   const followOutput = useCallback(() => {
     if (follow.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight
   }, [])
-  useEffect(followOutput, [session.messages, rewriteStreams, followOutput])
+  useEffect(followOutput, [session.messages, rewriteStreams, submittingRewrite, followOutput])
   return <section className="conversation" aria-label="对话">
     <div className="conversation-scroll" ref={viewport} onScroll={() => {
       const el = viewport.current
@@ -475,7 +477,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
       setActiveAnchor(latest?.dataset.messageAnchor)
     }}>
       <div className="conversation-inner">
-        {!session.messages.length && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1></div>}
+        {!session.messages.length && !submittingRewrite && <div className="chat-empty"><Brand small /><h1>今天想推进哪一步？</h1></div>}
         {session.messages.map(message => <div key={message.id} data-message-anchor={message.id} data-message-role={message.role}><MessageRow role={message.role}>
           {message.progress && <details className="progress"><summary>{message.partial ? '已停止' : '已完成 · 查看执行过程'}</summary><div className="progress-copy">{message.progress}</div></details>}
           {message.role === 'user' && <div className="message-references">
@@ -514,6 +516,7 @@ export function Conversation({ session, openJob, settleSuggestion, openFile, rew
             <ChatProgress sessionId={session.id} run={message.chat_run} initialStatus={message.chat_status!}
               initialGeneration={message.chat_generation ?? 1} initialEventId={message.chat_event_id ?? 0} refresh={refreshChat} onUpdate={followOutput} openFile={openFile} onControl={onControl} />}
         </div>)}
+        {submittingRewrite && <MessageRow role="assistant"><section className="rewrite-reply-card" aria-busy="true"><div className="rewrite-progress"><span className="caret" aria-hidden="true" /><strong role="status">正在提交优化请求…</strong></div></section></MessageRow>}
       </div>
     </div>
     {showAnchors && <nav className="conversation-anchors" aria-label="消息导航">

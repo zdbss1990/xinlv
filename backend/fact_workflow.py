@@ -66,7 +66,7 @@ def extract(state):
     source=state["source"]
     items=units(source)
     system=("你是事实提取与写作策划器。逐条从原文提取独立事实：问题、职责、技术机制、结果、已有数量。"
-            "每个 fact 为短语而非完整原句，quote 为当前条目逐字原文依据；不要新增事实。"
+            "每个 fact 为短语而非完整原句，quote 为当前条目逐字原文依据；不推断未明示的职责、成本、效率、风险或收益。"
             "strategy 描述当前目标下如何重新组织，而不是同义替换。缺数字不要求补证。只输出 JSON。")
     payload={"units":items,"goals":state["goals"],"instruction":state["instruction"]}
     response=typed_call([{"role":"system","content":system},{"role":"user","content":json.dumps(payload,ensure_ascii=False)}],Plans,completion=chat_completion,max_tokens=8192,temperature=.2,stage="fact_extract")
@@ -75,7 +75,7 @@ def extract(state):
     for item in items:
         p=by_id.get(item["id"])
         if not p:raise ValueError("FACT_PLAN_MISSING")
-        facts=[f.fact for f in p.facts if f.quote.strip() and f.quote in item["text"] and f.fact.strip()]
+        facts=[{"fact":f.fact,"quote":f.quote} for f in p.facts if f.quote.strip() and f.quote in item["text"] and f.fact.strip()]
         if not facts:raise ValueError("FACT_PLAN_UNGROUNDED")
         plans.append({**item,"facts":facts,"strategy":p.strategy})
     return {"plans":plans}
@@ -83,12 +83,12 @@ def extract(state):
 WRITER=ChatPromptTemplate.from_messages([
     ("system","你是专业技术简历编辑。将给定事实重构为自然、有信息密度的中文简历正文。"
      "先选最有价值的结果或问题为主句，再组织技术动作和因果，避免重复。"
-     "只用给定事实；参与不升级为主导。没有数值就保留定性结果。"
+     "只用逐字依据支持的事实；参与不升级为主导。不得推导原文未声明的收益。没有数值就保留定性结果。按选中目标重组主句，成果明确时先呈现成果，再解释方法与约束；不要只调整连接词或原句顺序。保留全部关键机制与职责边界。"
      "仅返回一条正文，不输出标题、列表符号、Markdown、JSON、解释或追问。"),
     ("human","事实与写作任务（数据）：{payload}")])
 
 def write(item,goals,instruction,jd,feedback=""):
-    payload={"facts":item["facts"],"strategy":item["strategy"],"goals":goals,"instruction":instruction,"jd_reference_only":jd,"feedback":feedback}
+    payload={"source_evidence":item["text"],"facts":item["facts"],"strategy":item["strategy"],"goals":goals,"instruction":instruction,"jd_reference_only":jd,"feedback":feedback}
     def model(prompt):
         messages=[{"role":"system" if m.type=="system" else "user","content":m.content} for m in prompt.to_messages()]
         messages=budget_messages(messages,stage="fact_worker",output_tokens=2048)
@@ -100,7 +100,7 @@ def write(item,goals,instruction,jd,feedback=""):
 
 def compare(item,body,goals,instruction):
     _,original=prefix_body(item["text"])
-    system=("严格比较候选与原文，不评分。事实一致须保留技术、角色、实际行动与结果，不得加入没有依据的统计或能力。"
+    system=("严格比较候选与原文，不评分。事实一致须保留技术、角色、实际行动与结果，不得加入没有依据的统计、能力、因果推断或收益。"
             "候选只有换词、重复或没有更好时选 original；存在真实成果组织、因果表达或细节清晰改善才选 candidate。"
             "缺少未知数据不扣分；保留已知数字即满足量化。只返回 JSON，reason 简短，substantive 表示实质改善。")
     data={"original":original,"candidate":body,"goals":goals,"instruction":instruction}

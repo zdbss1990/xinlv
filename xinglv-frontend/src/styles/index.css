@@ -1003,3 +1003,5 @@ body { font-size:12px; }
 .rewrite-fact-actions .ant-btn-icon-only > .ant-btn-icon {display:flex;align-items:center;justify-content:center;width:100%;margin:0;}
 
 .rewrite-progress {display:flex;align-items:center;gap:8px;font-size:12px;min-height:24px;}
+
+.rewrite-progress-detail {font-size:12px;color:#667085;margin:4px 0 0 12px;line-height:20px;}

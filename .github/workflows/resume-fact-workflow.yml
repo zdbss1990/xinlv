@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [workspace-integration]
-    paths: ['.github/workflows/resume-fact-workflow.yml']
+    paths: ['.github/workflows/resume-fact-workflow.yml', 'backend/fact_workflow.py', 'backend/rewrite_goals.py']
 permissions:
   contents: read
 jobs:

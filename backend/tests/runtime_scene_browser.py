@@ -112,12 +112,14 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as folder, sock() as 
                 assert candidate_started.wait(10), "candidate generation did not start"
                 page.reload()
                 expect(page.get_by_text("正在优化简历…",exact=True)).to_be_visible(timeout=10000)
+                expect(page.get_by_text("正在根据已有事实组织表达",exact=True)).to_be_visible(timeout=10000)
                 expect(page.get_by_text("基于 React 开发页面。",exact=False)).to_have_count(0)
                 expect(page.locator(".rewrite-stream-preview")).to_have_count(0)
                 candidate_release.set()
                 assert review_started.wait(10), "independent review did not start"
                 page.reload()
                 expect(page.get_by_text("正在优化简历…",exact=True)).to_be_visible(timeout=10000)
+                expect(page.get_by_text("正在核对事实与写作目标",exact=True)).to_be_visible(timeout=10000)
                 expect(page.get_by_text("基于 React 开发页面。",exact=False)).to_have_count(0)
                 expect(page.locator(".rewrite-stream-preview")).to_have_count(0)
                 expect(page.get_by_text("正在核对候选稿",exact=True)).to_have_count(0)
