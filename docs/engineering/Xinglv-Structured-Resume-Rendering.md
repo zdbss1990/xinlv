@@ -1,4 +1,6 @@
-# RES-STRUCTURED-01 · 结构化简历渲染切换
+# RES-STRUCTURED-01 · 结构化简历渲染切换（历史实验，默认入口已撤回）
+
+**2026-12-14 生效修正：** 用户要求保留上传 PDF 的原始视觉、原有选区框/浮层/快捷 Tag/操作位置。工作台恢复原 PdfPage 单一预览及原确认替换接口，不再自动套用 HTML 模板，不增加切换按钮、主题工具栏或第二预览。此前已保存的结构化版本不删除、不覆盖；用同一 PDF 预览显示其历史内容，因坐标不对应暂不允许选区，用户可沿用撤销恢复此前版本。以下为历史实验记录，不代表现行默认方案；任意 PDF 编辑后的原样式保真仍未解决。
 
 ## 决策（2026-12-13）
 用户确认参考 HTML section、原生列表、CSS 版面原理。行履采用自己的白底蓝色模板，不复制第三方界面。替代此前以原 PDF 为编辑权威的路径；保留原件只读查看与历史版本兼容。不是 PDF→Word 高保真转换，也不承诺任意原模板视觉一致。
@@ -21,3 +23,8 @@
 4. CHROMIUM_PATH 指向 Chromium 时运行 python backend/tests/structured_resume_browser.py，真实隔离 Chromium、真实登录/API/上传、受控模型：DOM section 选择、Tag 引入、确认 v1、字号控件、查看原件、撤销 v2、窄屏显示通过。证据：[合成夹具截图](../images/architecture/acceptance/structured-resume/browser-fixture.png)。真实模型质量未测。
 
 参考：Chrome Headless PDF 打印 https://developer.chrome.com/docs/automation-and-testing/headless-cli ，MDN CSS 打印 https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Media_queries/Printing 。
+
+## 2026-12-14 恢复验收
+- 原 PDF Canvas、原选区浮层、快捷 Tag、引入对话、确认替换及撤销：独立真实 Chromium + 受控模型通过；确认请求不再包含 structured 模式，原件字节未变化，撤销后 Canvas 像素与原版一致，窄屏仍可见。前端构建与 12 项单测通过。
+- 当前验收入口：CHROMIUM_PATH 指向 Chromium 后运行 python backend/tests/pdf_preview_restore_browser.py（RES-PDF-PREVIEW-RESTORE）。历史 HTML 浏览器用例已被现行 PDF 回归替代。
+- 未声明修改后任意 PDF 样式逐像素保真；原始预览恢复与任意 PDF 编辑保真是两个不同门禁。未调用付费模型。

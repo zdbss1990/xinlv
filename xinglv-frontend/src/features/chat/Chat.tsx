@@ -299,7 +299,7 @@ function RewriteReply({ message, settle }: {
     <footer className="rewrite-review-actions">
       <Button tone="quiet" disabled={Boolean(action)} onClick={() => void submit('withdraw')}>取消</Button>
       {!unchanged && <Button tone="primary" disabled={Boolean(action)} onClick={confirm}>
-        {action === 'apply' ? '更新结构化简历中…' : '确认替换'}
+        {action === 'apply' ? '检查版面并替换中…' : '确认替换'}
       </Button>}
     </footer>
   </section>

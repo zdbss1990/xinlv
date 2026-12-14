@@ -1,4 +1,4 @@
-"""Isolated Chromium UI verification: native DOM, selection, apply, undo and original."""
+"""Current workspace regression: original PDF canvas, selection popup, Tag, apply and undo."""
 import os,sys,json,socket,subprocess,tempfile,threading,time
 from pathlib import Path
 from unittest.mock import patch
@@ -47,32 +47,37 @@ def main():
                 with page.expect_response(lambda r:"/api/uploads?session_id=" in r.url and r.request.method=="POST") as upload:
                     page.locator('input[accept=".pdf,.docx,.txt,.md"]').set_input_files({"name":"fixture.pdf","mimeType":"application/pdf","buffer":original})
                 source=upload.value.json()["id"]
-                frame=page.frame_locator('iframe[title="结构化简历预览"]')
-                item=frame.locator("section[data-section-id]").filter(has_text="React").first
-                expect(item.locator("li")).to_have_count(2)
-                page.get_by_label("字号",exact=False).select_option("12")
-                assert frame.locator("html").evaluate("el=>el.style.getPropertyValue('--resume-size')")=="12pt"
-                page.get_by_label("字号",exact=False).select_option("10.5")
-                item.click()
-                page.get_by_role("button",name="更简洁",exact=True).last.click()
+                canvas=page.locator("canvas[aria-label='简历第 1 页']")
+                expect(canvas).to_be_visible()
+                expect(page.locator('iframe[title="结构化简历预览"]')).to_have_count(0)
+                hit=page.locator(".pdf-block-hitbox").first
+                expect(hit).to_be_visible()
+                before=canvas.evaluate("c=>c.toDataURL()")
+                hit.click()
+                page.get_by_role("textbox",name="修改要求").wait_for()
+                confirm=page.get_by_role("checkbox",name="确认高亮范围是要改写的模块")
+                if confirm.count(): confirm.check()
+                tag=page.get_by_role("checkbox",name="更简洁",exact=True)
+                tag.click()
+                expect(tag).to_have_attribute("aria-checked","true")
+                page.screenshot(path=os.getenv("XINGLV_RESTORE_EVIDENCE","/tmp/xinglv-pdf-restore-browser.png"))
                 page.get_by_role("button",name="引入对话",exact=True).click()
                 page.get_by_role("button",name="发送",exact=True).click()
-                page.get_by_role("button",name="确认替换",exact=True).click(timeout=30000)
+                with page.expect_request(lambda r: "/suggestions/" in r.url and r.url.endswith("/commands") and r.method=="POST") as command:
+                    page.get_by_role("button",name="确认替换",exact=True).click(timeout=30000)
+                assert command.value.post_data_json.get("layout_mode")!="structured"
                 expect(page.get_by_text("已应用 · v1")).to_be_visible(timeout=30000)
-                expect(frame.locator("li").filter(has_text="负责 React 页面及接口联调。")).to_have_count(1)
-                expect(frame.locator("li").filter(has_text="负责 React 页面开发。")).to_have_count(0)
-                page.screenshot(path=os.getenv("XINGLV_STRUCTURED_EVIDENCE","/tmp/xinglv-structured-browser.png"))
-                page.get_by_role("button",name="查看原件").click()
+                expect(canvas).to_be_visible()
+                expect(page.locator('iframe[title="结构化简历预览"]')).to_have_count(0)
                 assert page.request.get(url+f"/api/uploads/{source}/pdf").body()==original
-                page.get_by_role("button",name="返回结构化预览").click()
-                expect(frame.locator("li").filter(has_text="负责 React 页面及接口联调。")).to_have_count(1)
                 page.get_by_role("button",name="撤销",exact=True).click()
                 expect(page.get_by_text("已撤销 · v2")).to_be_visible()
-                expect(frame.locator("li").filter(has_text="负责 React 页面开发。")).to_have_count(1)
+                expect(hit).to_be_visible()
+                page.wait_for_function("expected => document.querySelector('canvas[aria-label=\"简历第 1 页\"]')?.toDataURL() === expected",arg=before)
                 page.set_viewport_size({"width":1024,"height":768})
-                expect(frame.locator("li").filter(has_text="负责 React 页面开发。")).to_be_visible()
+                expect(canvas).to_be_visible()
                 browser.close()
-                print("PASS: semantic DOM + section selection + version apply + original + undo (controlled model)")
+                print("PASS: PDF canvas + original selection + Tag + version apply + pixel-identical undo (controlled model)")
         finally:
             child.terminate();child.wait(timeout=15);server.should_exit=True;worker.join(timeout=10)
 if __name__=="__main__":main()

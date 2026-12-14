@@ -6,7 +6,6 @@ import { Ellipsis, FileText, Paperclip, X } from 'lucide-react'
 import { Button } from '../../components/ui'
 import { rewriteRequest, type RewriteDocument } from './rewriteApi'
 import { PdfPage, type ResumeBlock, type ResumeSection } from './PdfPage'
-import { StructuredResume } from './StructuredResume'
 import { DeleteResumeDialog } from './DeleteResumeDialog'
 import type { UploadHistoryItem } from './ResumeGallery'
 import { AssistantReply } from '../chat/Chat'
@@ -88,7 +87,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
 }) {
   const [uploads, setUploads] = useState<Upload[]>([])
   const [rewriteDocument, setRewriteDocument] = useState<RewriteDocument>()
-  const [showOriginal, setShowOriginal] = useState(false)
   const pendingKey = `workspace-upload:${sessionId}`
   const [pendingUpload, setPendingUpload] = useState<string | undefined>(() => {
     try { return sessionStorage.getItem(pendingKey) ?? undefined } catch { return undefined }
@@ -116,18 +114,6 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
   const selected = uploads.find(file => file.id === open && file.status === 'ready')
   const currentFile = selected ?? uploads.find(file => file.id === reference?.id)
   const selectedSession = selected?.session_id ?? sessionId
-  useEffect(()=>setShowOriginal(false),[selected?.id,revision])
-  const selectStructured = (section: ResumeSection, instruction: string, confirmed: boolean, shortcutIds: ShortcutId[]) => {
-    if (!selected || selectedSession !== sessionId) return
-    const previous = reference?.id === selected.id && reference.section?.id === section.id
-      && reference.section.version === rewriteDocument?.version ? reference.section : undefined
-    selectReference({ id: selected.id, name: selected.name, blocks: [], section: {
-      id: section.id, title: section.title, version: rewriteDocument?.version ?? 0,
-      confirmed, parent: previous?.parent,
-      shortcutIds: [...new Set([...(previous?.shortcutIds ?? []), ...shortcutIds])],
-    } })
-    if (instruction) addInstruction(instruction)
-  }
   const busy = Boolean(uploading || pendingUpload)
   useEffect(() => {
     setAttachmentBusy(busy)
@@ -394,15 +380,15 @@ export function UploadPreview({ sessionId, editDraft, reference, selectReference
       {error && <p role="alert">{error}</p>}
       {selected.reason === 'TEXT_UNAVAILABLE_ON_SOME_PAGES' &&
         <p className="text-xs">部分页面没有可提取的文字，只能预览这些页面。</p>}
-      {rewriteDocument?.source_id === selected.id && rewriteDocument.structured_html && !showOriginal ? <StructuredResume key={selected.id} html={rewriteDocument.structured_html} sections={selectedSession === sessionId ? rewriteDocument.sections : []} active={reference?.id === selected.id ? reference.section?.id : undefined} revision={rewriteDocument.version} header={previewHeader(selected.name,rewriteDocument.version)} select={selectStructured} onOriginal={selected.has_pdf ? ()=>setShowOriginal(true) : undefined} /> : selected.has_pdf && rewriteDocument?.source_id !== selected.id ? <div role="status">正在加载当前生效版本…</div> : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
-        versionUrl={!showOriginal && rewriteDocument?.source_id === selected.id && rewriteDocument.sections.some(section => section.native_replacement)
+      {selected.has_pdf && rewriteDocument?.source_id !== selected.id ? <div role="status">正在加载当前生效版本…</div> : selected.has_pdf ? <PdfPage key={selected.id} id={selected.id}
+        versionUrl={rewriteDocument?.source_id === selected.id && (rewriteDocument.layout_mode === "structured" || rewriteDocument.sections.some(section => section.native_replacement))
           ? `/api/rewrite/${encodeURIComponent(selectedSession)}/sources/${encodeURIComponent(selected.id)}/pdf/${rewriteDocument.version}`
           : undefined}
-        header={<>{previewHeader(selected.name, showOriginal ? 0 : rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}{showOriginal && <Button onClick={()=>setShowOriginal(false)}>返回结构化预览</Button>}{rewriteDocument?.layout_mode === "reflow" && <span className="muted text-xs" role="status">已自动重新排版 · 原文件保留</span>}</>}
+        header={<>{previewHeader(selected.name, rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined)}{rewriteDocument?.layout_mode === "reflow" && <span className="muted text-xs" role="status">已自动重新排版 · 原文件保留</span>}{rewriteDocument?.layout_mode === "structured" && <span className="muted text-xs" role="status">此前已保存的重排版本 · 撤销后恢复原版选区</span>}</>}
         revision={rewriteDocument?.source_id === selected.id ? rewriteDocument.version : undefined}
-        sections={!showOriginal && selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.sections : []}
+        sections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id && rewriteDocument.layout_mode !== "structured" ? rewriteDocument.sections : []}
         originalSections={selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.original_sections : []}
-        chunks={!showOriginal && selectedSession === sessionId && rewriteDocument?.source_id === selected.id ? rewriteDocument.chunks ?? [] : []}
+        chunks={selectedSession === sessionId && rewriteDocument?.source_id === selected.id && rewriteDocument.layout_mode !== "structured" ? rewriteDocument.chunks ?? [] : []}
         active={reference?.id === selected.id ? reference.section?.id : undefined}
         select={(section, instruction, confirmed, shortcutIds) => {
           const previous = reference?.id === selected.id && reference.section?.id === section.id
